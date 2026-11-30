@@ -14,7 +14,7 @@ export function Empty({ title, hint, icon = 'clipboard', action, className = '' 
     const btn = 'btn btn-dark btn-sm mt-4 no-underline';
     return (
         <div className={`empty-state flex flex-col items-center text-center px-6 py-10 bg-[#F8F8FA] rounded-[2rem] ${className}`}>
-            <span className="w-14 h-14 rounded-2xl bg-white shadow-sm flex items-center justify-center text-gray-400" aria-hidden="true"><Icon name={icon} cls="w-6 h-6" /></span>
+            <span className="w-14 h-14 rounded-2xl bg-white shadow-sm flex items-center justify-center text-gray-400" aria-hidden="true"><Icon name={icon} duo cls="w-7 h-7" /></span>
             <p className="mt-3 text-sm font-extrabold text-gray-700">{title}</p>
             {hint && <p className="mt-1 text-xs text-gray-400 max-w-sm leading-relaxed">{hint}</p>}
             {action && (action.page

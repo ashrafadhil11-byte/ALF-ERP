@@ -36,9 +36,9 @@ const TABS: [string, string, boolean?][] = [
 // The tabs in 5 plain groups (+ Overview): pick a group, then (if it has more than one) the page inside it.
 const GROUPS: { id: string; label: string; hint: string; icon: IconName; tabs: string[]; full?: boolean }[] = [
     { id: 'overview', label: 'Overview', hint: 'money at a glance', icon: 'chart', tabs: ['overview'] },
-    { id: 'customer', label: 'Customer money', hint: 'invoices · received · who owes', icon: 'cash', tabs: ['invoices', 'payments', 'balances'] },
+    { id: 'customer', label: 'Customer money', hint: 'invoices · received · who owes', icon: 'receipt', tabs: ['invoices', 'payments', 'balances'] },
     { id: 'spending', label: 'Our spending', hint: 'expenses · purchases · load costs', icon: 'wallet', tabs: ['expenses', 'purchases', 'costs'] },
-    { id: 'cash', label: 'Cash', hint: 'close today · cash & bank', icon: 'lock', tabs: ['cash', 'money'] },
+    { id: 'cash', label: 'Cash', hint: 'close today · cash & bank', icon: 'cashRegister', tabs: ['cash', 'money'] },
     { id: 'stock', label: 'Prices & stock', hint: 'price lists · materials · stock', icon: 'box', tabs: ['pricing', 'materials', 'inventory'] },
     { id: 'books', label: 'Bookkeeping', hint: 'head office', icon: 'clipboard', tabs: ['journal', 'chart'], full: true }
 ];
@@ -1071,7 +1071,7 @@ function AccountsPage({ only }: { only?: string }) {
                             {GROUPS.filter(x => !x.full || ctx.full).map(x => { const on = x.id === g.id;
                                 return <button key={x.id} type="button" data-group={x.id} aria-pressed={on} onClick={() => !on && setTab(x.tabs[0])}
                                     className={`flex items-center gap-2.5 text-left p-2.5 rounded-2xl border transition ${on ? 'bg-[#111827] border-[#111827] text-white shadow-md' : 'bg-white border-gray-100 hover:border-gray-300'}`}>
-                                    <span className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${on ? 'bg-white/10 text-[#E86D58]' : 'bg-[#F8F8FA] text-gray-500'}`}><Icon name={x.icon} cls="w-[18px] h-[18px]" /></span>
+                                    <span className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${on ? 'bg-white/10 text-[#E86D58]' : 'bg-[#F8F8FA] text-gray-500'}`}><Icon name={x.icon} duo cls="w-5 h-5" /></span>
                                     <span className="min-w-0 leading-tight"><span className="block text-[13px] font-extrabold truncate">{x.label}</span><span className={`block text-[10px] truncate ${on ? 'text-white/55' : 'text-gray-400'}`}>{x.hint}</span></span>
                                 </button>; })}
                         </div>

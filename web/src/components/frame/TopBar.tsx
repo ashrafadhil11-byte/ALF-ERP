@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { jwtPayload } from '../../lib/session';
 import { QuickMenu } from '../QuickActions';
+import { Icon } from '../Icon';
 import { CheckInButtons, type useCheckin } from './CheckIn';
 import { Notifications } from './Notifications';
 
@@ -76,7 +77,7 @@ export function TopBar({ ck, onMenu, onProfile, onSearch }: Props) {
                 <div className="flex items-center gap-3 min-w-0">
                     <button type="button" onClick={onMenu} aria-label="Open menu"
                         className="lg:hidden w-11 h-11 rounded-full bg-[#F8F8FA] border border-gray-200/70 flex items-center justify-center text-gray-700 flex-shrink-0">
-                        <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M3 6h18M3 12h18M3 18h18" /></svg>
+                        <Icon name="menu" cls="w-5 h-5" />
                     </button>
                     <div className="text-left min-w-0">
                         <p className="text-sm lg:text-base font-semibold text-gray-400 tracking-tight leading-snug" id="topbarGreeting">{greeting()}</p>
@@ -91,9 +92,7 @@ export function TopBar({ ck, onMenu, onProfile, onSearch }: Props) {
                         className={`relative hidden sm:flex items-center border border-gray-200/70 rounded-full h-11 overflow-hidden transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] shadow-sm ${open ? 'w-64 sm:w-80 bg-white border-gray-300 ring-4 ring-coral-500/10' : 'w-11 bg-[#F8F8FA]'}`}>
                         <button type="button" onClick={expand} title="Search ERP (Ctrl+K)"
                             className="w-11 h-11 flex-shrink-0 flex items-center justify-center text-gray-600 hover:text-gray-900 focus:outline-none">
-                            <svg className={`w-4 h-4 transition-transform duration-300 ${open ? 'text-coral-500 scale-110' : ''}`} id="topSearchIcon" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
-                            </svg>
+                            <span id="topSearchIcon" className={`inline-flex transition-transform duration-300 ${open ? 'text-coral-500 scale-110' : ''}`}><Icon name="search" cls="w-[18px] h-[18px]" /></span>
                         </button>
                         <input id="topSearchInput" ref={input} type="text" value={q}
                             onChange={(e) => { setQ(e.target.value); searchRef.current?.(e.target.value); }}
@@ -109,7 +108,7 @@ export function TopBar({ ck, onMenu, onProfile, onSearch }: Props) {
 
                     <button type="button" id="quickBtn" onClick={() => setQuick(true)} title="Quick jobs: book, update status, payment…" aria-label="Quick jobs"
                         className="flex w-11 h-11 bg-[#F8F8FA] rounded-full border border-gray-200/70 flex items-center justify-center text-gray-700 hover:bg-[#111827] hover:text-white hover:border-[#111827] transition-all shadow-sm flex-shrink-0">
-                        <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4"></path></svg>
+                        <Icon name="plus" cls="w-5 h-5" />
                     </button>
                     <QuickMenu open={quick} onClose={() => setQuick(false)} />
 
@@ -123,9 +122,7 @@ export function TopBar({ ck, onMenu, onProfile, onSearch }: Props) {
                             <p id="topbarProfileName" className="text-xs font-extrabold text-gray-900 leading-none group-hover:text-coral-500 transition-colors">{fullName}</p>
                             <p id="topbarProfileRole" className="text-[10px] font-semibold text-gray-400 mt-1 leading-none">{roleLabel}</p>
                         </div>
-                        <svg className="w-3.5 h-3.5 text-gray-400 group-hover:text-gray-700 transition-transform group-hover:translate-x-0.5 hidden md:block" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7"></path>
-                        </svg>
+                        <span className="w-3.5 h-3.5 text-gray-400 group-hover:text-gray-700 transition-transform group-hover:translate-x-0.5 hidden md:block"><Icon name="chevDown" cls="w-3.5 h-3.5" /></span>
                     </button>
                 </div>
             </header>

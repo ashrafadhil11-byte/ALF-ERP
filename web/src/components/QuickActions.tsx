@@ -26,18 +26,18 @@ export function tilesFor({ role, isCashier = false }: { role: string; isCashier?
     const office = role !== 'staff';          // may use Accounts
     const t: (Tile | false)[] = [
         { id: 'book', group: 'ship', label: 'Book a shipment', hint: 'new booking', icon: 'plus', tone: 'coral', page: 'booking.html' },
-        { id: 'scan', group: 'ship', label: 'Update status', hint: 'scan boxes', icon: 'refresh', tone: 'dark', page: 'status-update.html' },
+        { id: 'scan', group: 'ship', label: 'Update status', hint: 'scan boxes', icon: 'barcode', tone: 'dark', page: 'status-update.html' },
         { id: 'track', group: 'ship', label: 'Find a shipment', hint: 'by AWB number', icon: 'search', tone: 'sky', ask: 'track' },
         { id: 'pickups', group: 'ship', label: 'Pickups', hint: 'collect from customers', icon: 'truck', tone: 'amber', page: 'pickups.html' },
-        { id: 'deliver', group: 'ship', label: 'Deliveries', hint: 'deliver and take proof', icon: 'boxCheck', tone: 'green', page: 'delivery.html' },
-        admin && { id: 'plan', group: 'ship', label: 'Plan a load', hint: 'MAWB up to a weight', icon: 'layers', tone: 'dark', page: 'consolidation.html', search: '?tab=mawb&plan=1' },
+        { id: 'deliver', group: 'ship', label: 'Deliveries', hint: 'deliver and take proof', icon: 'moped', tone: 'green', page: 'delivery.html' },
+        admin && { id: 'plan', group: 'ship', label: 'Plan a load', hint: 'MAWB up to a weight', icon: 'scale', tone: 'dark', page: 'consolidation.html', search: '?tab=mawb&plan=1' },
         { id: 'pay', group: 'money', label: 'Record payment', hint: 'money for a shipment', icon: 'cash', tone: 'green', ask: 'pay' },
-        office && { id: 'sale', group: 'money', label: 'Counter sale', hint: 'sell packing materials', icon: 'box', tone: 'coral', page: 'accounts.html', search: '?tab=overview&do=sale' },
-        office && { id: 'invoice', group: 'money', label: 'New invoice', hint: 'bill a customer', icon: 'clipboard', tone: 'sky', page: 'accounts.html', search: '?tab=invoices&do=invoice' },
-        office && { id: 'expense', group: 'money', label: 'Add expense', hint: 'rent, fuel, salary…', icon: 'wallet', tone: 'amber', page: 'accounts.html', search: '?tab=expenses&do=expense' },
-        manager && { id: 'cash', group: 'money', label: "Close today's cash", hint: 'end of the day', icon: 'lock', tone: 'violet', page: 'accounts.html', search: '?tab=cash' },
-        (role === 'super_admin' || isCashier) && { id: 'approvals', group: 'money', label: 'Approvals', hint: 'payment requests', icon: 'checkCircle', tone: 'amber', page: 'main-office.html', search: '?tab=approvals' },
-        { id: 'help', group: 'help', label: 'How do I…?', hint: 'step-by-step guides', icon: 'checkCircle', tone: 'sky', guide: true },
+        office && { id: 'sale', group: 'money', label: 'Counter sale', hint: 'sell packing materials', icon: 'storefront', tone: 'coral', page: 'accounts.html', search: '?tab=overview&do=sale' },
+        office && { id: 'invoice', group: 'money', label: 'New invoice', hint: 'bill a customer', icon: 'receipt', tone: 'sky', page: 'accounts.html', search: '?tab=invoices&do=invoice' },
+        office && { id: 'expense', group: 'money', label: 'Add expense', hint: 'rent, fuel, salary…', icon: 'coins', tone: 'amber', page: 'accounts.html', search: '?tab=expenses&do=expense' },
+        manager && { id: 'cash', group: 'money', label: "Close today's cash", hint: 'end of the day', icon: 'cashRegister', tone: 'violet', page: 'accounts.html', search: '?tab=cash' },
+        (role === 'super_admin' || isCashier) && { id: 'approvals', group: 'money', label: 'Approvals', hint: 'payment requests', icon: 'sealCheck', tone: 'amber', page: 'main-office.html', search: '?tab=approvals' },
+        { id: 'help', group: 'help', label: 'How do I…?', hint: 'step-by-step guides', icon: 'question', tone: 'sky', guide: true },
         { id: 'farah', group: 'help', label: 'Ask Farah', hint: 'AI helper', icon: 'sparkles', tone: 'violet', farah: true }
     ];
     return t.filter(Boolean) as Tile[];
@@ -55,7 +55,7 @@ export function QuickMenu({ open, onClose }: { open: boolean; onClose: () => voi
         setAsk(null); setAwb('');
     };
     const inner = (t: Tile): ReactNode => <>
-        <span className={`w-11 h-11 rounded-2xl flex items-center justify-center flex-shrink-0 ${TONES[t.tone]}`}><Icon name={t.icon} cls="w-5 h-5" /></span>
+        <span className={`w-11 h-11 rounded-2xl flex items-center justify-center flex-shrink-0 ${TONES[t.tone]}`}><Icon name={t.icon} duo cls="w-6 h-6" /></span>
         <span className="min-w-0 text-left"><span className="block text-[13px] font-extrabold text-gray-900 leading-tight">{t.label}</span><span className="block text-[11px] text-gray-400 truncate">{t.hint}</span></span>
     </>;
     const cls = 'quick-tile flex items-center gap-3 bg-white border border-gray-100 hover:border-gray-300 hover:shadow-md rounded-2xl p-3 transition no-underline';

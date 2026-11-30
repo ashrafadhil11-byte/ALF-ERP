@@ -80,7 +80,7 @@ export function Notifications() {
             <button type="button" ref={btn} id="notifBtn" aria-label="Notifications" aria-haspopup="dialog" aria-expanded={open}
                 onClick={(e) => { e.stopPropagation(); toggle(!open); }}
                 className="relative w-11 h-11 bg-[#F8F8FA] rounded-full border border-gray-200/70 flex items-center justify-center text-gray-700 hover:bg-[#111827] hover:text-white hover:border-[#111827] transition-all shadow-sm">
-                <svg className="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 01-3.4 0" /></svg>
+                <Icon name="bell" cls="w-5 h-5" />
                 <span id="notifBadge" className={`${unread ? 'notif-pop' : 'hidden'} absolute -top-1 -right-1 min-w-[20px] h-5 px-1.5 rounded-full bg-[#E86D58] text-white text-[10px] font-extrabold flex items-center justify-center ring-2 ring-white`}>
                     {unread > 9 ? '9+' : unread}
                 </span>

@@ -2,11 +2,11 @@
 // hint under each item. Groups fold open / closed (remembered; Settings starts folded); the group of the current page
 // always opens. Sign out stays pinned at the bottom.
 import { useEffect, useRef, useState } from 'react';
-import { NAV_ICONS, type NavIconName } from '../../lib/icons';
+import { type NavIconName } from '../../lib/icons';
 import { session } from '../../lib/session';
 import type { PageFile } from '../../lib/pages';
 import { PageLink } from '../PageLink';
-import { Svg } from '../Icon';
+import { NavIcon } from '../Icon';
 
 type Item = [label: string, page: PageFile, icon: NavIconName, show: boolean, hint?: string];
 type Group = { id: string; label?: string; items: Item[]; folded?: boolean };
@@ -29,18 +29,18 @@ function groups(): Group[] {
             ['Pickups', 'pickups.html', 'truck', true, 'collect from customers'],
             ['Update status', 'status-update.html', 'scan', true, 'scan and change status'],
             ['Loads', 'consolidation.html', 'layers', true, 'MAWB · bags · transfers'],
-            ['Deliveries', 'delivery.html', 'truck', true, 'out for delivery · proof']
+            ['Deliveries', 'delivery.html', 'moped', true, 'out for delivery · proof']
         ] },
         { id: 'crm', label: 'Customers', items: [
             ['Customers', 'customers.html', 'users', true, 'profiles · history · points'],
-            ['WhatsApp', 'crm.html', 'chat', true, 'message customers']
+            ['WhatsApp', 'crm.html', 'whatsapp', true, 'message customers']
         ] },
         { id: 'biz', label: 'Money', items: [
             ['Accounts', 'accounts.html', 'cash', role !== 'staff', 'invoices · cash · costs'],
-            ['Suppliers & agents', 'suppliers.html', 'building', role !== 'staff', 'who we pay'],
+            ['Suppliers & agents', 'suppliers.html', 'handshake', role !== 'staff', 'who we pay'],
             ['Main Office', 'main-office.html', 'wallet', isMainOffice, 'approve and pay'],
             ['Warehouse', 'warehouse.html', 'warehouse', isWarehouse || isAdmin, 'packing stock'],
-            ['Reports', 'reports.html', 'chart', isAdmin, 'charts and exports']
+            ['Reports', 'reports.html', 'chartLine', isAdmin, 'charts and exports']
         ] },
         { id: 'team', label: 'Team', items: [
             ['Attendance', 'attendance.html', 'clock', true, 'check in · leave'],
@@ -50,12 +50,12 @@ function groups(): Group[] {
             ['Branches', 'branches.html', 'building', isAdmin, 'branches and offices'],
             ['Integrations', 'integrations.html', 'link', isAdmin, 'carriers · AI · keys'],
             ['Activity log', 'activity.html', 'pulse', isAdmin, 'who did what'],
-            ['Backups', 'backups.html', 'link', role === 'super_admin', 'nightly copies']
+            ['Backups', 'backups.html', 'database', role === 'super_admin', 'nightly copies']
         ] }
     ] as Group[]).map(g => ({ ...g, items: g.items.filter(i => i[3]) })).filter(g => g.items.length);
 }
 
-const navSvg = (icon: NavIconName, extra = '') => <Svg d={NAV_ICONS[icon]} cls={`w-[18px] h-[18px] flex-shrink-0 ${extra}`} />;
+const navSvg = (icon: NavIconName, extra = '', duo = true) => <NavIcon name={icon} duo={duo} cls={`w-5 h-5 flex-shrink-0 ${extra}`} />;
 
 function readFolded(): Record<string, boolean> {
     try { return JSON.parse(localStorage.getItem('alf_nav_folded') || '{}'); } catch { return {}; }
@@ -111,7 +111,7 @@ export function Sidebar({ current }: { current: PageFile | undefined }) {
                         <div key={g.id} className="nav-group" data-group={g.id}>
                             <button type="button" onClick={() => toggle(g.id)} aria-expanded={open}
                                 className="nav-head w-full flex items-center justify-between px-3.5 pt-3 pb-1.5 text-[10px] font-extrabold uppercase tracking-wider text-gray-400 hover:text-gray-600">
-                                <span>{g.label}</span>{navSvg('chev', `nav-chev transition-transform ${open ? '' : '-rotate-90'}`)}
+                                <span>{g.label}</span>{navSvg('chev', `nav-chev !w-3.5 !h-3.5 transition-transform ${open ? '' : '-rotate-90'}`, false)}
                             </button>
                             <div className={`nav-items space-y-0.5 ${open ? '' : 'hidden'}`}>{g.items.map(item)}</div>
                         </div>
