@@ -8,6 +8,7 @@ import { Navigate } from 'react-router-dom';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Modal, useDismiss } from '../components/Modal';
 import { Icon } from '../components/Icon';
+import type { IconName } from '../lib/icons';
 import { PhoneField, type PhoneHandle } from '../components/fields/PhoneField';
 import { CityField, CountryField } from '../components/fields/PlaceFields';
 import { api } from '../lib/api';
@@ -27,10 +28,25 @@ const METHOD_LABEL: Record<string, string> = { cash: 'Cash', card: 'Card', bank:
 const PRICE_LABEL: Record<string, string> = { per_kg: 'Per kg', per_box: 'Per box', box_size: 'By box size', per_cbm: 'Per CBM', doc_slab: 'Documents (slab)', vol_band: 'Weight band', per_package: 'Per package' };
 const STATUS_PILL: Record<string, string> = { paid: 'pill-green', partial: 'pill-amber', unpaid: 'pill-coral', void: 'pill-gray' };
 const TABS: [string, string, boolean?][] = [
-    ['overview', 'Overview'], ['invoices', 'Invoices'], ['payments', 'Receipts'], ['expenses', 'Expenses'],
-    ['cash', 'Cash closing'], ['money', 'Cash & bank'], ['balances', 'Customer balances'], ['pricing', 'Pricing'], ['costs', 'Cost center'], ['parties', 'Suppliers & agents'], ['materials', 'Packing materials'], ['inventory', 'Inventory'], ['purchases', 'Purchases'],
+    ['overview', 'Overview'], ['invoices', 'Invoices'], ['payments', 'Money received'], ['expenses', 'Expenses'],
+    ['cash', "Close today's cash"], ['money', 'Cash & bank'], ['balances', 'Who owes us'], ['pricing', 'Price lists'], ['costs', 'Load costs'], ['parties', 'Suppliers & agents'], ['materials', 'Packing materials'], ['inventory', 'Stock'], ['purchases', 'Purchases'],
     ['journal', 'Journal', true], ['chart', 'Chart of accounts', true]
 ];
+// The tabs in 5 plain groups (+ Overview): pick a group, then (if it has more than one) the page inside it.
+const GROUPS: { id: string; label: string; hint: string; icon: IconName; tabs: string[]; full?: boolean }[] = [
+    { id: 'overview', label: 'Overview', hint: 'money at a glance', icon: 'chart', tabs: ['overview'] },
+    { id: 'customer', label: 'Customer money', hint: 'invoices · received · who owes', icon: 'cash', tabs: ['invoices', 'payments', 'balances'] },
+    { id: 'spending', label: 'Our spending', hint: 'expenses · purchases · suppliers', icon: 'wallet', tabs: ['expenses', 'purchases', 'parties', 'costs'] },
+    { id: 'cash', label: 'Cash', hint: 'close today · cash & bank', icon: 'lock', tabs: ['cash', 'money'] },
+    { id: 'stock', label: 'Prices & stock', hint: 'price lists · materials · stock', icon: 'box', tabs: ['pricing', 'materials', 'inventory'] },
+    { id: 'books', label: 'Bookkeeping', hint: 'head office', icon: 'clipboard', tabs: ['journal', 'chart'], full: true }
+];
+const TAB_HINT: Record<string, string> = {
+    invoices: 'bills to customers', payments: 'receipts for money taken', balances: 'unpaid, by customer', expenses: 'rent, fuel, salaries…',
+    purchases: 'bought on account', parties: 'who we pay', costs: 'cost of each load', cash: 'count and close the day', money: 'balances of each account',
+    pricing: 'rates per kg / box', materials: 'boxes, tape, sell price', inventory: 'what is in stock', journal: 'all entries', chart: 'account list'
+};
+const groupOf = (t: string) => GROUPS.find(g => g.tabs.includes(t)) || GROUPS[0];
 const SERVICES = [['air', 'Air'], ['sea', 'Sea'], ['customs', 'Customs'], ['delivery', 'Delivery'], ['trucking', 'Trucking'], ['packing', 'Packing'], ['materials', 'Materials']];
 const $ = (id: string) => document.getElementById(id) as HTMLInputElement;
 const val = (id: string) => $(id)?.value;
@@ -1027,9 +1043,23 @@ function AccountsPage() {
                     </div>
                 </section>
 
-                <div id="tabs" className="flex flex-wrap gap-1.5 bg-[#F8F8FA] p-1.5 rounded-[1.5rem] w-fit mb-5" role="tablist">
-                    {ctx.loaded && TABS.filter(([, , fullOnly]) => !fullOnly || ctx.full).map(([k, l]) => <button key={k} type="button" className="tab px-4 py-2 rounded-full text-xs font-extrabold" data-tab={k} aria-selected={k === tab} onClick={() => setTab(k)}>{l}</button>)}
-                </div>
+                {ctx.loaded && (() => {
+                    const g = groupOf(tab);
+                    const label = (k: string) => TABS.find(t => t[0] === k)?.[1] || k;
+                    return <nav id="tabs" aria-label="Accounts sections" className="mb-5">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 2xl:grid-cols-6 gap-2">
+                            {GROUPS.filter(x => !x.full || ctx.full).map(x => { const on = x.id === g.id;
+                                return <button key={x.id} type="button" data-group={x.id} aria-pressed={on} onClick={() => !on && setTab(x.tabs[0])}
+                                    className={`flex items-center gap-2.5 text-left p-2.5 rounded-2xl border transition ${on ? 'bg-[#111827] border-[#111827] text-white shadow-md' : 'bg-white border-gray-100 hover:border-gray-300'}`}>
+                                    <span className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${on ? 'bg-white/10 text-[#E86D58]' : 'bg-[#F8F8FA] text-gray-500'}`}><Icon name={x.icon} cls="w-[18px] h-[18px]" /></span>
+                                    <span className="min-w-0 leading-tight"><span className="block text-[13px] font-extrabold truncate">{x.label}</span><span className={`block text-[10px] truncate ${on ? 'text-white/55' : 'text-gray-400'}`}>{x.hint}</span></span>
+                                </button>; })}
+                        </div>
+                        {g.tabs.length > 1 && <div className="flex flex-wrap gap-1.5 bg-[#F8F8FA] p-1.5 rounded-[1.5rem] w-fit mt-3" role="tablist">
+                            {g.tabs.map(k => <button key={k} type="button" role="tab" className="tab px-4 py-2 rounded-full text-xs font-extrabold" data-tab={k} aria-selected={k === tab} title={TAB_HINT[k]} onClick={() => setTab(k)}>{label(k)}</button>)}
+                        </div>}
+                    </nav>;
+                })()}
                 <div id="panel">
                     {view.kind === 'loading' ? <div className="h-40 flex items-center justify-center text-xs font-bold text-gray-300 animate-pulse">{'Loading…'}</div>
                         : view.kind === 'error' ? <div key={view.n} className="ui-fade">{view.init ? <p className="p-10 text-center text-sm text-gray-500 bg-[#F8F8FA] rounded-[2rem]">{view.msg}</p> : <p className="p-6 text-xs text-coral-600 bg-[#FFF5F3] rounded-2xl">{view.msg}</p>}</div>

@@ -128,6 +128,22 @@
   max kg, one destination, all or chosen branches; first come first go; an AWB's boxes never split; actual box weight;
   later lighter shipments fill the space. Untick, then "Create & load" (number, box start) — or Farah's Confirm card.
 
+## Easier to use (part 1) · birthdays (no migration)
+- **Menu by job, in plain words**, each item with a small hint: Home · Messages · Farah · To-do · Daily summary;
+  Shipments (Book a shipment, All shipments, Pickups, Update status, Loads, Deliveries); Customers; Money; Team;
+  Settings (starts folded).
+- **Home quick buttons** under the top bar, chosen by role: Book a shipment, Update status, Record payment and Find a
+  shipment (type or scan the AWB), Pickups, Ask Farah; managers "Close today's cash"; head office "Plan a load"
+  (opens the planner); super admin / cashier "Approvals"; drivers "My pickups" and "Deliveries" first.
+- **Accounts in 5 groups** (+ Overview): Customer money (Invoices · Money received · Who owes us) · Our spending
+  (Expenses · Purchases · Suppliers & agents · Load costs) · Cash (Close today's cash · Cash & bank) · Prices & stock
+  (Price lists · Packing materials · Stock) · Bookkeeping (head office: Journal · Chart of accounts). Old ?tab= links work.
+- **Every page says what it is for**: its name and one plain line under the greeting, and a **? Help** button that
+  asks Farah how to use that page (step-by-step guides come next).
+- **Birthdays** (from the date of birth in Staff & users): the person sees a birthday card the first time they open the
+  ERP that day, and Farah wishes them. Every colleague gets a note from Farah the day before ("tomorrow is …'s
+  birthday") and on the day (with a link to message them). Sent by the 6 am job. 29 Feb → 28 Feb in other years.
+
 ## Needs setting once
 - **CRON_SECRET** in Vercel → Settings → Environment Variables (Production): any long random text. Vercel then signs its
   scheduled calls; without it the 8 pm summary save and the nightly backup do not run (the pages still work).

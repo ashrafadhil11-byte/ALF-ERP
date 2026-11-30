@@ -7,6 +7,7 @@ import { session } from '../../lib/session';
 import { useLive } from '../../lib/live';
 import { Loading, type Dash } from './ui';
 import { WIDGETS } from './widgets';
+import { QuickActions } from '../../components/QuickActions';
 import './dashboard.css';
 
 type Item = { id: string; size: string };
@@ -256,6 +257,7 @@ export function Dashboard() {
                     </div>
                 </div>
             </section>
+            <QuickActions isDriver={!!dash?.me?.is_driver} />
 
             <div id="customize-mode-banner" className={`${edit ? 'flex' : 'hidden'} items-center justify-between bg-[#111827] text-white px-5 py-3 rounded-2xl mb-4 shadow-md flex-shrink-0`}>
                 <div className="flex items-center gap-3">

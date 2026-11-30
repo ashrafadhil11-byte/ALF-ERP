@@ -159,8 +159,8 @@ export function Consolidation() {
     const [cOpen, setCOpen] = useState(false);
     const [kind, setKind] = useState('mawb');
     const blankC = { no: '', carrier: '', flight: '', size: '20GP', seal: '', voy: '', bl: '', eta: '', date: '', notes: '', boxStart: '' };
-    const [planOpen, setPlanOpen] = useState(false);
     const isHO = ['super_admin', 'head_office'].includes(session.role());
+    const [planOpen, setPlanOpen] = useState(() => isHO && params.get('plan') === '1');   // Home → "Plan a load"
     const [cf, setCf] = useState(blankC);
     const cDest = useRef<ComboboxHandle>(null);
     const setC = (k: keyof typeof cf) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setCf(v => ({ ...v, [k]: e.target.value }));

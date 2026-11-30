@@ -5,6 +5,7 @@
 import { requireSession, ADMIN_ROLES } from '../_lib/auth.js';
 import { runCarrierSync } from '../_lib/carrier-sync.js';
 import { runReports } from '../_lib/ai-tasks.js';
+import { birthdayNotes } from '../_lib/birthdays.js';
 import { cleanOrderNo } from '../_lib/booking-map.js';
 
 export const config = { maxDuration: 60 };
@@ -18,7 +19,9 @@ export default async function handler(req, res) {
             }
             let reports = null;
             try { reports = await runReports('morning'); } catch (e) { console.error('[ai-reports] morning failed:', e.message); reports = { error: e.message }; }
-            return res.status(200).json({ ...(await runCarrierSync({ limit: 60 })), reports });
+            let birthdays = null;
+            try { birthdays = await birthdayNotes(new Date(Date.now() + 4 * 36e5).toISOString().slice(0, 10)); } catch (e) { console.error('[birthdays] failed:', e.message); birthdays = { error: e.message }; }
+            return res.status(200).json({ ...(await runCarrierSync({ limit: 60 })), reports, birthdays });
         }
 
         if (req.method === 'POST') {

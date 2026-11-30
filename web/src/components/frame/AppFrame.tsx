@@ -3,6 +3,8 @@
 // lays them out as children of <body> (the React root uses display:contents).
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
+import { PageHead } from './PageHead';
+import { BirthdayCard } from '../BirthdayCard';
 import { pageByPath, TITLES, type PageFile } from '../../lib/pages';
 import { Sidebar } from './Sidebar';
 import { BottomNav } from './BottomNav';
@@ -66,6 +68,7 @@ export function AppFrame({ children, mainClassName = MAIN_CLASS, onSearch, after
             </div>
             <main className={mainClassName}>
                 <TopBar ck={ck} onMenu={() => setMenuOpen(v => !v)} onProfile={() => setProfileOpen(true)} onSearch={onSearch} />
+                <PageHead current={current} />
                 {children}
             </main>
             {after}
@@ -74,6 +77,7 @@ export function AppFrame({ children, mainClassName = MAIN_CLASS, onSearch, after
             <ShipmentPeek />
             <PackingHost />
             <PaymentHost />
+            <BirthdayCard />
             <ProfileDrawer open={profileOpen} onClose={() => setProfileOpen(false)} />
             <CheckInReminder ck={ck} onAttendancePage={current === 'attendance.html'} />
         </>

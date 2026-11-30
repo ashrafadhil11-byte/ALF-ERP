@@ -1,5 +1,6 @@
-// Desktop sidebar (and the phone slide-in menu) — same groups, rules and look as admin/components/sidebar.js.
-// Groups fold open / closed (remembered); the group of the current page always opens. Sign out stays pinned at the bottom.
+// Desktop sidebar (and the phone slide-in menu). Grouped by the job you want to do, named in plain words, with a small
+// hint under each item. Groups fold open / closed (remembered; Settings starts folded); the group of the current page
+// always opens. Sign out stays pinned at the bottom.
 import { useEffect, useRef, useState } from 'react';
 import { NAV_ICONS, type NavIconName } from '../../lib/icons';
 import { session } from '../../lib/session';
@@ -7,8 +8,8 @@ import type { PageFile } from '../../lib/pages';
 import { PageLink } from '../PageLink';
 import { Svg } from '../Icon';
 
-type Item = [label: string, page: PageFile, icon: NavIconName, show: boolean];
-type Group = { id: string; label?: string; items: Item[] };
+type Item = [label: string, page: PageFile, icon: NavIconName, show: boolean, hint?: string];
+type Group = { id: string; label?: string; items: Item[]; folded?: boolean };
 
 function groups(): Group[] {
     const role = session.role();
@@ -16,34 +17,39 @@ function groups(): Group[] {
     const isWarehouse = session.isWarehouse();
     const isMainOffice = role === 'super_admin' || session.isCashier();
     return ([
-        { id: 'top', items: [[isAdmin ? 'Global Overview' : 'Dashboard', 'super-dashboard.html', 'home', true], ['Messages', 'messages.html', 'chat', true], ['Farah · AI', 'assistant.html', 'sparkles', true], ['To-do', 'todo.html', 'checkCircle', true], ['Daily summary', 'summary.html', 'chart', isAdmin || role === 'branch_manager']] },
-        { id: 'ops', label: 'Operations', items: [
-            ['Shipments & AWB', 'shipments.html', 'ship', true],
-            ['New Booking', 'booking.html', 'plus', true],
-            ['Pickups', 'pickups.html', 'truck', true],
-            ['Scan & Update', 'status-update.html', 'scan', true],
-            ['Delivery & POD', 'delivery.html', 'truck', true],
-            ['Consolidation & Bulk', 'consolidation.html', 'layers', true]
+        { id: 'top', items: [
+            ['Home', 'super-dashboard.html', 'home', true, isAdmin ? 'all branches today' : 'your day at a glance'],
+            ['Messages', 'messages.html', 'chat', true, 'chat with the team'],
+            ['Farah · AI', 'assistant.html', 'sparkles', true, 'ask anything, get help'],
+            ['To-do', 'todo.html', 'checkCircle', true, 'your own list'],
+            ['Daily summary', 'summary.html', 'chart', isAdmin || role === 'branch_manager', "today's numbers"]] },
+        { id: 'ops', label: 'Shipments', items: [
+            ['Book a shipment', 'booking.html', 'plus', true, 'new booking at the counter'],
+            ['All shipments', 'shipments.html', 'ship', true, 'find · edit · print'],
+            ['Pickups', 'pickups.html', 'truck', true, 'collect from customers'],
+            ['Update status', 'status-update.html', 'scan', true, 'scan and change status'],
+            ['Loads', 'consolidation.html', 'layers', true, 'MAWB · bags · transfers'],
+            ['Deliveries', 'delivery.html', 'truck', true, 'out for delivery · proof']
         ] },
-        { id: 'crm', label: 'CRM', items: [
-            ['Customers', 'customers.html', 'users', true],
-            ['WhatsApp', 'crm.html', 'chat', true]
+        { id: 'crm', label: 'Customers', items: [
+            ['Customers', 'customers.html', 'users', true, 'profiles · history · points'],
+            ['WhatsApp', 'crm.html', 'chat', true, 'message customers']
         ] },
-        { id: 'biz', label: 'Money & stock', items: [
-            ['Accounts', 'accounts.html', 'cash', role !== 'staff'],
-            ['Reports', 'reports.html', 'chart', isAdmin],
-            ['Main Office', 'main-office.html', 'wallet', isMainOffice],
-            ['Warehouse', 'warehouse.html', 'warehouse', isWarehouse || isAdmin]
+        { id: 'biz', label: 'Money', items: [
+            ['Accounts', 'accounts.html', 'cash', role !== 'staff', 'invoices · cash · costs'],
+            ['Main Office', 'main-office.html', 'wallet', isMainOffice, 'approve and pay'],
+            ['Warehouse', 'warehouse.html', 'warehouse', isWarehouse || isAdmin, 'packing stock'],
+            ['Reports', 'reports.html', 'chart', isAdmin, 'charts and exports']
         ] },
         { id: 'team', label: 'Team', items: [
-            ['Attendance', 'attendance.html', 'clock', true],
-            ['Staff & Users', 'create-user.html', 'staff', isAdmin]
+            ['Attendance', 'attendance.html', 'clock', true, 'check in · leave'],
+            ['Staff & users', 'create-user.html', 'staff', isAdmin, 'people and access']
         ] },
-        { id: 'admin', label: 'Settings', items: [
-            ['Branch Network', 'branches.html', 'building', isAdmin],
-            ['Integrations', 'integrations.html', 'link', isAdmin],
-            ['Activity Log', 'activity.html', 'pulse', isAdmin],
-            ['Backups', 'backups.html', 'link', role === 'super_admin']
+        { id: 'admin', label: 'Settings', folded: true, items: [
+            ['Branches', 'branches.html', 'building', isAdmin, 'branches and offices'],
+            ['Integrations', 'integrations.html', 'link', isAdmin, 'carriers · AI · keys'],
+            ['Activity log', 'activity.html', 'pulse', isAdmin, 'who did what'],
+            ['Backups', 'backups.html', 'link', role === 'super_admin', 'nightly copies']
         ] }
     ] as Group[]).map(g => ({ ...g, items: g.items.filter(i => i[3]) })).filter(g => g.items.length);
 }
@@ -58,7 +64,7 @@ export function Sidebar({ current }: { current: PageFile | undefined }) {
     // remembered folds; the group of the current page starts open, and any group can then be folded or opened
     const folded = useRef(readFolded());
     const [openMap, setOpenMap] = useState<Record<string, boolean>>(() =>
-        Object.fromEntries(groups().map(g => [g.id, g.items.some(i => i[1] === current) || !folded.current[g.id]])));
+        Object.fromEntries(groups().map(g => [g.id, g.items.some(i => i[1] === current) || !(folded.current[g.id] ?? g.folded)])));
     const nav = useRef<HTMLElement>(null);
     const prefetched = useRef(new Set<string>());
 
@@ -80,12 +86,14 @@ export function Sidebar({ current }: { current: PageFile | undefined }) {
         const l = document.createElement('link'); l.rel = 'prefetch'; l.href = a.href; document.head.appendChild(l);
     };
 
-    const item = ([label, page, icon]: Item) => {
+    const item = ([label, page, icon, , hint]: Item) => {
         const on = current === page;
         return (
-            <PageLink key={page} page={page} aria-current={on ? 'page' : undefined}
-                className={`nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[13px] transition-colors ${on ? 'bg-[#111827] text-white font-semibold shadow-sm' : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50 font-medium'}`}>
-                {navSvg(icon, on ? 'text-[#E86D58]' : '')}<span className="truncate">{label}</span>
+            <PageLink key={page} page={page} aria-current={on ? 'page' : undefined} title={hint ? `${label} — ${hint}` : label}
+                className={`nav-item flex items-center gap-3 px-3.5 py-2 rounded-xl text-[13px] transition-colors ${on ? 'bg-[#111827] text-white font-semibold shadow-sm' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50 font-medium'}`}>
+                {navSvg(icon, on ? 'text-[#E86D58]' : '')}
+                <span className="min-w-0 leading-tight"><span className="block truncate">{label}</span>
+                    {hint && <span className={`nav-hint block truncate text-[10px] font-medium ${on ? 'text-white/55' : 'text-gray-400'}`}>{hint}</span>}</span>
             </PageLink>
         );
     };

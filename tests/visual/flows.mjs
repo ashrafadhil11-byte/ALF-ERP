@@ -134,7 +134,7 @@ const FLOWS = {
         ['invoice-close', async (p) => { await p.click('#formModal .btn-light:has-text("Close")'); }],
         ['range-year', async (p) => { await p.click('[data-range="year"]'); }],
         ['branch', async (p) => { await p.selectOption('#fBranch', 'ALFSLL'); }],
-        ['invoices', async (p) => { await p.click('[data-tab="invoices"]'); }],
+        ['invoices', async (p) => { await p.click('[data-group="customer"]'); }],
         ['invoices-all', async (p) => { await p.click('[data-inv-status="all"]'); }],
         ['invoices-search', async (p) => { await p.fill('#invQ', 'fath'); await p.waitForTimeout(700); }],
         ['invoice-row', async (p) => { await p.click('[data-inv] >> nth=0'); }],
