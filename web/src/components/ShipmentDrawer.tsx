@@ -7,6 +7,8 @@ import { Icon } from './Icon';
 import { PageLink } from './PageLink';
 import { api } from '../lib/api';
 import { openPacking } from './PackingList';
+import { openPayment, PayTag, type Money } from './PaymentDialog';
+import { useLive } from '../lib/live';
 import { toast } from '../lib/toast';
 import type { IconName } from '../lib/icons';
 
@@ -17,7 +19,7 @@ export const fmtDate = (iso: string | undefined | null, opts: Intl.DateTimeForma
 export const vars = (o: Record<string, string | number>) => o as CSSProperties;
 
 type Fab = (icon: IconName, label: string, onClick: () => void, cls?: string) => ReactNode;
-export type DrawerActions = (b: any, ctx: { cancelled: boolean; fab: Fab }) => ReactNode;
+export type DrawerActions = (b: any, ctx: { cancelled: boolean; fab: Fab; money?: Money | null }) => ReactNode;
 
 /** awb = the shipment shown (null = closed); bump `version` to load it again after a change */
 export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: string | null; version?: number; onClose: () => void; actions?: DrawerActions }) {
@@ -25,7 +27,7 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
     const statusInfo = useRef<Record<string, any>>({});
     statusInfo.current = Object.fromEntries((statusQ.data?.statuses || []).map((s: any) => [s.code, s]));
     const drawerOpen = Boolean(awb);
-    const [card, setCard] = useState<{ state: 'loading' } | { state: 'error'; msg: string } | { state: 'ok'; b: any; events: any[] }>({ state: 'loading' });
+    const [card, setCard] = useState<{ state: 'loading' } | { state: 'error'; msg: string } | { state: 'ok'; b: any; events: any[]; money?: Money | null }>({ state: 'loading' });
     const [cardTab, setCardTab] = useState<'info' | 'track' | 'pod'>('info');
     const [pod, setPod] = useState<{ b: any; list: any[] } | null>(null);
     const [copied, setCopied] = useState(false);
@@ -34,9 +36,9 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
         const mine = ++drawerSeq.current;
         setCard({ state: 'loading' }); setCardTab('info'); setPod(null); setCopied(false);
         try {
-            const { booking, events } = await api('/api/bookings?awb=' + encodeURIComponent(a));
+            const { booking, events, money } = await api('/api/bookings?awb=' + encodeURIComponent(a));
             if (mine !== drawerSeq.current) return;
-            setCard({ state: 'ok', b: booking, events });
+            setCard({ state: 'ok', b: booking, events, money });
             loadPod(booking, mine);
         } catch (e) { if (mine === drawerSeq.current) setCard({ state: 'error', msg: (e as Error).message }); }
     }
@@ -47,6 +49,10 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
         if (mine === drawerSeq.current) setPod({ b, list: l });
     }
     function closeDrawer() { onClose(); }
+    useLive(async () => {
+        if (!awb) return;
+        try { const { booking, events, money } = await api('/api/bookings?awb=' + encodeURIComponent(awb)); setCard(c => c.state === 'ok' && c.b.awb === booking.awb ? { state: 'ok', b: booking, events, money } : c); } catch { /* keep what is shown */ }
+    });
     // open / reload when the shipment (or the reload counter) changes
     useEffect(() => {
         if (!awb) { document.body.style.overflow = ''; return; }
@@ -82,7 +88,7 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
     };
 
 
-    function renderCard(b: any, events: any[]) {
+    function renderCard(b: any, events: any[], money?: Money | null) {
         const sea = /sea/i.test(b.package_type || '');
         const st = statusInfo.current[b.current_status_code] || {};
         const exception = Boolean(st.is_exception);
@@ -199,6 +205,11 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
                             <div><p className="sx-k !text-coral-600">Booked</p><p className="sx-v">{fmtDate(b.booked_at, { day: '2-digit', month: 'short', year: 'numeric' })}</p></div>
                             <span className="sx-chip !bg-white"><Icon name={b.source === 'alfarhaonline' ? 'link' : 'edit'} cls="w-3.5 h-3.5" /><span>{b.source === 'alfarhaonline' ? `Al-Farha ${b.external_ref || ''}` : 'Manual entry'}</span></span>
                         </div>
+                        <div className="sx-tile ui-lift mt-2.5 flex items-center justify-between gap-3" data-payment>
+                            <div className="min-w-0"><p className="sx-k">Payment</p><div className="mt-1"><PayTag money={money || { status: 'none', invoice: null }} /></div>
+                                {money?.invoice && <p className="text-[11px] text-gray-400 mt-1">{`${money.invoice.invoice_no} · ${money.invoice.currency} ${money.invoice.total.toFixed(3)} · paid ${money.invoice.paid.toFixed(3)}`}</p>}</div>
+                            {money?.status !== 'paid' && <button type="button" className="btn btn-light btn-sm flex-shrink-0" onClick={() => openPayment(b.awb)}><Icon name="cash" cls="w-3.5 h-3.5" />Record payment</button>}
+                        </div>
                         {(b.delivery_docket || b.delivery_agent) && <div className="sx-tile ui-lift mt-2.5 flex items-center justify-between gap-3" data-delivery-agent>
                             <div className="min-w-0"><p className="sx-k">Delivery agent</p><p className="sx-v truncate">{`${b.delivery_agent || '—'} `}<span className="text-gray-400 text-[11px]">{`· ${b.delivery_docket || '—'}`}</span></p></div>
                             <p className="text-[11px] font-bold text-right text-gray-500">{b.carrier_error ? <span className="text-coral-600">{b.carrier_error}</span> : 'Tracked by carrier sync'}</p>
@@ -238,7 +249,7 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
             </div>
 
             <footer className="sx-foot">
-                {actions ? actions(b, { cancelled, fab }) : <>
+                {actions ? actions(b, { cancelled, fab, money }) : <>
                     <button type="button" className="fab fab-open flex-shrink-0" title="Packing list" onClick={() => openPacking(b.awb)}><Icon name="box" /><span className="fab-label">Packing list</span></button>
                     <PageLink page="shipments.html" search={`?awb=${encodeURIComponent(b.awb)}`} data-peek="off" className="fab fab-open flex-shrink-0" title="Open in Shipments"><Icon name="box" /><span className="fab-label">Open in Shipments</span></PageLink>
                     <PageLink page="status-update.html" search={`?awb=${encodeURIComponent(b.awb)}`} className="fab fab-open fab-primary flex-shrink-0" title="Update status"><Icon name="refresh" /><span className="fab-label">Update status</span></PageLink>
@@ -254,7 +265,7 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
                     ? <div className="flex flex-col items-center justify-center gap-3 h-72 text-xs font-bold text-gray-300"><span className="w-10 h-10 rounded-full border-4 border-gray-100 border-t-coral-500 animate-spin"></span>Loading shipment…</div>
                     : card.state === 'error'
                         ? <div className="p-8"><p className="text-xs text-coral-600">{card.msg}</p><button type="button" className="btn btn-light btn-sm mt-4" onClick={closeDrawer}>Close</button></div>
-                        : renderCard(card.b, card.events))}
+                        : renderCard(card.b, card.events, card.money))}
             </div>
         </div>
     </>;

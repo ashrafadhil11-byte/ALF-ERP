@@ -111,6 +111,23 @@
   AWBs, checks them all in the ERP (found, your branch, already assigned), reads carrier + docket per row, asks when
   something is missing or unclear, and prepares one card. Photos are not read yet (needs a text-reader library).
 
+## Payments after booking · shipper ID · combined columns · box numbers · load planner (migration 035)
+- **Payment at booking:** Not paid yet (default) / Paid in full / Part paid (amount) / Credit account / Pay on delivery;
+  paid by cash, card or bank transfer. **Record payment** later from the shipment card (any page) or the booking's done
+  screen: amount (full or part), method, reference; the card shows Paid / Part paid · balance / Unpaid / No charge yet.
+  Staff can record for their own branch. A shipment without an invoice (Al-Farha Online orders) asks for the charge first.
+- **Al-Farha Online:** the shipper ID (`sender_id`) is fetched. Their API sends no payment today; the ERP reads it
+  automatically once they add: `payment_status` (paid | partial | pending), `paid_amount`, `payment_mode` (cash | card |
+  bank) and `amount` (the total charge). Fetched orders with a charge get an invoice (unpaid unless their API says paid).
+- **Manifest export:** combined columns — ready-made "Shipper name & ID", "Receiver name & phone", "Receiver full address"
+  (address, city, state, PIN), or **Combine fields** (your name, your fields in your order, comma / dash / slash / space /
+  new line in the cell). Also a "Box numbers" column.
+- **Box numbers:** a consolidation's boxes are numbered from a chosen start (401, D1, A-001…) in loading order, an AWB's
+  boxes together. Numbers stay once given; removing a shipment leaves a gap; "Renumber" starts again.
+- **Plan a load** (head office / super admin; Consolidation → MAWB / Bags, or ask Farah "plan 399 kg to India"):
+  max kg, one destination, all or chosen branches; first come first go; an AWB's boxes never split; actual box weight;
+  later lighter shipments fill the space. Untick, then "Create & load" (number, box start) — or Farah's Confirm card.
+
 ## Needs setting once
 - **CRON_SECRET** in Vercel → Settings → Environment Variables (Production): any long random text. Vercel then signs its
   scheduled calls; without it the 8 pm summary save and the nightly backup do not run (the pages still work).

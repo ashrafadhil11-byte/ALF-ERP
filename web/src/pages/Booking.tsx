@@ -7,6 +7,7 @@ import { AppFrame } from '../components/frame/AppFrame';
 import { Modal } from '../components/Modal';
 import { Icon } from '../components/Icon';
 import { PageLink } from '../components/PageLink';
+import { openPayment, PayTag, type Money } from '../components/PaymentDialog';
 import { Combobox, type ComboboxHandle } from '../components/fields/Combobox';
 import { PhoneField, type PhoneHandle } from '../components/fields/PhoneField';
 import { PostalLookup, type Place } from '../components/fields/PostalLookup';
@@ -40,7 +41,7 @@ export function Booking() {
     const [intake, setIntake] = useState('drop_off');
     const [, bump] = useState(0);
     const rerender = () => bump(n => n + 1);
-    const [v, setV] = useState({ packageType: 'Parcel', senderName: '', senderId: '', rcvName: '', house: '', street: '', landmark: '', pin: '', po: '', contents: '', declared: '', payment: 'cash', notes: '' });
+    const [v, setV] = useState({ packageType: 'Parcel', senderName: '', senderId: '', rcvName: '', house: '', street: '', landmark: '', pin: '', po: '', contents: '', declared: '', payment: 'cash', payStatus: 'unpaid', paidAmount: '', notes: '' });
     const set = (k: keyof typeof v) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setV(x => ({ ...x, [k]: e.target.value }));
     const boxKey = useRef(1);
     const [boxes, setBoxes] = useState<Box[]>([{ k: 0, commodity: 'GEN', weight: '', l: '', w: '', h: '' }]);
@@ -251,6 +252,7 @@ export function Booking() {
     const [done, setDone] = useState<any>(null);
     const [doneOpen, setDoneOpen] = useState(false);
     const [doneSub, setDoneSub] = useState('');
+    const [doneMoney, setDoneMoney] = useState<Money | null>(null);
     const form = useRef<HTMLFormElement>(null);
     async function submit(e: React.FormEvent) {
         e.preventDefault();
@@ -274,9 +276,12 @@ export function Booking() {
             origin_city: b.location || '', origin_country: b.country || '',
             cargo_type_code: t.code, package_type: v.packageType, intake_mode: intake,
             weight: actual, pieces: bx.length, chargeable_weight: chargeKg, boxes: bx,
-            contents: v.contents, declared_value: v.declared, amount, payment_method: v.payment, notes: v.notes
+            contents: v.contents, declared_value: v.declared, amount, notes: v.notes,
+            payment_method: ['credit', 'pay_on_delivery', 'unpaid'].includes(v.payStatus) ? v.payStatus : v.payment
         };
-        const payText = (document.getElementById('payment') as HTMLSelectElement).selectedOptions[0].text;
+        const payText = v.payStatus === 'full' ? `paid in full (${v.payment.replace('_', ' ')})` : v.payStatus === 'partial' ? `part paid ${num(v.paidAmount).toFixed(3)} (${v.payment.replace('_', ' ')})`
+            : v.payStatus === 'credit' ? 'credit account' : v.payStatus === 'pay_on_delivery' ? 'pay on delivery' : 'not paid yet';
+        if (v.payStatus === 'partial' && !(num(v.paidAmount) > 0 && num(v.paidAmount) < num(amount))) { toast(false, 'Enter the part paid (less than the total).'); return; }
         const ok = await confirm({ title: 'Book this shipment?', confirmText: 'Book now', message: <>Check the details. Choose <b>Cancel</b> to go back and edit.<span className="block bg-[#F8F8FA] rounded-2xl p-4 mt-2 text-xs text-gray-700 leading-6 text-left">
             Reference <b className="font-mono">{`${destCode(c)}${b.booking_code}${t.code}••••••`}</b><br />
             {`${fields.shipper} → `}<b>{fields.consignee}</b>{`, ${fields.dest_city}, ${c!.n}`}<br />
@@ -286,6 +291,7 @@ export function Booking() {
         setBusy(true);
         try {
             const out = await api('/api/bookings', { method: 'POST', body: { action: 'create', auto_ref: true, branch: b.branch_code, fields,
+                pay_status: v.payStatus === 'full' ? 'full' : v.payStatus === 'partial' ? 'partial' : 'unpaid', paid_amount: v.payStatus === 'partial' ? v.paidAmount : undefined,
                 receiver_parts: { house: v.house.trim(), street: v.street.trim(), landmark: v.landmark.trim(), pin: v.pin.trim(), po: v.po.trim(), state: (stateBox.current?.text || '').trim(), city },
                 charge_lines: charges.current.map(({ kind, description, qty, rate, product_id }) => ({ kind, description, qty, rate, product_id })) } });
             if (!out.awb) throw new Error('The booking was saved but no reference came back. Check Shipments before booking again.');
@@ -295,8 +301,10 @@ export function Booking() {
             }
             setDone({ ...fields, awb: out.awb, booked_at: new Date().toISOString(), cargo_name: t.name, declared_value: fields.declared_value || null, amount: fields.amount || null });
             markClean(form.current);   // saved — leaving the page no longer asks
-            setDoneSub(`${fields.consignee} · ${fields.dest_city}, ${c!.n}` + (out.invoice ? ` · ${out.invoice.invoice_no}${out.invoice.payment ? ' (paid, ' + out.invoice.payment.receipt_no + ')' : ' (balance due)'}` : ''));
+            setDoneSub(`${fields.consignee} · ${fields.dest_city}, ${c!.n}` + (out.invoice ? ` · ${out.invoice.invoice_no}` : ''));
+            setDoneMoney(out.money || null);
             if (out.invoice_error) toast(false, `Booked, but the invoice was not created: ${out.invoice_error}`);
+            if (out.payment_error) toast(false, `Booked, but the part payment was not recorded: ${out.payment_error}`);
             beep(true);
             setDoneOpen(true);
         } catch (err) { toast(false, (err as Error).message); beep(false); }
@@ -338,6 +346,8 @@ export function Booking() {
             <p className="text-sm font-bold text-gray-500 mt-4">Booking created</p>
             <p id="doneRef" className="text-3xl font-extrabold tracking-tight font-mono mt-1">{done?.awb || '—'}</p>
             <p id="doneSub" className="text-xs text-gray-400 mt-1">{doneSub}</p>
+            {doneMoney && <div className="mt-2 flex items-center justify-center gap-2"><PayTag money={doneMoney} />
+                {doneMoney.status !== 'paid' && doneMoney.invoice && <button type="button" id="donePay" className="text-[11px] font-extrabold text-[#E86D58] hover:underline" onClick={() => done && openPayment(done.awb)}>Record payment</button>}</div>}
             <div className="grid grid-cols-2 gap-2 mt-6">
                 <button type="button" className="btn btn-dark" onClick={() => done && printDoc('label', done, branch())}><Icon name="hash" />Print label</button>
                 <button type="button" className="btn btn-light" onClick={() => done && printDoc('receipt', done, branch())}><Icon name="clipboard" />Receipt</button>
@@ -523,8 +533,11 @@ export function Booking() {
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                                 <div><label className="ui-label" htmlFor="declared">Declared value</label><input id="declared" className="field num" type="number" min="0" step="0.001" inputMode="decimal" value={v.declared} onChange={set('declared')} /></div>
                                 <div><label className="ui-label" htmlFor="amount">Total charge <span id="curLabel" className="text-gray-400">{`(${cur()})`}</span></label><input id="amount" className="field num soft" readOnly tabIndex={-1} value={charges.current.length ? total().toFixed(3) : ''} /></div>
-                                <div><label className="ui-label" htmlFor="payment">Payment</label>
-                                    <select id="payment" className="field" value={v.payment} onChange={set('payment')}><option value="cash">Cash</option><option value="card">Card</option><option value="bank_transfer">Bank transfer</option><option value="credit">Credit account</option><option value="pay_on_delivery">Pay on delivery</option></select></div>
+                                <div><label className="ui-label" htmlFor="payStatus">Payment</label>
+                                    <select id="payStatus" className="field" value={v.payStatus} onChange={set('payStatus')}><option value="unpaid">Not paid yet</option><option value="full">Paid in full</option><option value="partial">Part paid</option><option value="credit">Credit account</option><option value="pay_on_delivery">Pay on delivery</option></select></div>
+                                {(v.payStatus === 'full' || v.payStatus === 'partial') && <div><label className="ui-label" htmlFor="payment">Paid by</label>
+                                    <select id="payment" className="field" value={v.payment} onChange={set('payment')}><option value="cash">Cash</option><option value="card">Card</option><option value="bank_transfer">Bank transfer</option></select></div>}
+                                {v.payStatus === 'partial' && <div><label className="ui-label" htmlFor="paidAmount">{`Part paid (${cur()})`}</label><input id="paidAmount" className="field num" type="number" min="0" step="0.001" inputMode="decimal" value={v.paidAmount} onChange={set('paidAmount')} /></div>}
                                 <div className="sm:col-span-3"><label className="ui-label" htmlFor="notes">Notes</label><input id="notes" className="field" placeholder="Internal note (optional)" value={v.notes} onChange={set('notes')} /></div>
                             </div>
                             <p id="quoteHint" className="text-[11px] text-gray-400">{freightOff ? <>Freight removed. <button type="button" className="font-bold text-[#D55C48]" onClick={useRateCard}>Add freight from the rate card</button></> : quoteHint}</p>

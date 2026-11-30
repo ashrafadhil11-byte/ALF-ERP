@@ -84,6 +84,22 @@ export function carrierForAgent(agent) {
     return '17track'; // FedEx, UPS, India Post, etc. — 17Track covers most carriers
 }
 
+/**
+ * Payment as Al-Farha Online reports it — read when their order API sends it (today it does not; these are the field
+ * names to ask for): payment_status paid | partial | pending, paid_amount, payment_mode cash | card | bank.
+ * → { status: 'paid' | 'partial' | 'unpaid' | null, paid: number | null, method: 'cash' | 'card' | 'bank_transfer' | null }
+ */
+export function alfarhaPayment(o = {}) {
+    const s = String(o.payment_status ?? o.pay_status ?? o.paid_status ?? o.paymentstatus ?? '').trim().toLowerCase();
+    const n = (v) => { const x = parseFloat(String(v ?? '').replace(/[^0-9.]/g, '')); return Number.isFinite(x) ? x : null; };
+    const paid = n(o.paid_amount ?? o.amount_paid ?? o.received_amount ?? o.paid);
+    const m = String(o.payment_mode ?? o.payment_method ?? o.pay_mode ?? o.paymentmode ?? '').trim().toLowerCase();
+    const method = /card|visa|master|pos/.test(m) ? 'card' : /bank|transfer|online|neft|upi/.test(m) ? 'bank_transfer' : /cash/.test(m) ? 'cash' : null;
+    const status = /^(paid|full|complete|completed|success)/.test(s) ? 'paid' : /part/.test(s) ? 'partial' : /pend|unpaid|due|not/.test(s) ? 'unpaid'
+        : paid > 0 ? 'partial' : null;
+    return { status, paid, method };
+}
+
 // Saudi National Address short address: 4 letters + 4 digits, e.g. RAAA2919
 export const SA_SHORT = /^[A-Z]{4}\d{4}$/i;
 // Countries zippopotam.us covers
@@ -140,6 +156,8 @@ export default {
                 branch_code: branch.branch_code,
                 shipper: properCase(o.sender_name) || null,
                 shipper_phone: first(o.sender_phone, o.sender_whatsappno) || null,
+                // the shipper's ID (civil ID / passport) as Al-Farha Online has it ("0" or empty = none)
+                shipper_id_no: (() => { const id = clean(first(o.sender_id, o.sender_civil_id, o.sender_idno)); return id && !/^0+$/.test(id) ? id : null; })(),
                 consignee: properCase(o.receiver_name) || null,
                 consignee_phone: first(o.receiver_mobile, o.receiver_phone, o.receiver_whatsapp) || null,
                 consignee_address: address || null,
@@ -151,7 +169,8 @@ export default {
                 weight: num(first(resp.total_weight, o.total_weight, o.weight, o.actual_weight, o.chargeable_weight)),
                 pieces: Number.isFinite(pieces) && pieces > 0 ? pieces : 1,
                 declared_value: num(first(o.declared_value)),
-                amount: num(first(o.amount, o.total_amount)),
+                amount: num(first(o.amount, o.total_amount, o.net_amount, o.grand_total)),
+                payment_method: alfarhaPayment(o).method,
                 raw: { ...o, total_box: resp.total_box, total_weight: resp.total_weight },
                 fetched_at: new Date().toISOString()
             };

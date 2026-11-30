@@ -14,6 +14,8 @@ import statusRoute from '../_routes/status.js';
 import pickupsRoute from '../_routes/pickups.js';
 import chatRoute from '../_routes/chat.js';
 import accountsRoute from '../_routes/accounts.js';
+import consolidationRoute from '../_routes/consolidation.js';
+import { planLoad } from './loadPlan.js';
 import attendanceRoute from '../_routes/attendance.js';
 import notificationsRoute from '../_routes/notifications.js';
 import { todoRows } from '../_routes/todos.js';
@@ -139,6 +141,20 @@ export async function propose(kind, a = {}, session) {
                     ...(awbs.length > 12 ? [`…and ${awbs.length - 12} more`] : [])]
             };
         }
+        case 'load_plan': {
+            const plan = await loadPlanFor(a, session);
+            if (!plan.picked.length) throw new TaskError(`Nothing to load for ${plan.dest}${plan.branches.length ? ' from ' + plan.branches.join(', ') : ''} within ${plan.max_kg} kg.`);
+            const mawb = str(a.mawb, 30).toUpperCase().replace(/\s+/g, '');
+            if (!/^[A-Z0-9-]{3,30}$/.test(mawb)) throw new TaskError('What is the MAWB / bag / container number for this load? Ask the user.');
+            const kind = ['bag', 'container'].includes(a.kind) ? a.kind : 'mawb';
+            const payload = { create: { mawb, kind, dest_country: plan.dest, box_start: str(a.box_start, 12).toUpperCase() || undefined, carrier: str(a.carrier, 60) || undefined },
+                awbs: plan.picked.map(p => p.awb), pieces: Object.fromEntries(plan.picked.map(p => [p.awb, p.boxes])) };
+            return { kind: 'load_plan', payload, title: `New ${kind === 'mawb' ? 'MAWB' : kind} ${mawb} → ${plan.dest}: ${plan.shipments} shipments, ${plan.boxes} boxes, ${plan.total_kg} of ${plan.max_kg} kg`,
+                lines: [...plan.picked.slice(0, 15).map(p => `${p.awb} · ${p.boxes.length} box${p.boxes.length > 1 ? 'es' : ''} · ${p.weight} kg · ${(p.at_branches || []).join('/')} · booked ${String(p.booked_at).slice(0, 10)}`),
+                    ...(plan.picked.length > 15 ? [`…and ${plan.picked.length - 15} more`] : []),
+                    ...(payload.create.box_start ? [`Box numbers from ${payload.create.box_start}`] : []),
+                    ...(plan.waiting.length || plan.split.length || plan.too_heavy.length ? [`Left for the next load: ${plan.waiting.length} waiting${plan.split.length ? `, ${plan.split.length} with boxes elsewhere` : ''}${plan.too_heavy.length ? `, ${plan.too_heavy.length} too heavy alone` : ''}`] : [])] };
+        }
         case 'pickup_create': {
             const branch = isAdmin ? str(a.branch || session.branch, 20).toUpperCase() : session.branch;
             if (!branch) throw new TaskError('Which branch should do this pickup?');
@@ -239,6 +255,15 @@ export async function runProposal(p, session, auth) {
         const done = ids.length - errors.length;
         return { ok: !errors.length, message: `Done — ${done} leave request${done === 1 ? '' : 's'} ${payload.decision}.${errors.length ? ` Not done: ${errors.join('; ')}` : ''}` };
     }
+    if (kind === 'load_plan') {
+        if (!ADMIN_ROLES.includes(session.role)) throw new TaskError('The load planner is for head office.', 403);
+        const made = await callRoute('consolidation', consolidationRoute, { method: 'POST', body: { action: 'create', ...payload.create } }, auth);
+        if (made.status >= 400) fail(made);
+        const id = made.body?.consolidation?.id;
+        const add = await callRoute('consolidation', consolidationRoute, { method: 'POST', body: { action: 'add', id, awbs: payload.awbs, pieces: payload.pieces } }, auth);
+        if (add.status >= 400) return { ok: false, message: `${payload.create.mawb} was created, but loading failed: ${add.body?.error || add.status} — open it on the Consolidation page.` };
+        return { ok: true, message: `Done — ${payload.create.mawb} created with ${add.body?.added ?? payload.awbs.length} shipments${add.body?.numbered ? `, ${add.body.numbered} boxes numbered` : ''}.` };
+    }
     if (kind === 'report') {
         const again = await propose('report', payload, session);     // permissions may have changed since
         const row = { employee_id: session.user.id, kind: again.payload.kind, slot: again.payload.slot, branch_code: again.payload.branch, active: true };
@@ -251,6 +276,18 @@ export async function runProposal(p, session, auth) {
         return { ok: true, message: 'Stopped.' };
     }
     throw new TaskError('Unknown job.');
+}
+
+/** the load plan (head office): boxes waiting for a destination at the chosen branches, first come first go,
+ *  AWBs never split, actual weight up to max_kg */
+export async function loadPlanFor(a, session) {
+    if (!ADMIN_ROLES.includes(session.role)) throw new TaskError('The load planner is for head office and the super admin.', 403);
+    const dest = str(a.dest, 60);
+    if (!dest) throw new TaskError('Which destination country?');
+    const branches = (Array.isArray(a.branches) ? a.branches : String(a.branches || '').split(/[\s,]+/)).map(x => str(x, 20).toUpperCase()).filter(x => /^[A-Z0-9-]{2,20}$/.test(x));
+    const r = await fetch(`${rest()}/rpc/load_candidates`, { method: 'POST', headers: serviceHeaders(), body: JSON.stringify({ p_branches: branches.length ? branches : null, p_dest: dest }) });
+    if (!r.ok) throw new TaskError('Could not read the stock.', 500);
+    try { return { dest, branches, ...planLoad(await r.json(), a.max_kg) }; } catch (e) { throw new TaskError(e.message); }
 }
 
 /** the user's switched-on reports, for the AI */

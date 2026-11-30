@@ -15,6 +15,7 @@ import type { ComboboxHandle } from '../components/fields/Combobox';
 import { ScanInput } from '../components/fields/Scan';
 import { ShipmentDrawer, type DrawerActions } from '../components/ShipmentDrawer';
 import { openPacking } from '../components/PackingList';
+import { openPayment } from '../components/PaymentDialog';
 import { api } from '../lib/api';
 import { useLive } from '../lib/live';
 import { confirm } from '../lib/dialogs';
@@ -361,10 +362,11 @@ export function Shipments() {
     const branchOpts = branches.map(b => <option key={b.branch_code} value={b.branch_code}>{`${b.branch_name} (${b.branch_code})`}</option>);
 
     // the Shipments page's own buttons on the card
-    const cardActions: DrawerActions = (b, { cancelled, fab }) => <>
+    const cardActions: DrawerActions = (b, { cancelled, fab, money }) => <>
                 <div className="flex items-center gap-1.5">
                     {fab('edit', 'Edit', () => editShipment(b.awb))}
                     {fab('box', 'Packing list', () => openPacking(b.awb))}
+                    {money?.status !== 'paid' && fab('cash', 'Record payment', () => openPayment(b.awb))}
                     {b.shipper_phone && fab('message', 'WhatsApp', () => whatsapp(b.awb), 'fab-wa')}
                     {(b.fwd_docket || b.delivery_docket) && fab('sync', 'Carrier sync', () => syncCarriers(b.awb))}
                     {!cancelled && fab('ban', 'Cancel', () => cancelShipment(b.awb), 'fab-danger')}

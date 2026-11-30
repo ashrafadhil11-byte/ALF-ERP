@@ -8,9 +8,9 @@
 //   PATCH  { awb, fields }                edit details (logged on the timeline)
 //   DELETE ?awb=XXX                       delete (managers and admins only)
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
-import { autoInvoice } from '../_lib/accounts.js';
+import { autoInvoice, bookingMoney, bookingPayment } from '../_lib/accounts.js';
 import { callApi, loadIntegration } from '../_lib/integrations/http.js';
-import CONNECTORS from '../_lib/integrations/connectors.js';
+import CONNECTORS, { alfarhaPayment } from '../_lib/integrations/connectors.js';
 import { cleanOrderNo, cleanFields } from '../_lib/booking-map.js';
 
 const MAX_IMPORT = 10;   // Al-Farha calls per request (time limit)
@@ -54,6 +54,22 @@ export default async function handler(req, res) {
         if (!r.ok) throw new UserError(out.message || 'Could not save shipment.');
         return out;
     };
+    // after an Al-Farha Online order is saved: the shipper ID (also on an order fetched again), and — when their API
+    // reports a charge / payment — the invoice and the money received
+    const afterFetch = async (awb, row, order, branch) => {
+        if (row.shipper_id_no) await fetch(`${rest}/bookings?awb=eq.${enc(awb)}&shipper_id_no=is.null`, { method: 'PATCH', headers: { ...serviceHeaders(), Prefer: 'return=minimal' }, body: JSON.stringify({ shipper_id_no: row.shipper_id_no }) }).catch(() => {});
+        if (!(+row.amount > 0)) return;
+        const pay = alfarhaPayment(order || {});
+        try {
+            const money = await bookingMoney(awb);
+            if (!money.invoice) await autoInvoice({ awb, branch, userName, fields: { ...row, payment_method: pay.status === 'paid' && pay.method ? pay.method : 'credit' } });
+            if (pay.status === 'partial' && pay.paid > 0 && pay.method) {
+                const now = await bookingMoney(awb);
+                const due = Math.min(pay.paid - (now.invoice?.paid || 0), now.invoice?.balance || 0);
+                if (due > 0) await bookingPayment({ booking: { ...row, awb }, branch, userName, amount: due, method: pay.method });
+            }
+        } catch (e) { console.error(`[alfarha] payment for ${awb}: ${e.message}`); }
+    };
     const existing = async (awb, ref) => {
         const ors = [`awb.eq.${enc(awb)}`, ref && `external_ref.eq.${enc(ref)}`].filter(Boolean).join(',');
         const r = await fetch(`${rest}/bookings?or=(${ors})&select=awb&limit=1`, { headers: serviceHeaders() });
@@ -79,7 +95,7 @@ export default async function handler(req, res) {
             if (q.awb) {
                 const booking = await findBooking(q.awb);
                 const ev = await fetch(`${rest}/tracking_events?booking_id=eq.${booking.id}&select=status,status_code,location,remark,event_at,created_by_name,source&order=event_at.desc`, { headers: serviceHeaders() });
-                return res.status(200).json({ booking, events: ev.ok ? await ev.json() : [], can_delete: CAN_DELETE.includes(session.role) });
+                return res.status(200).json({ booking, events: ev.ok ? await ev.json() : [], can_delete: CAN_DELETE.includes(session.role), money: await bookingMoney(booking.awb).catch(() => null) });
             }
             const branch = isAdmin ? q.branch : session.branch;
             const filters = ['archived=is.false'];
@@ -96,6 +112,16 @@ export default async function handler(req, res) {
         }
 
         const body = req.body || {};
+
+        // ---------------- PAYMENT (money received after booking: full or part; cash / card / bank) ----------------
+        if (req.method === 'POST' && body.action === 'payment') {
+            const booking = await findBooking(body.awb);
+            const branch = await loadBranch(booking.branch_code);
+            try {
+                const out = await bookingPayment({ booking, branch, userName, amount: body.amount, method: body.method, reference: body.reference, charge: body.charge });
+                return res.status(200).json({ success: true, ...out });
+            } catch (e) { throw new UserError(e.message, e.status || 400); }
+        }
 
         // ---------------- PREVIEW (fetch, don't save) ----------------
         if (req.method === 'POST' && body.action === 'preview') {
@@ -115,6 +141,11 @@ export default async function handler(req, res) {
             if (!fields.shipper || !fields.consignee) throw new UserError('Shipper and consignee are required.');
             const branch = await loadBranch(body.branch);
             const fromApi = body.source === 'alfarhaonline';
+            // the shipper ID of a reviewed Al-Farha Online order comes from the order itself
+            if (fromApi && !fields.shipper_id_no && body.raw && typeof body.raw === 'object') {
+                const id = String(body.raw.sender_id ?? '').trim();
+                if (id && !/^0+$/.test(id)) fields.shipper_id_no = id.slice(0, 40);
+            }
 
             // Full booking form: reference D B C NNNNNN generated in the database (imports keep their own number).
             let awb = cleanOrderNo(body.awb);
@@ -146,8 +177,23 @@ export default async function handler(req, res) {
                 const parts = Object.fromEntries(Object.entries(body.receiver_parts).slice(0, 12).map(([k, v]) => [String(k).slice(0, 20), String(v ?? '').slice(0, 200)]));
                 await fetch(`${rest}/bookings?awb=eq.${enc(out.awb || awb)}`, { method: 'PATCH', headers: serviceHeaders(), body: JSON.stringify({ receiver_parts: parts }) }).catch(() => {});
             }
-            const acc = fromApi ? {} : await autoInvoice({ awb: out.awb || awb, branch, fields, userName, lines: body.charge_lines });
-            return res.status(200).json({ ...out, invoice: acc.invoice || null, invoice_error: acc.error || null });
+            // Payment: paid in full (as before) / part paid (amount) / not paid yet — usually paid after the booking is
+            // printed and approved, then recorded with "Record payment". Al-Farha Online orders get an invoice too.
+            // an Al-Farha Online order: its payment as their API reports it (not sent today → not paid yet)
+            const apiPay = fromApi ? alfarhaPayment(body.raw && typeof body.raw === 'object' ? body.raw : {}) : null;
+            const payStatus = ['full', 'partial', 'unpaid'].includes(body.pay_status) ? body.pay_status
+                : apiPay ? ({ paid: 'full', partial: 'partial' }[apiPay.status] || 'unpaid')
+                : (['cash', 'card', 'bank_transfer'].includes(fields.payment_method) ? 'full' : 'unpaid');
+            const method = apiPay?.method || fields.payment_method;
+            if (apiPay && payStatus === 'partial' && !(+body.paid_amount > 0)) body.paid_amount = apiPay.paid;
+            const acc = await autoInvoice({ awb: out.awb || awb, branch, userName, lines: fromApi ? undefined : body.charge_lines,
+                fields: { ...fields, payment_method: payStatus === 'full' ? method : (['credit', 'pay_on_delivery'].includes(method) ? method : 'credit') } });
+            let payment_error = null;
+            if (acc.invoice && payStatus === 'partial') {
+                try { await bookingPayment({ booking: { ...fields, awb: out.awb || awb }, branch, userName, amount: body.paid_amount, method }); }
+                catch (e) { payment_error = e.message; }
+            }
+            return res.status(200).json({ ...out, invoice: acc.invoice || null, invoice_error: acc.error || null, payment_error, money: await bookingMoney(out.awb || awb).catch(() => null) });
         }
 
         // ---------------- CREATE MANY (CSV, after review) ----------------
@@ -185,8 +231,10 @@ export default async function handler(req, res) {
             let apiError = null;
             for (const orderNo of orderNos) {
                 try {
-                    const row = CONNECTORS.alfarhaonline.toBooking(await fetchOrder(integration, orderNo), orderNo, branch);
+                    const resp = await fetchOrder(integration, orderNo);
+                    const row = CONNECTORS.alfarhaonline.toBooking(resp, orderNo, branch);
                     const out = await saveRow(row, intake);
+                    await afterFetch(out.awb || row.awb, row, resp?.data?.[0], branch);
                     results.push({ order_no: orderNo, ...out, consignee: row.consignee, dest_country: row.dest_country, weight: row.weight, pieces: row.pieces });
                 } catch (e) {
                     apiError = e.message;

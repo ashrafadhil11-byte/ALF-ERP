@@ -16,6 +16,7 @@ import { clean } from '../lib/format';
 import { countryItems } from '../lib/geo';
 import { printManifest } from '../lib/manifest';
 import { ManifestExport } from '../components/ManifestExport';
+import { LoadPlanner } from '../components/LoadPlanner';
 import { pickBoxes } from '../lib/pickBoxes';
 import { session } from '../lib/session';
 import { beep, toast } from '../lib/toast';
@@ -157,14 +158,16 @@ export function Consolidation() {
     // ---------- new consolidation ----------
     const [cOpen, setCOpen] = useState(false);
     const [kind, setKind] = useState('mawb');
-    const blankC = { no: '', carrier: '', flight: '', size: '20GP', seal: '', voy: '', bl: '', eta: '', date: '', notes: '' };
+    const blankC = { no: '', carrier: '', flight: '', size: '20GP', seal: '', voy: '', bl: '', eta: '', date: '', notes: '', boxStart: '' };
+    const [planOpen, setPlanOpen] = useState(false);
+    const isHO = ['super_admin', 'head_office'].includes(session.role());
     const [cf, setCf] = useState(blankC);
     const cDest = useRef<ComboboxHandle>(null);
     const setC = (k: keyof typeof cf) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setCf(v => ({ ...v, [k]: e.target.value }));
     const createCons = async (e: React.FormEvent) => {
         e.preventDefault();
         try {
-            const r = await api('/api/consolidation', { method: 'POST', body: { action: 'create', kind, mawb: cf.no, carrier: cf.carrier, flight_no: cf.flight, departure_date: cf.date || null, dest_country: cDest.current?.text || '', notes: cf.notes,
+            const r = await api('/api/consolidation', { method: 'POST', body: { action: 'create', kind, mawb: cf.no, box_start: cf.boxStart || undefined, carrier: cf.carrier, flight_no: cf.flight, departure_date: cf.date || null, dest_country: cDest.current?.text || '', notes: cf.notes,
                 ...(kind === 'container' ? { container_size: cf.size, seal_no: cf.seal, vessel: cf.flight, voyage: cf.voy, bl_no: cf.bl, eta: cf.eta || null } : {}) } });
             setCOpen(false); toast(true, `${r.consolidation.mawb} created — scan shipments into it.`);
             await loadCons(); openDetail(r.consolidation.id);
@@ -215,6 +218,22 @@ export function Consolidation() {
         if (closing && !await confirm({ title: `Close ${c.mawb}?`, message: `${detail.items.length} shipment(s). Nothing can be added or removed until it is reopened.`, confirmText: 'Close' })) return;
         try { await api('/api/consolidation', { method: 'POST', body: { action: closing ? 'close' : 'reopen', id: c.id } }); await openDetail(c.id, true); loadCons(); toast(true, closing ? 'Closed.' : 'Reopened.'); }
         catch (err) { toast(false, (err as Error).message); }
+    };
+    // box numbers: where they start (401, D1…); boxes loaded get the next numbers. Renumber only before they are written on.
+    const setBoxNumbers = async () => {
+        const c = detail.consolidation;
+        const start = window.prompt(c.box_start ? `Box numbers start at ${c.box_start}. New start (e.g. 401 or D1):` : 'Box numbers start at (e.g. 401 or D1):', c.box_start || '')?.trim();
+        if (!start) return;
+        let renumber = false;
+        if (c.boxes_numbered > 0) {
+            renumber = await confirm({ title: `Renumber all ${c.boxes_numbered} boxes from ${start.toUpperCase()}?`, message: 'Only if the numbers are not written on the boxes yet — every box gets a new number.', confirmText: 'Renumber', danger: true });
+            if (!renumber) return;
+        }
+        try {
+            const r = await api<{ numbered: number }>('/api/consolidation', { method: 'POST', body: { action: 'boxes', id: c.id, box_start: start, renumber } });
+            toast(true, r.numbered ? `${r.numbered} boxes numbered from ${start.toUpperCase()}.` : `Box numbers will start at ${start.toUpperCase()}.`);
+            await openDetail(c.id, true);
+        } catch (err) { toast(false, (err as Error).message); }
     };
     const printDetail = () => {
         const c = detail.consolidation;
@@ -310,6 +329,7 @@ export function Consolidation() {
                 </div>
                 <div className="sm:col-span-2"><label className="ui-label" htmlFor="cNo" id="cNoLabel">{kind === 'bag' ? 'Bag number' : kind === 'container' ? 'Container number' : 'MAWB number'} <span className="req">*</span></label>
                     <input id="cNo" className="field font-mono uppercase" placeholder={kind === 'bag' ? 'e.g. BAG-SLL-0012' : kind === 'container' ? 'e.g. MSKU1234567' : 'e.g. 176-12345675'} required value={cf.no} onChange={setC('no')} /></div>
+                <div><label className="ui-label" htmlFor="cBoxStart">Box numbers start at</label><input id="cBoxStart" className="field font-mono uppercase" placeholder="e.g. 401 or D1 (optional)" maxLength={12} value={cf.boxStart} onChange={setC('boxStart')} /></div>
                 <div><label className="ui-label" htmlFor="cCarrier" id="cCarrierLabel">{isSea ? 'Shipping line / agent' : 'Airline / agent'}</label><input id="cCarrier" className="field" placeholder="e.g. Emirates SkyCargo" value={cf.carrier} onChange={setC('carrier')} /></div>
                 <div><label className="ui-label" htmlFor="cFlight" id="cFlightLabel">{isSea ? 'Vessel' : 'Flight no.'}</label><input id="cFlight" className="field" placeholder="e.g. EK 0861" value={cf.flight} onChange={setC('flight')} /></div>
                 <div data-sea="" className={isSea ? '' : 'hidden'}><label className="ui-label" htmlFor="cSize">Container size</label><select id="cSize" className="field" value={cf.size} onChange={setC('size')}><option>20GP</option><option>40GP</option><option>40HC</option><option>45HC</option><option>LCL</option></select></div>
@@ -331,6 +351,8 @@ export function Consolidation() {
             <div className="flex justify-between items-start pb-4 border-b border-gray-100 gap-4">
                 <div className="min-w-0"><p id="dKind" className="sd-label">{c ? (c.kind === 'bag' ? 'Bag' : c.kind === 'container' ? `Container${c.container_size ? ' · ' + c.container_size : ''}` : 'Master airway bill') : ''}</p>
                     <h3 id="dNo" className="text-xl font-extrabold font-mono truncate">{c?.mawb}</h3>
+                    {c && <p id="dBoxes" className="text-xs mt-0.5"><span className="font-bold text-gray-600">{c.box_range ? `Box nos. ${c.box_range}` : c.box_start ? `Box numbers from ${c.box_start}` : 'No box numbers'}</span>
+                        {!c.closed && <button type="button" id="dBoxBtn" className="ml-2 font-extrabold text-[#E86D58] hover:underline" onClick={setBoxNumbers}>{c.box_start ? 'Change' : 'Set box numbers'}</button>}</p>}
                     <p id="dMeta" className="text-xs text-gray-400 mt-0.5">{c ? [c.carrier, c.flight_no || c.vessel, c.voyage && 'Voy ' + c.voyage, c.bl_no && 'B/L ' + c.bl_no, c.seal_no && 'Seal ' + c.seal_no, c.departure_date, c.eta && 'ETA ' + c.eta, c.dest_country, c.origin_branch].filter(Boolean).join(' · ') || '—' : ''}</p></div>
                 <CloseX />
             </div>
@@ -355,7 +377,7 @@ export function Consolidation() {
                                     <td className="p-3 pl-4 font-extrabold font-mono" data-label="AWB">{i.awb}</td>
                                     <td className="p-3" data-label="Receiver">{i.consignee || '—'}</td>
                                     <td className="p-3" data-label="Dest.">{i.dest_city || i.dest_country || '—'}</td>
-                                    <td className="p-3" data-label="Boxes / kg"><span className={i.boxes_in ? 'text-[#D55C48] font-extrabold' : ''}>{`${i.in_pieces}${i.boxes_in ? ` of ${i.boxes_total}` : ''}`}</span>{` / ${i.in_weight || i.weight || '—'}`}{i.boxes_in && <span className="block text-[10px] text-gray-400">{`Box ${i.boxes_in.join(', ')}`}</span>}</td>
+                                    <td className="p-3" data-label="Boxes / kg">{i.box_labels && <span className="block font-mono font-extrabold text-[11px] text-[#111827]" data-box-labels>{`#${i.box_labels}`}</span>}<span className={i.boxes_in ? 'text-[#D55C48] font-extrabold' : ''}>{`${i.in_pieces}${i.boxes_in ? ` of ${i.boxes_total}` : ''}`}</span>{` / ${i.in_weight || i.weight || '—'}`}{i.boxes_in && <span className="block text-[10px] text-gray-400">{`Box ${i.boxes_in.join(', ')}`}</span>}</td>
                                     <td className="p-3" data-label="Status"><span className="pill-tag pill-gray">{i.current_status || ''}</span></td>
                                     <td className="p-3 pr-4 text-right whitespace-nowrap" data-label=""><button type="button" className="btn btn-light btn-sm" data-row-update={i.awb} onClick={() => rowUpdate(i.awb)}>Update</button>{!c.closed && <>{' '}<button type="button" className="icon-btn" title="Remove" data-remove={i.awb} onClick={() => removeItem(i.awb)}><Icon name="x" cls="w-3.5 h-3.5" /></button></>}</td></tr>
                             )) : <tr><td colSpan={6} className="p-8 text-center text-gray-400">Empty — scan shipments to add them.</td></tr>)}
@@ -419,6 +441,7 @@ export function Consolidation() {
             </div>
         </Modal>
         {agents && <datalist id="cAgentList">{agents.map((n, i) => <option key={i} value={n}></option>)}</datalist>}
+        {isHO && <LoadPlanner open={planOpen} onClose={() => setPlanOpen(false)} onCreated={async (id) => { await loadCons(); openDetail(id); }} />}
         {/* last, so it opens above the consolidation window */}
         {exp && <ManifestExport open onClose={() => setExp(null)} title={exp.title} fileName={exp.fileName} meta={exp.meta} rows={exp.rows} />}
     </>;
@@ -576,7 +599,10 @@ export function Consolidation() {
                         <div className="flex gap-1.5 bg-[#F8F8FA] p-1 rounded-full">
                             {(['open', 'closed', 'all'] as const).map(f => <button key={f} type="button" className="opt px-3 py-1.5 rounded-full text-[11px] font-extrabold" data-cfilter={f} aria-pressed={cfilter === f} onClick={() => setCfilter(f)}>{f[0].toUpperCase() + f.slice(1)}</button>)}
                         </div>
-                        <button id="newCons" type="button" className="btn btn-coral" onClick={() => { setCf(blankC); setKind(kind); cDest.current?.clear(); setCOpen(true); }}><Icon name="plus" />New MAWB / container / bag</button>
+                        <span className="flex flex-wrap gap-2">
+                            {isHO && <button id="planLoad" type="button" className="btn btn-dark" onClick={() => setPlanOpen(true)}><Icon name="sparkles" />Plan a load</button>}
+                            <button id="newCons" type="button" className="btn btn-coral" onClick={() => { setCf(blankC); setKind(kind); cDest.current?.clear(); setCOpen(true); }}><Icon name="plus" />New MAWB / container / bag</button>
+                        </span>
                     </div>
                     <div id="consList" className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
                         {cons && (consList.length ? consList.map(x => (

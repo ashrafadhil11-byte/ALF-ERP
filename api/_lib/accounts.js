@@ -165,3 +165,49 @@ export async function autoInvoice({ awb, branch, fields, userName, lines }) {
         return { error: e.message };
     }
 }
+
+
+// ---------------------------------------------------------------- a shipment's payment
+const rest = () => `${process.env.SUPABASE_URL}/rest/v1`;
+const rpcCall = async (fn, args) => {
+    const r = await fetch(`${rest()}/rpc/${fn}`, { method: 'POST', headers: serviceHeaders(), body: JSON.stringify(args) });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(out.message || `${fn} failed`), { status: 400 });
+    return out;
+};
+
+/** the shipment's invoice (not void) with total / paid / balance → { status: 'paid' | 'partial' | 'unpaid' | 'none', invoice } */
+export async function bookingMoney(awb) {
+    const r = await fetch(`${rest()}/invoices?awb=eq.${encodeURIComponent(awb)}&status=neq.void&select=id,invoice_no,currency,total,paid,balance,status,issued_at&order=issued_at.desc&limit=1`, { headers: serviceHeaders() });
+    const inv = (r.ok ? await r.json() : [])[0] || null;
+    if (!inv) return { status: 'none', invoice: null };
+    const total = r3(inv.total), paid = r3(inv.paid), balance = r3(inv.balance);
+    return { status: balance <= 0 && total > 0 ? 'paid' : paid > 0 ? 'partial' : 'unpaid', invoice: { ...inv, total, paid, balance } };
+}
+
+/**
+ * Records money received for a shipment (cash / card / bank transfer; full or part). A shipment without an invoice
+ * (e.g. an Al-Farha Online order) first gets one for `charge`. Returns { money, receipt }.
+ */
+export async function bookingPayment({ booking, branch, userName, amount, method, reference, charge }) {
+    let money = await bookingMoney(booking.awb);
+    if (!money.invoice) {
+        const c = r3(charge);
+        if (!(c > 0)) throw Object.assign(new Error('This shipment has no invoice yet — enter the charge first.'), { status: 400 });
+        const made = await autoInvoice({ awb: booking.awb, branch, userName,
+            fields: { amount: c, shipper: booking.shipper, shipper_phone: booking.shipper_phone, dest_country: booking.dest_country, weight: booking.weight, chargeable_weight: booking.chargeable_weight, payment_method: 'credit' } });
+        if (made.error) throw Object.assign(new Error(made.error), { status: 400 });
+        money = await bookingMoney(booking.awb);
+    }
+    const amt = r3(amount);
+    let receipt = null;
+    if (amt > 0) {
+        if (money.invoice.balance <= 0) throw Object.assign(new Error('This shipment is already paid in full.'), { status: 409 });
+        if (amt > money.invoice.balance + 0.0005) throw Object.assign(new Error(`That is more than the balance (${money.invoice.currency} ${money.invoice.balance.toFixed(3)}).`), { status: 400 });
+        const m = PAY_MAP[method];
+        if (!['cash', 'card', 'bank'].includes(m)) throw Object.assign(new Error('Choose cash, card or bank transfer.'), { status: 400 });
+        receipt = await rpcCall('payment_record', { p_invoice_id: money.invoice.id, p_amount: amt, p_method: m, p_reference: String(reference || '').trim().slice(0, 80) || null, p_user_name: userName });
+        money = await bookingMoney(booking.awb);
+    }
+    return { money, receipt };
+}

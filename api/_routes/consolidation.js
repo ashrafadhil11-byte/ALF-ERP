@@ -6,8 +6,13 @@
 //   POST { action:'add', id, awbs, pieces?: { AWB: [1,2] } }
 //   POST { action:'add', id, awbs }      POST { action:'remove', id, awb }
 //   POST { action:'close' | 'reopen', id }
+//   POST { action:'boxes', id, box_start, renumber? }   box numbers: where they start (401, D1, A-001…); renumber = start again
+//   GET  ?view=plan_options                       head office: branches + destinations with stock waiting
+//   GET  ?view=plan&max_kg=399&dest=India&branches=A,B   head office: the load plan (first come first go, AWBs never split)
+//   create / add / remove also take care of the box numbers (box_start on create)
 // Status for everything inside: the page sends the AWB list to /api/status (same rules as Scan & Update).
 import { packingSummaries } from './packing.js';
+import { planLoad, compactLabels } from '../_lib/loadPlan.js';
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { cleanOrderNo } from '../_lib/booking-map.js';
 
@@ -36,10 +41,29 @@ export default async function handler(req, res) {
         return c;
     };
     const scope = isAdmin ? '' : `&origin_branch=eq.${enc(session.branch || '-')}`;
+    const cleanStart = (v) => { const x = String(v ?? '').trim().toUpperCase(); if (!x) return null; if (!/^[A-Z0-9-]{1,12}$/.test(x)) throw new UserError('Box numbers start: letters, numbers and dashes, e.g. 401 or D1.'); return x; };
+    const numberBoxes = (id, renumber = false) => rpc('consolidation_number_boxes', { p_id: Number(id), p_renumber: renumber });
+    // the load planner's stock: boxes waiting at these branches for that destination
+    const candidates = (branches, dest) => rpc('load_candidates', { p_branches: branches?.length ? branches : null, p_dest: dest || null });
 
     try {
         if (req.method === 'GET') {
             const q = { ...(req.query || {}) };
+            if (q.view === 'plan_options' || q.view === 'plan') {
+                if (!isAdmin) throw new UserError('The load planner is for head office.');
+                const branches = String(q.branches || '').split(',').map(x => x.trim().toUpperCase()).filter(x => /^[A-Z0-9-]{2,20}$/.test(x));
+                if (q.view === 'plan_options') {
+                    const [all, stock] = await Promise.all([get('branches?status=neq.Dismissed&select=branch_code,branch_name,branch_type&order=branch_name'), candidates(null, null)]);
+                    const dests = {};
+                    for (const c of stock) { const d = (dests[c.dest_country || '—'] ||= { dest: c.dest_country || '—', shipments: 0, kg: 0 }); d.shipments++; d.kg = Math.round((d.kg + +c.weight) * 100) / 100; }
+                    const per = {};
+                    for (const c of stock) for (const b of c.at_branches || []) per[b] = (per[b] || 0) + 1;
+                    return res.status(200).json({ branches: all.map(b => ({ ...b, shipments: per[b.branch_code] || 0 })), destinations: Object.values(dests).sort((a, b) => b.kg - a.kg) });
+                }
+                const dest = String(q.dest || '').trim();
+                if (!dest) throw new UserError('Choose the destination.');
+                return res.status(200).json({ dest, branches, ...planLoad(await candidates(branches, dest), q.max_kg) });
+            }
             // ?mawb=… opens the same as ?id= (newest with that MAWB); typographic dashes count as "-"
             if (!q.id && q.mawb) {
                 const m = String(q.mawb).replace(/[‐-―−]/g, '-').replace(/[*,()"]/g, '').trim();
@@ -59,14 +83,18 @@ export default async function handler(req, res) {
                 ]);
                 const nm = Object.fromEntries(names.map(x => [x.branch_code, x.branch_name]));
                 const packing = await packingSummaries(items.map(i => i.bookings?.id).filter(Boolean)).catch(() => ({}));
+                const labels = await get(`consolidation_boxes?consolidation_id=eq.${enc(q.id)}&select=booking_id,piece_no,label,seq&order=seq.asc`);
+                const labelOf = (bid, n) => labels.find(l => l.booking_id === bid && l.piece_no === n)?.label || null;
                 return res.status(200).json({
-                    consolidation: c, costs, allocation: alloc,
+                    consolidation: { ...c, box_range: labels.length ? compactLabels(labels.map(l => l.label)) : null, boxes_numbered: labels.length }, costs, allocation: alloc,
                     branch_shares: shares.map(s => ({ branch: s.branch_code, name: nm[s.branch_code] || s.branch_code, share: +s.share })),
                     items: items.map(i => {
                         const boxes = (i.bookings.booking_pieces || []).sort((a, b) => a.piece_no - b.piece_no);
                         const inside = i.pieces ? boxes.filter(x => i.pieces.includes(x.piece_no)) : boxes;
                         const { booking_pieces, id: bookingId, ...bk } = i.bookings;
-                        return { ...bk, packing: packing[bookingId] || null, added_at: i.added_at, boxes_in: i.pieces, boxes_total: boxes.length, boxes,
+                        const mine = inside.map(x => labelOf(bookingId, x.piece_no)).filter(Boolean);
+                        return { ...bk, packing: packing[bookingId] || null, box_labels: mine.length ? compactLabels(mine) : null, added_at: i.added_at, boxes_in: i.pieces, boxes_total: boxes.length,
+                                 boxes: boxes.map(x => ({ ...x, label: labelOf(bookingId, x.piece_no) })),
                                  in_pieces: inside.length, in_weight: Math.round(inside.reduce((s, x) => s + (+x.weight || 0), 0) * 100) / 100 };
                     })
                 });
@@ -101,6 +129,7 @@ export default async function handler(req, res) {
                     departure_date: b.departure_date || null, dest_country: b.dest_country || null, notes: b.notes || null,
                     container_size: kind === 'container' ? String(b.container_size || '').slice(0, 10) || null : null,
                     seal_no: b.seal_no || null, vessel: b.vessel || null, voyage: b.voyage || null, bl_no: b.bl_no || null, eta: b.eta || null,
+                    box_start: cleanStart(b.box_start),
                     created_by: session.user.id, created_by_name: userName
                 })
             });
@@ -122,11 +151,22 @@ export default async function handler(req, res) {
             }
             const pieces = b.pieces && typeof b.pieces === 'object' ? Object.fromEntries(Object.entries(b.pieces).map(([k, v]) => [cleanOrderNo(k), (Array.isArray(v) ? v : []).map(Number).filter(Number.isInteger)])) : null;
             const added = await rpc('consolidation_add', { p_id: c.id, p_awbs: awbs, p_user_id: session.user.id, p_user_name: userName, p_branch: branch, p_pieces: pieces });
-            return res.status(200).json({ success: true, added });
+            const numbered = await numberBoxes(c.id);
+            return res.status(200).json({ success: true, added, numbered });
         }
         if (b.action === 'remove') {
             await rpc('consolidation_remove', { p_id: c.id, p_awb: cleanOrderNo(b.awb), p_user_id: session.user.id, p_user_name: userName, p_branch: branch });
+            await numberBoxes(c.id);            // its boxes lose their numbers; the others keep theirs
             return res.status(200).json({ success: true });
+        }
+        if (b.action === 'boxes') {
+            if (c.closed) throw new UserError(`${c.mawb} is closed — reopen it to change box numbers.`);
+            const start = cleanStart(b.box_start);
+            if (!start) throw new UserError('Where should box numbers start? e.g. 401 or D1.');
+            const r = await fetch(`${rest}/consolidations?id=eq.${enc(c.id)}`, { method: 'PATCH', headers: serviceHeaders(), body: JSON.stringify({ box_start: start }) });
+            if (!r.ok) throw new UserError('Could not save.');
+            const numbered = await numberBoxes(c.id, Boolean(b.renumber) || !c.box_start);
+            return res.status(200).json({ success: true, box_start: start, numbered });
         }
         if (b.action === 'close' || b.action === 'reopen') {
             const closed = b.action === 'close';

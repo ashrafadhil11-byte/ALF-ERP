@@ -112,7 +112,7 @@ test('accounts: rate card validation', async () => {
     assert.match(r.body.error, /Choose the branch/);
 });
 
-test('booking create: counter booking with a charge gets an invoice; import does not', async () => {
+test('booking create: counter booking with a charge gets an invoice; an Al-Farha Online order too, unpaid', async () => {
     const BR = { '/rest/v1/branches?branch_code': () => [{ branch_code: 'ALFSLL', branch_name: 'Salalah', location: 'Salalah', currency: 'OMR', tax_rate: 0 }] };
     let calls = fake(STAFF, {
         ...BR,
@@ -128,11 +128,13 @@ test('booking create: counter booking with a charge gets an invoice; import does
     assert.deepEqual([inv.p_booking_id, inv.p_pay_method, inv.p_currency, inv.p_lines[0].rate, inv.p_customer_phone], ['b-uuid', 'card', 'OMR', 21.6, '+968 9']);
     assert.match(inv.p_lines[0].description, /Freight 311000009 to India · 12 kg/);
 
-    calls = fake(STAFF, { ...BR, 'rpc/import_booking': () => ({ result: 'imported', awb: 'X1' }) });
+    // an Al-Farha Online order with a charge: an invoice too (since 2026-11-30), unpaid — their API sends no payment
+    calls = fake(STAFF, { ...BR, 'rpc/import_booking': () => ({ result: 'imported', awb: 'X1' }), 'rpc/invoice_create': () => ({ id: 4, invoice_no: 'INV-ALFSLL-000004', payment: null }) });
     r = res();
-    await bookings(req('POST', { body: { action: 'create', source: 'alfarhaonline', awb: 'X1', fields: { shipper: 'A', consignee: 'B', amount: '9' } } }), r);
-    assert.equal(r.body.invoice, null);
-    assert.ok(!calls.some(c => c.url.includes('invoice_create')));
+    await bookings(req('POST', { body: { action: 'create', source: 'alfarhaonline', awb: 'X1', raw: { sender_id: '115484317' }, fields: { shipper: 'A', consignee: 'B', amount: '9' } } }), r);
+    assert.equal(r.body.invoice.invoice_no, 'INV-ALFSLL-000004');
+    assert.equal(calls.find(c => c.url.includes('invoice_create')).body.p_pay_method, 'credit');
+    assert.equal(calls.find(c => c.url.includes('rpc/import_booking')).body.p_row.shipper_id_no, '115484317');   // the shipper ID from the order
 });
 
 test('booking create: invoice failure does not lose the booking', async () => {

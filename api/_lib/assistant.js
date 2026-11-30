@@ -4,7 +4,7 @@
 // (staff / managers: their branch; head office: everything). It never writes anything.
 import { serviceHeaders, ADMIN_ROLES } from './auth.js';
 import { callApi } from './integrations/http.js';
-import { propose, myReports, profitReport, callRoute, REPORTS, whatsWaiting } from './ai-tasks.js';
+import { propose, myReports, profitReport, callRoute, REPORTS, whatsWaiting, loadPlanFor } from './ai-tasks.js';
 import { todoRows, addTodo, setTodo } from '../_routes/todos.js';
 import accountsRoute from '../_routes/accounts.js';
 import customersRoute from '../_routes/customers.js';
@@ -50,6 +50,8 @@ export const TOOLS = [
     { name: 'profit_report', description: 'Income, costs, profit, invoiced, collected for a period (default this month).', schema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' }, branch: { type: 'string' } } } },
     { name: 'check_awbs', description: 'Check a list of AWBs in the ERP at once: found or not, this user\'s branch, receiver, destination, current status, agents already set.',
       schema: { type: 'object', properties: { awbs: { type: 'array', items: { type: 'string' } } }, required: ['awbs'] } },
+    { name: 'plan_load', description: 'Head office: plan one load (MAWB / bag / container) up to max_kg for one destination from the stock waiting at chosen branches (empty = all): first come first go, AWBs never split, actual weight.',
+      schema: { type: 'object', properties: { max_kg: { type: 'number' }, dest: { type: 'string', description: 'destination country' }, branches: { type: 'array', items: { type: 'string' } } }, required: ['max_kg', 'dest'] } },
     { name: 'whats_waiting', description: 'What waits for this user: requests, cash, cargo, problems, leave to decide, to-dos.', schema: { type: 'object', properties: {} } },
     { name: 'more_tools', description: 'Call first when the user wants you to DO something (change status, pickup, message, leave, to-do, reports).', schema: { type: 'object', properties: {} } },
     // ---- jobs (propose_* only prepare a card; the user taps Confirm) ----
@@ -62,6 +64,8 @@ export const TOOLS = [
     { jobs: true, name: 'propose_assign_agent', description: 'Assign the delivery agent (leg=delivery, last mile e.g. Delhivery) or forwarding agent (leg=forwarding) with docket / LR numbers: items [{awb, docket}] each its own, or awbs + one docket.',
       schema: { type: 'object', properties: { leg: { type: 'string', enum: ['delivery', 'forwarding'] }, agent: { type: 'string' }, items: { type: 'array', items: { type: 'object', properties: { awb: { type: 'string' }, docket: { type: 'string' } }, required: ['awb'] } },
           awbs: { type: 'array', items: { type: 'string' } }, docket: { type: 'string' }, remark: { type: 'string' } }, required: ['agent'] } },
+    { jobs: true, name: 'propose_load_plan', description: 'Head office: create the planned load (same rules as plan_load) and add its boxes — needs the MAWB / bag / container number; box_start e.g. 401 or D1.',
+      schema: { type: 'object', properties: { max_kg: { type: 'number' }, dest: { type: 'string' }, branches: { type: 'array', items: { type: 'string' } }, mawb: { type: 'string' }, kind: { type: 'string', enum: ['mawb', 'bag', 'container'] }, box_start: { type: 'string' }, carrier: { type: 'string' } }, required: ['max_kg', 'dest', 'mawb'] } },
     { jobs: true, name: 'propose_pickup', description: 'New pickup request.', schema: { type: 'object', properties: { customer_name: { type: 'string' }, phone: { type: 'string' }, address: { type: 'string' }, city: { type: 'string' }, pickup_date: { type: 'string' }, slot: { type: 'string', enum: ['morning', 'afternoon', 'evening', 'any'] }, pieces: { type: 'integer' }, notes: { type: 'string' }, branch: { type: 'string' } }, required: ['customer_name', 'phone', 'address'] } },
     { jobs: true, name: 'propose_pickup_assign', description: 'Give a pickup to a driver.', schema: { type: 'object', properties: { pickup_no: { type: 'string' }, driver: { type: 'string' } }, required: ['pickup_no', 'driver'] } },
     { jobs: true, name: 'propose_pickup_done', description: 'Mark a pickup picked up.', schema: { type: 'object', properties: { pickup_no: { type: 'string' }, pieces: { type: 'integer' } }, required: ['pickup_no'] } },
@@ -80,7 +84,7 @@ export const wantsJobs = (text) => {
 };
 
 const READ_PAGES = { accounts: accountsRoute, customers: customersRoute, transfers: transfersRoute, consolidation: consolidationRoute, attendance: attendanceRoute, delivery: deliveryRoute, pickups: pickupsRoute, bookings: bookingsRoute, users: usersRoute, summary: summaryRoute };
-const PROPOSALS = { propose_status_update: ['status', a => a], propose_assign_agent: ['assign_agent', a => a], propose_pickup: ['pickup_create', a => a], propose_pickup_assign: ['pickup_assign', a => a], propose_pickup_done: ['pickup_picked', a => a],
+const PROPOSALS = { propose_load_plan: ['load_plan', a => a], propose_status_update: ['status', a => a], propose_assign_agent: ['assign_agent', a => a], propose_pickup: ['pickup_create', a => a], propose_pickup_assign: ['pickup_assign', a => a], propose_pickup_done: ['pickup_picked', a => a],
     propose_message: ['message', a => a], propose_leave_decision: ['leave_decide', a => a], propose_report: ['report', a => ({ kind: a.report, slot: a.slot, branch: a.branch })], propose_report_stop: ['report_stop', a => ({ kind: a.report, slot: a.slot })] };
 
 /** long lists are cut so one answer fits the AI's limits */
@@ -163,6 +167,15 @@ export async function runTool(name, args = {}, session, ctx = {}) {
                 return { awb: a, found: true, consignee: r.consignee, dest: [r.dest_city, r.dest_country].filter(Boolean).join(', '), pieces: r.pieces, weight: r.weight, status: r.current_status,
                     delivery_agent: r.delivery_agent ? `${r.delivery_agent} / ${r.delivery_docket || '—'}` : null, forwarding_agent: r.fwd_agent ? `${r.fwd_agent} / ${r.fwd_docket || '—'}` : null };
             }) };
+        }
+        case 'plan_load': {
+            try {
+                const p = await loadPlanFor(args, session);
+                const row = (x) => ({ awb: x.awb, kg: x.weight, boxes: x.boxes?.length, at: (x.at_branches || []).join('/'), booked: String(x.booked_at).slice(0, 10), ...(x.reason ? { why: x.reason } : {}) });
+                return { dest: p.dest, branches: p.branches.length ? p.branches : 'all', max_kg: p.max_kg, total_kg: p.total_kg, free_kg: p.free_kg, shipments: p.shipments, boxes: p.boxes,
+                    picked: p.picked.slice(0, 40).map(row), waiting: p.waiting.slice(0, 10).map(row), waiting_count: p.waiting.length,
+                    boxes_elsewhere: p.split.slice(0, 10).map(row), too_heavy: p.too_heavy.map(row) };
+            } catch (e) { return { error: e.message }; }
         }
         case 'whats_waiting': return whatsWaiting(session, ctx.auth);
         case 'more_tools': ctx.jobs = true; return { ok: 'Job tools are now available.' };
