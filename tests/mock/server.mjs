@@ -70,7 +70,7 @@ http.createServer((req, res) => {
       if (j.action === 'reply' && C) { const last = [...C.M].reverse().find(m => m.thread_id === +j.thread && m.sender_id === 'u1');
         const job = /out for delivery/i.test(last?.body || '');
         const m = { id: C.next(), thread_id: +j.thread, sender_id: null, sender_name: 'Farah', reply_to: null, system: false, created_at: new Date().toISOString(), deleted_at: null,
-          body: job ? 'Sure, Test! I got these two ready — please check and tap **Confirm** 👍' : 'There are **2 shipments** in customs right now:\n311000001 — Kochi\n311000002 — Delhi',
+          body: job ? 'Sure, Test! I got these two ready — please check and tap **Confirm** 👍' : /how do i/i.test(last?.body || '') ? 'Easy! 😊 Tap **+** at the top, choose **Record payment**, scan the AWB, then enter the amount and save.\n[guide:pay]' : 'There are **2 shipments** in customs right now:\n311000001 — Kochi\n311000002 — Delhi',
           ai_actions: job ? [{ id: 'p1', kind: 'status', title: 'Change 2 shipments to "Out for Delivery"', lines: ['311000001 — Ravi, IN (now: Arrived at Destination Hub)', '311000002 — Sam, IN (now: Arrived at Destination Hub)'], state: 'ready' }] : null };
         return setTimeout(() => { C.M.push(m); send({ message: m }); }, 1200); }
       if ((j.action === 'run' || j.action === 'cancel') && C) { const m = C.M.find(x => x.id === +j.message); const a = m?.ai_actions?.find(x => x.id === j.id);

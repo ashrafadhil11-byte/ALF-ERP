@@ -4,7 +4,11 @@
 module.exports = {
     content: ['./*.html', './admin/**/*.html', './admin/**/*.js'],
     theme: { extend: {
-        fontFamily: { sans: ['"Plus Jakarta Sans"', 'sans-serif'] },
+        fontFamily: {
+            // English first; each language's own font for its letters (loaded in web/index.html)
+            sans: ['"Plus Jakarta Sans"', '"Noto Sans Malayalam"', '"Noto Sans Devanagari"', '"IBM Plex Sans Arabic"', 'system-ui', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace']
+        },
         colors: {
             coral: { 50: '#FFF5F3', 100: '#FFE8E3', 200: '#FFD0C7', 300: '#F7A99A', 400: '#F08A76', 500: '#E86D58', 600: '#D55C48' },
             brand: { orange: '#F58220', orangeHover: '#E06D10', purple: '#6A2C70', purpleDark: '#4A1D4E', light: '#F8F9FA' }

@@ -7,6 +7,7 @@
 import { serviceHeaders } from './auth.js';
 import { ask } from './assistant.js';
 import { runProposal, whatsWaiting } from './ai-tasks.js';
+import { cleanGuideTags } from './guides.js';
 
 export const FARAH = 'Farah';
 const enc = encodeURIComponent;
@@ -120,7 +121,7 @@ export async function reply(session, auth, threadId) {
         return { message: await say(id, text) };
     }
     const actions = (out.actions || []).map(a => ({ ...a, state: 'ready' }));
-    return { message: await say(id, out.answer || (actions.length ? 'Here you go — please check and tap Confirm:' : 'Hmm, I have no answer for that.'), actions) };
+    return { message: await say(id, cleanGuideTags(out.answer) || (actions.length ? 'Here you go — please check and tap Confirm:' : 'Hmm, I have no answer for that.'), actions) };
 }
 
 /** Confirm or Cancel a job card in one of Farah's messages → the updated message */

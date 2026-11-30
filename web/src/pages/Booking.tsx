@@ -375,7 +375,7 @@ export function Booking() {
 
                 <form id="bookingForm" ref={form} data-guard="" className="grid grid-cols-1 xl:grid-cols-3 gap-5" noValidate autoComplete="off" onSubmit={submit}>
                     <div className="xl:col-span-2 space-y-5">
-                        <section className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
+                        <section data-guide="b-cargo" className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
                             <div className="flex items-center gap-2"><span className="step">1</span><span className="font-extrabold text-xs uppercase tracking-wider">Service</span></div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div id="branchWrap" className={isAdmin ? '' : 'hidden'}><label className="ui-label" htmlFor="branch">Booking branch</label>
@@ -411,7 +411,7 @@ export function Booking() {
                             </div>
                         </section>
 
-                        <section className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
+                        <section data-guide="b-sender" className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
                             <div className="flex items-center gap-2"><span className="step">2</span><span className="font-extrabold text-xs uppercase tracking-wider">Sender</span></div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div>
@@ -442,7 +442,7 @@ export function Booking() {
                             </div>
                         </section>
 
-                        <section className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
+                        <section data-guide="b-receiver" className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
                             <div className="flex items-center gap-2"><span className="step">3</span><span className="font-extrabold text-xs uppercase tracking-wider">Receiver</span></div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div className="sm:col-span-2"><label className="ui-label" htmlFor="rcvName">Full name <span className="req">*</span></label><input id="rcvName" className="field" value={v.rcvName} onChange={set('rcvName')} /></div>
@@ -464,7 +464,7 @@ export function Booking() {
                             </div>
                         </section>
 
-                        <section className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
+                        <section data-guide="b-boxes" className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
                             <div className="flex items-center justify-between gap-2">
                                 <div className="flex items-center gap-2"><span className="step">4</span><span className="font-extrabold text-xs uppercase tracking-wider">Boxes &amp; contents</span></div>
                                 <button type="button" id="addBox" className="btn btn-light btn-sm" onClick={() => { const k = boxKey.current++; setBoxes(bs => [...bs, { k, commodity: 'GEN', weight: '', l: '', w: '', h: '' }]); setTimeout(() => (document.querySelector('[data-box]:last-child [data-k="weight"]') as HTMLInputElement)?.focus(), 0); }}><Icon name="plus" />Add box</button>
@@ -498,7 +498,7 @@ export function Booking() {
                             </div>
                         </section>
 
-                        <section className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
+                        <section data-guide="b-charges" className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
                             <div className="flex items-center gap-2"><span className="step">5</span><span className="font-extrabold text-xs uppercase tracking-wider">Charges &amp; payment</span></div>
                             <div className="bg-white rounded-[1.5rem] border border-gray-100 overflow-x-auto custom-scrollbar">
                                 <table className="w-full text-xs min-w-[560px]">

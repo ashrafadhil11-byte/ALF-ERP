@@ -10,6 +10,8 @@ import { Icon } from '../components/Icon';
 import { api } from '../lib/api';
 import { jwtPayload } from '../lib/session';
 import { toast } from '../lib/toast';
+import { startGuide, getLang } from '../components/Guide';
+import { guideById, UI } from '../lib/guides';
 import './messages.css';
 
 type Person = { id: string; name: string; role?: string; branch?: string; branch_name?: string };
@@ -106,10 +108,19 @@ export function Avatar({ name, group = false, ai = false, size = 'w-11 h-11', te
         {group ? <Icon name="users" cls="w-1/2 h-1/2" /> : initials(name)}</span>;
 }
 
+/** Farah's "▶ Show me" (a [guide:id] tag in her answer): plays that step-by-step guide on screen */
+function ShowMe({ id }: { id: string }) {
+    const g = guideById(id)!, l = getLang();
+    return <button type="button" data-show-guide={id} onClick={() => startGuide(id)}
+        className="inline-flex items-center gap-1.5 my-1 h-8 px-3.5 rounded-full bg-[#E86D58] hover:bg-[#D55C48] text-white text-xs font-extrabold transition align-middle">
+        {`▶ ${UI.show[l]}`}<span className="font-semibold opacity-80">{`· ${g.title[l]}`}</span></button>;
+}
+
 // links: web addresses, and shipment numbers (9 digits, or AFC-123456) open the shipment
 function Rich({ text, bold = false }: { text: string; bold?: boolean }) {
-    const parts = text.split(bold ? /(\*\*[^*\n]+\*\*|https?:\/\/[^\s]+|\/app\/[a-z-]+(?:\?[^\s)]*)?|\b\d{9}\b|\bAFC-\d{6}\b)/g : /(https?:\/\/[^\s]+|\b\d{9}\b|\bAFC-\d{6}\b)/g);
-    return <>{parts.map((p, i) => bold && /^\*\*[^*]+\*\*$/.test(p) ? <b key={i}>{p.slice(2, -2)}</b>
+    const parts = text.split(bold ? /(\[guide:[a-z]+\]|\*\*[^*\n]+\*\*|https?:\/\/[^\s]+|\/app\/[a-z-]+(?:\?[^\s)]*)?|\b\d{9}\b|\bAFC-\d{6}\b)/g : /(https?:\/\/[^\s]+|\b\d{9}\b|\bAFC-\d{6}\b)/g);
+    return <>{parts.map((p, i) => bold && /^\[guide:[a-z]+\]$/.test(p) ? (guideById(p.slice(7, -1)) ? <ShowMe key={i} id={p.slice(7, -1)} /> : null)
+        : bold && /^\*\*[^*]+\*\*$/.test(p) ? <b key={i}>{p.slice(2, -2)}</b>
         : bold && /^\/app\/[a-z-]+/.test(p) ? <a key={i} href={p} className="font-bold underline underline-offset-2 break-all">{`Open ${p.replace(/^\/app\//, '').replace(/\?.*$/, '').replace(/-/g, ' ')} ›`}</a>
         : /^https?:\/\//.test(p) ? <a key={i} href={p} target="_blank" rel="noreferrer noopener" className="underline underline-offset-2 break-all">{p}</a>
         : /^(\d{9}|AFC-\d{6})$/.test(p) ? <a key={i} href={`/app/shipments?awb=${encodeURIComponent(p)}`} className="font-mono font-bold underline underline-offset-2">{p}</a>

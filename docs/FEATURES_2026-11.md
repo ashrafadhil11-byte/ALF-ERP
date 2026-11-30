@@ -129,20 +129,35 @@
   later lighter shipments fill the space. Untick, then "Create & load" (number, box start) — or Farah's Confirm card.
 
 ## Easier to use (part 1) · birthdays (no migration)
-- **Menu by job, in plain words**, each item with a small hint: Home · Messages · Farah · To-do · Daily summary;
+- **Menu by job, in plain words** (names only; the hint shows when you point at an item): Home · Messages · Farah · To-do · Daily summary;
   Shipments (Book a shipment, All shipments, Pickups, Update status, Loads, Deliveries); Customers; Money; Team;
   Settings (starts folded).
-- **Home quick buttons** under the top bar, chosen by role: Book a shipment, Update status, Record payment and Find a
-  shipment (type or scan the AWB), Pickups, Ask Farah; managers "Close today's cash"; head office "Plan a load"
-  (opens the planner); super admin / cashier "Approvals"; drivers "My pickups" and "Deliveries" first.
+- **Quick jobs: the + button at the top right** (every page, also on phones) opens a popup, chosen by role: Book a
+  shipment, Update status, Record payment and Find a shipment (type or scan the AWB), Pickups, Deliveries, How do I…?,
+  Ask Farah; managers "Close today's cash"; head office "Plan a load" (opens the planner); super admin / cashier
+  "Approvals". Home itself stays as it was.
 - **Accounts in 5 groups** (+ Overview): Customer money (Invoices · Money received · Who owes us) · Our spending
   (Expenses · Purchases · Suppliers & agents · Load costs) · Cash (Close today's cash · Cash & bank) · Prices & stock
   (Price lists · Packing materials · Stock) · Bookkeeping (head office: Journal · Chart of accounts). Old ?tab= links work.
-- **Every page says what it is for**: its name and one plain line under the greeting, and a **? Help** button that
-  asks Farah how to use that page (step-by-step guides come next).
+- **Every page says what it is for**: its name and one plain line under the greeting, and a **? Help** button.
+
+## Step-by-step guides (part 2)
+- **? Help** (any page) or **+ → How do I…?** opens the guides: this page's first, then all; search; language
+  **English · മലയാളം · हिन्दी · العربية** (remembered on the device; Arabic right-to-left).
+- **▶ Show me** plays a guide on the real screen: it opens the page (and tab), puts a ring around the thing to use and
+  says what to do; Next / Back; some steps move on when you tap the highlighted thing. The page stays usable — you do
+  the work. Carries on across pages and a reload; Esc or ✕ stops.
+- 12 guides: book a shipment, update status, record a payment, find a shipment, add a pickup, send out and deliver,
+  close today's cash (managers), add an expense (office), make a load, plan a load (head office), check in / out, ask
+  for leave. Staff do not see manager / head-office ones.
+- **Farah**: ask "how do I…?" — she answers in 1–3 steps and adds a **▶ Show me** button for the matching guide.
 - **Birthdays** (from the date of birth in Staff & users): the person sees a birthday card the first time they open the
   ERP that day, and Farah wishes them. Every colleague gets a note from Farah the day before ("tomorrow is …'s
   birthday") and on the day (with a link to message them). Sent by the 6 am job. 29 Feb → 28 Feb in other years.
+
+## Fonts
+- English: Plus Jakarta Sans (as before). Malayalam: Noto Sans Malayalam · Hindi: Noto Sans Devanagari · Arabic: IBM Plex
+  Sans Arabic — each loads only when its letters are on screen. AWB and other codes: JetBrains Mono (0 and O differ).
 
 ## Needs setting once
 - **CRON_SECRET** in Vercel → Settings → Environment Variables (Production): any long random text. Vercel then signs its

@@ -16,6 +16,7 @@ import pickupsRoute from '../_routes/pickups.js';
 import bookingsRoute from '../_routes/bookings.js';
 import usersRoute from '../_routes/users.js';
 import summaryRoute from '../_routes/summary.js';
+import { guideLine } from './guides.js';
 
 const AI = ['claude', 'openai_compat'];
 const MAX_ROUNDS = 6;
@@ -206,6 +207,7 @@ const system = (session, opts = {}) => {
         'A shared list (a message starting with 📄, or pasted rows): find the AWB in each row (our AWBs are the shipment numbers, e.g. 7 digits like 3131908 or 9 digits), '
         + 'check them all with check_awbs, then read each row\'s carrier (e.g. DELHIVERY) and docket / LR number (a long number near the carrier). If a carrier or docket is missing, unclear or rows disagree, ask first. '
         + 'Then prepare ONE propose_assign_agent with every good row (items [{awb, docket}]) and say which AWBs were not found, belong to another branch, or already have an agent.',
+        guideLine(),
         'Jobs only via propose_* tools (call more_tools first if you do not have them): they prepare a card the user Confirms — never say it is done. Ask for missing details first. Payment / cash / warehouse approvals need their PIN: give the link instead.'
     ].join('\n');
 };

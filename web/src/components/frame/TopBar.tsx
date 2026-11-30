@@ -2,7 +2,7 @@
 // notifications, quick "new booking" and the profile pill.
 import { useEffect, useRef, useState } from 'react';
 import { jwtPayload } from '../../lib/session';
-import { PageLink } from '../PageLink';
+import { QuickMenu } from '../QuickActions';
 import { CheckInButtons, type useCheckin } from './CheckIn';
 import { Notifications } from './Notifications';
 
@@ -40,6 +40,7 @@ type Props = {
 export function TopBar({ ck, onMenu, onProfile, onSearch }: Props) {
     const [{ fullName, roleLabel }] = useState(whoAmI);
     const [open, setOpen] = useState(false);
+    const [quick, setQuick] = useState(false);       // the + popup (quick jobs)
     const [q, setQ] = useState('');
     const wrap = useRef<HTMLDivElement>(null);
     const input = useRef<HTMLInputElement>(null);
@@ -106,10 +107,11 @@ export function TopBar({ ck, onMenu, onProfile, onSearch }: Props) {
 
                     <div id="notifSlot"><Notifications /></div>
 
-                    <PageLink page="booking.html" title="New booking" aria-label="New booking"
-                        className="hidden sm:flex w-11 h-11 bg-[#F8F8FA] rounded-full border border-gray-200/70 flex items-center justify-center text-gray-700 hover:bg-[#111827] hover:text-white hover:border-[#111827] transition-all shadow-sm flex-shrink-0">
+                    <button type="button" id="quickBtn" onClick={() => setQuick(true)} title="Quick jobs: book, update status, payment…" aria-label="Quick jobs"
+                        className="flex w-11 h-11 bg-[#F8F8FA] rounded-full border border-gray-200/70 flex items-center justify-center text-gray-700 hover:bg-[#111827] hover:text-white hover:border-[#111827] transition-all shadow-sm flex-shrink-0">
                         <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4"></path></svg>
-                    </PageLink>
+                    </button>
+                    <QuickMenu open={quick} onClose={() => setQuick(false)} />
 
                     <button type="button" onClick={onProfile}
                         className="group flex items-center gap-3 bg-white hover:bg-[#F8F8FA] p-1.5 pr-4 rounded-full border border-gray-200/80 shadow-sm hover:shadow transition-all cursor-pointer text-left">

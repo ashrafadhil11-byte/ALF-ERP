@@ -697,7 +697,7 @@ function AccountsPage() {
     const opts = (items: [string, string][], attr: string, cur: string, onPick: (k: string) => void, cls = 'flex gap-1 bg-[#F8F8FA] p-1 rounded-full') =>
         <div className={cls}>{items.map(([k, l]) => <button key={k} type="button" className="opt px-3 py-1.5 rounded-full text-[11px] font-extrabold" {...{ [attr]: k }} aria-pressed={k === cur} onClick={() => onPick(k)}>{l}</button>)}</div>;
     const emptyBox = (t: string, cls = 'p-10') => <p className={`${cls} text-center text-xs text-gray-400 bg-[#F8F8FA] rounded-[2rem]`}>{t}</p>;
-    const addBtn = (label: string, onClick: () => void, cls = 'btn btn-coral', icon: 'plus' | 'cash' = 'plus') => <button type="button" className={cls} onClick={onClick}><Icon name={icon} />{label}</button>;
+    const addBtn = (label: string, onClick: () => void, cls = 'btn btn-coral', icon: 'plus' | 'cash' = 'plus') => <button type="button" className={cls} data-guide={`add-${label.toLowerCase().replace(/\W+/g, '-')}`} onClick={onClick}><Icon name={icon} />{label}</button>;
     const voidOrPill = (isVoid: boolean, action: string, id: any, no: string, title?: string) => isVoid ? <span className="pill-tag pill-gray" title={title}>Void</span> : <button type="button" className="btn btn-light btn-sm" onClick={() => voidDoc(action, id, no)}>Void</button>;
 
     const RENDER: Record<string, (d: any) => ReactNode> = {

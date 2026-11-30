@@ -18,6 +18,7 @@ export function ChatWidget() {
     const navigate = useNavigate();
     const qc = useQueryClient();
     const [open, setOpen] = useState(false);
+    useEffect(() => { const c = () => setOpen(false); window.addEventListener('alf:chat-close', c); return () => window.removeEventListener('alf:chat-close', c); }, []);   // a guide starting
     const [key, setKey] = useState(0);                 // re-mounts the panel to jump straight into a chat
     const [peek, setPeek] = useState<{ id: number; who: string; text: string } | null>(null);
     const [sound, setSoundState] = useState(soundOn);

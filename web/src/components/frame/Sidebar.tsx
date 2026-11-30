@@ -90,10 +90,9 @@ export function Sidebar({ current }: { current: PageFile | undefined }) {
         const on = current === page;
         return (
             <PageLink key={page} page={page} aria-current={on ? 'page' : undefined} title={hint ? `${label} — ${hint}` : label}
-                className={`nav-item flex items-center gap-3 px-3.5 py-2 rounded-xl text-[13px] transition-colors ${on ? 'bg-[#111827] text-white font-semibold shadow-sm' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50 font-medium'}`}>
+                className={`nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[13px] transition-colors ${on ? 'bg-[#111827] text-white font-semibold shadow-sm' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50 font-medium'}`}>
                 {navSvg(icon, on ? 'text-[#E86D58]' : '')}
-                <span className="min-w-0 leading-tight"><span className="block truncate">{label}</span>
-                    {hint && <span className={`nav-hint block truncate text-[10px] font-medium ${on ? 'text-white/55' : 'text-gray-400'}`}>{hint}</span>}</span>
+                <span className="truncate">{label}</span>
             </PageLink>
         );
     };

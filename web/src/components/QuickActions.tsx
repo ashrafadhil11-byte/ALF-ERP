@@ -1,5 +1,5 @@
-// Home: big buttons for the jobs each person does every day — one tap, plain words, a picture each.
-// Jobs that need a shipment (record payment, track) ask for its number first (type or scan).
+// The "+" button at the top right (every page) opens this popup: the everyday jobs as big buttons, chosen by role.
+// Jobs that need a shipment (record payment, find) ask for its number first (type or scan).
 import { useState, type ReactNode } from 'react';
 import { Icon } from './Icon';
 import { Modal } from './Modal';
@@ -7,39 +7,40 @@ import { ScanInput } from './fields/Scan';
 import { PageLink } from './PageLink';
 import { openPayment } from './PaymentDialog';
 import { openShipment } from './ShipmentDrawer';
+import { openHelp } from './Guide';
 import { type PageFile } from '../lib/pages';
 import { session } from '../lib/session';
 import type { IconName } from '../lib/icons';
 
-type Tile = { id: string; label: string; hint: string; icon: IconName; tone: string; page?: PageFile; search?: string; ask?: 'pay' | 'track'; farah?: boolean };
+type Tile = { id: string; label: string; hint: string; icon: IconName; tone: string; page?: PageFile; search?: string; ask?: 'pay' | 'track'; farah?: boolean; guide?: boolean };
 
 const TONES: Record<string, string> = {
     coral: 'bg-[#FFF5F3] text-[#E86D58]', dark: 'bg-[#111827] text-white', green: 'bg-emerald-50 text-emerald-600',
     sky: 'bg-sky-50 text-sky-600', amber: 'bg-amber-50 text-amber-600', violet: 'bg-violet-50 text-violet-600'
 };
 
-/** the tiles for this person (role, driver, cashier) */
-export function tilesFor({ role, isDriver = false, isCashier = false }: { role: string; isDriver?: boolean; isCashier?: boolean }): Tile[] {
+/** the buttons for this person */
+export function tilesFor({ role, isCashier = false }: { role: string; isCashier?: boolean }): Tile[] {
     const admin = role === 'super_admin' || role === 'head_office';
     const manager = admin || role === 'branch_manager';
-    const t: (Tile | false | undefined)[] = [
-        isDriver && { id: 'mypickups', label: 'My pickups', hint: 'collect from customers', icon: 'truck', tone: 'amber', page: 'pickups.html' },
-        isDriver && { id: 'deliver', label: 'Deliveries', hint: 'deliver and take proof', icon: 'boxCheck', tone: 'green', page: 'delivery.html' },
+    const t: (Tile | false)[] = [
         { id: 'book', label: 'Book a shipment', hint: 'new booking', icon: 'plus', tone: 'coral', page: 'booking.html' },
         { id: 'scan', label: 'Update status', hint: 'scan boxes', icon: 'refresh', tone: 'dark', page: 'status-update.html' },
         { id: 'pay', label: 'Record payment', hint: 'money received', icon: 'cash', tone: 'green', ask: 'pay' },
         { id: 'track', label: 'Find a shipment', hint: 'by AWB number', icon: 'search', tone: 'sky', ask: 'track' },
-        !isDriver && { id: 'pickups', label: 'Pickups', hint: 'collect from customers', icon: 'truck', tone: 'amber', page: 'pickups.html' },
+        { id: 'pickups', label: 'Pickups', hint: 'collect from customers', icon: 'truck', tone: 'amber', page: 'pickups.html' },
+        { id: 'deliver', label: 'Deliveries', hint: 'deliver and take proof', icon: 'boxCheck', tone: 'green', page: 'delivery.html' },
         manager && { id: 'cash', label: "Close today's cash", hint: 'end of the day', icon: 'wallet', tone: 'violet', page: 'accounts.html', search: '?tab=cash' },
         admin && { id: 'plan', label: 'Plan a load', hint: 'MAWB up to a weight', icon: 'layers', tone: 'dark', page: 'consolidation.html', search: '?tab=mawb&plan=1' },
         (role === 'super_admin' || isCashier) && { id: 'approvals', label: 'Approvals', hint: 'payment requests', icon: 'checkCircle', tone: 'amber', page: 'main-office.html', search: '?tab=approvals' },
-        { id: 'farah', label: 'Ask Farah', hint: '"how do I…?"', icon: 'sparkles', tone: 'violet', farah: true }
+        { id: 'help', label: 'How do I…?', hint: 'step-by-step guides', icon: 'checkCircle', tone: 'sky', guide: true },
+        { id: 'farah', label: 'Ask Farah', hint: 'AI helper', icon: 'sparkles', tone: 'violet', farah: true }
     ];
     return t.filter(Boolean) as Tile[];
 }
 
-export function QuickActions({ isDriver }: { isDriver?: boolean }) {
-    const tiles = tilesFor({ role: session.role(), isDriver, isCashier: session.isCashier() });
+export function QuickMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
+    const tiles = tilesFor({ role: session.role(), isCashier: session.isCashier() });
     const [ask, setAsk] = useState<Tile['ask'] | null>(null);
     const [awb, setAwb] = useState('');
     const go = (e?: React.FormEvent) => {
@@ -50,24 +51,31 @@ export function QuickActions({ isDriver }: { isDriver?: boolean }) {
         setAsk(null); setAwb('');
     };
     const inner = (t: Tile): ReactNode => <>
-        <span className={`w-12 h-12 rounded-2xl flex items-center justify-center flex-shrink-0 ${TONES[t.tone]}`}><Icon name={t.icon} cls="w-6 h-6" /></span>
+        <span className={`w-11 h-11 rounded-2xl flex items-center justify-center flex-shrink-0 ${TONES[t.tone]}`}><Icon name={t.icon} cls="w-5 h-5" /></span>
         <span className="min-w-0 text-left"><span className="block text-[13px] font-extrabold text-gray-900 leading-tight">{t.label}</span><span className="block text-[11px] text-gray-400 truncate">{t.hint}</span></span>
     </>;
     const cls = 'quick-tile flex items-center gap-3 bg-white border border-gray-100 hover:border-gray-300 hover:shadow-md rounded-2xl p-3 transition no-underline';
+    const pick = (t: Tile) => { onClose(); if (t.guide) openHelp(); else setAsk(t.ask!); };
 
-    return <section id="quickActions" aria-label="Quick actions" className="mb-4 flex-shrink-0">
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6 gap-2.5">
-            {tiles.map(t => t.page
-                ? <PageLink key={t.id} page={t.page} search={t.search || ''} className={cls} data-quick={t.id}>{inner(t)}</PageLink>
-                : t.farah ? <PageLink key={t.id} page="messages.html" search="?farah=1" className={cls} data-quick={t.id}>{inner(t)}</PageLink>
-                    : <button key={t.id} type="button" className={cls} data-quick={t.id} onClick={() => setAsk(t.ask!)}>{inner(t)}</button>)}
-        </div>
-        <Modal id="quickAsk" open={ask !== null} onClose={() => setAsk(null)} panelClassName="max-w-sm" form={{ onSubmit: go, noValidate: true }}>
+    return <>
+        <Modal id="quickMenu" open={open} onClose={onClose} panelClassName="max-w-xl">
+            <div className="flex items-center justify-between mb-4">
+                <div><h3 className="text-lg font-extrabold">What do you want to do?</h3><p className="text-xs text-gray-400 mt-0.5">Tap a job to start.</p></div>
+                <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {tiles.map(t => t.page
+                    ? <PageLink key={t.id} page={t.page} search={t.search || ''} className={cls} data-quick={t.id} onClick={onClose}>{inner(t)}</PageLink>
+                    : t.farah ? <PageLink key={t.id} page="messages.html" search="?farah=1" className={cls} data-quick={t.id} onClick={onClose}>{inner(t)}</PageLink>
+                        : <button key={t.id} type="button" className={cls} data-quick={t.id} onClick={() => pick(t)}>{inner(t)}</button>)}
+            </div>
+        </Modal>
+        <Modal id="quickAsk" open={ask != null} onClose={() => setAsk(null)} panelClassName="max-w-sm" form={{ onSubmit: go, noValidate: true }}>
             <h3 className="text-lg font-extrabold">{ask === 'pay' ? 'Record payment' : 'Find a shipment'}</h3>
             <p className="text-xs text-gray-400 mt-1 mb-4">Type or scan the AWB number.</p>
             <ScanInput mode="fill" inputProps={{ id: 'quickAwb', className: 'field font-mono uppercase', value: awb, autoFocus: true, placeholder: 'e.g. 311000045', 'aria-label': 'AWB number',
                 onChange: (e: React.ChangeEvent<HTMLInputElement>) => setAwb(e.target.value) }} />
             <div className="flex justify-end gap-2 mt-4"><button type="button" className="btn btn-light" onClick={() => setAsk(null)}>Cancel</button><button type="submit" className="btn btn-coral" disabled={!awb.trim()}><Icon name="arrowRight" />Next</button></div>
         </Modal>
-    </section>;
+    </>;
 }
