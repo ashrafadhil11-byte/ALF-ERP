@@ -9,7 +9,7 @@ import './activity.css';
 
 // Plain names for the areas of the app (route → label)
 export const AREA: Record<string, string> = {
-    login: 'Sign in', bookings: 'Bookings', status: 'Status update', delivery: 'Delivery / POD', transfers: 'Branch transfers', consolidation: 'Consolidation',
+    login: 'Sign in', bookings: 'Bookings', status: 'Status update', delivery: 'Delivery / proof', transfers: 'Branch transfers', consolidation: 'Consolidation',
     accounts: 'Accounts', customers: 'Customers', warehouse: 'Warehouse', attendance: 'Attendance', users: 'Staff & users', 'create-user': 'New user', branches: 'Branches',
     integrations: 'Integrations', profile: 'Profile', codes: 'Status codes', 'carrier-sync': 'Carrier sync', 'dashboard-layout': 'Dashboard layout', notifications: 'Notifications'
 };

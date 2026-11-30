@@ -376,7 +376,7 @@ export function Booking() {
                 <form id="bookingForm" ref={form} data-guard="" className="grid grid-cols-1 xl:grid-cols-3 gap-5" noValidate autoComplete="off" onSubmit={submit}>
                     <div className="xl:col-span-2 space-y-5">
                         <section data-guide="b-cargo" className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
-                            <div className="flex items-center gap-2"><span className="step">1</span><span className="font-extrabold text-xs uppercase tracking-wider">Service</span></div>
+                            <div className="flex items-center gap-2"><span className="step">1</span><span className="font-extrabold text-xs uppercase tracking-wider">Service</span><span className="step-hint hidden sm:inline text-[11px] font-medium text-gray-400">what is sent, and where to</span></div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div id="branchWrap" className={isAdmin ? '' : 'hidden'}><label className="ui-label" htmlFor="branch">Booking branch</label>
                                     <select id="branch" className="field" value={branchCode} onChange={e => { setBranchCode(e.target.value); optionsKey.current = ''; quoteKey.current = ''; }}>
@@ -412,7 +412,7 @@ export function Booking() {
                         </section>
 
                         <section data-guide="b-sender" className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
-                            <div className="flex items-center gap-2"><span className="step">2</span><span className="font-extrabold text-xs uppercase tracking-wider">Sender</span></div>
+                            <div className="flex items-center gap-2"><span className="step">2</span><span className="font-extrabold text-xs uppercase tracking-wider">Sender</span><span className="step-hint hidden sm:inline text-[11px] font-medium text-gray-400">type the phone first — a known customer fills in by itself</span></div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div>
                                     <label className="ui-label" htmlFor="senderPhone">Mobile <span className="req">*</span></label>
@@ -443,7 +443,7 @@ export function Booking() {
                         </section>
 
                         <section data-guide="b-receiver" className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
-                            <div className="flex items-center gap-2"><span className="step">3</span><span className="font-extrabold text-xs uppercase tracking-wider">Receiver</span></div>
+                            <div className="flex items-center gap-2"><span className="step">3</span><span className="font-extrabold text-xs uppercase tracking-wider">Receiver</span><span className="step-hint hidden sm:inline text-[11px] font-medium text-gray-400">name, phone and the full address with PIN</span></div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div className="sm:col-span-2"><label className="ui-label" htmlFor="rcvName">Full name <span className="req">*</span></label><input id="rcvName" className="field" value={v.rcvName} onChange={set('rcvName')} /></div>
                                 <div><label className="ui-label" htmlFor="rcvPhone">Mobile <span className="req">*</span></label><PhoneField ref={rcvPh} country="IN" inputProps={{ id: 'rcvPhone', className: 'field', placeholder: 'Mobile number' }} /></div>
@@ -466,7 +466,7 @@ export function Booking() {
 
                         <section data-guide="b-boxes" className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
                             <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-2"><span className="step">4</span><span className="font-extrabold text-xs uppercase tracking-wider">Boxes &amp; contents</span></div>
+                                <div className="flex items-center gap-2"><span className="step">4</span><span className="font-extrabold text-xs uppercase tracking-wider">Boxes &amp; contents</span><span className="step-hint hidden sm:inline text-[11px] font-medium text-gray-400">one line per box: weight in kg, size in cm</span></div>
                                 <button type="button" id="addBox" className="btn btn-light btn-sm" onClick={() => { const k = boxKey.current++; setBoxes(bs => [...bs, { k, commodity: 'GEN', weight: '', l: '', w: '', h: '' }]); setTimeout(() => (document.querySelector('[data-box]:last-child [data-k="weight"]') as HTMLInputElement)?.focus(), 0); }}><Icon name="plus" />Add box</button>
                             </div>
                             <div className="bg-white rounded-[1.5rem] border border-gray-100 overflow-x-auto custom-scrollbar">
@@ -499,7 +499,7 @@ export function Booking() {
                         </section>
 
                         <section data-guide="b-charges" className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
-                            <div className="flex items-center gap-2"><span className="step">5</span><span className="font-extrabold text-xs uppercase tracking-wider">Charges &amp; payment</span></div>
+                            <div className="flex items-center gap-2"><span className="step">5</span><span className="font-extrabold text-xs uppercase tracking-wider">Charges &amp; payment</span><span className="step-hint hidden sm:inline text-[11px] font-medium text-gray-400">check the price, then choose if they paid</span></div>
                             <div className="bg-white rounded-[1.5rem] border border-gray-100 overflow-x-auto custom-scrollbar">
                                 <table className="w-full text-xs min-w-[560px]">
                                     <thead><tr className="text-[10px] text-gray-400 uppercase text-left border-b border-gray-100">
@@ -531,14 +531,14 @@ export function Booking() {
                                 <button type="button" id="addOther" className="btn btn-light" onClick={addOther}><Icon name="plus" />Other</button>
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                                <div><label className="ui-label" htmlFor="declared">Declared value</label><input id="declared" className="field num" type="number" min="0" step="0.001" inputMode="decimal" value={v.declared} onChange={set('declared')} /></div>
+                                <div><label className="ui-label" htmlFor="declared">Declared value</label><input id="declared" className="field num" placeholder="for customs, if asked" type="number" min="0" step="0.001" inputMode="decimal" value={v.declared} onChange={set('declared')} /></div>
                                 <div><label className="ui-label" htmlFor="amount">Total charge <span id="curLabel" className="text-gray-400">{`(${cur()})`}</span></label><input id="amount" className="field num soft" readOnly tabIndex={-1} value={charges.current.length ? total().toFixed(3) : ''} /></div>
                                 <div><label className="ui-label" htmlFor="payStatus">Payment</label>
                                     <select id="payStatus" className="field" value={v.payStatus} onChange={set('payStatus')}><option value="unpaid">Not paid yet</option><option value="full">Paid in full</option><option value="partial">Part paid</option><option value="credit">Credit account</option><option value="pay_on_delivery">Pay on delivery</option></select></div>
                                 {(v.payStatus === 'full' || v.payStatus === 'partial') && <div><label className="ui-label" htmlFor="payment">Paid by</label>
                                     <select id="payment" className="field" value={v.payment} onChange={set('payment')}><option value="cash">Cash</option><option value="card">Card</option><option value="bank_transfer">Bank transfer</option></select></div>}
                                 {v.payStatus === 'partial' && <div><label className="ui-label" htmlFor="paidAmount">{`Part paid (${cur()})`}</label><input id="paidAmount" className="field num" type="number" min="0" step="0.001" inputMode="decimal" value={v.paidAmount} onChange={set('paidAmount')} /></div>}
-                                <div className="sm:col-span-3"><label className="ui-label" htmlFor="notes">Notes</label><input id="notes" className="field" placeholder="Internal note (optional)" value={v.notes} onChange={set('notes')} /></div>
+                                <div className="sm:col-span-3"><label className="ui-label" htmlFor="notes">Notes</label><input id="notes" className="field" placeholder="Only staff see this (optional)" value={v.notes} onChange={set('notes')} /></div>
                             </div>
                             <p id="quoteHint" className="text-[11px] text-gray-400">{freightOff ? <>Freight removed. <button type="button" className="font-bold text-[#D55C48]" onClick={useRateCard}>Add freight from the rate card</button></> : quoteHint}</p>
                         </section>

@@ -157,7 +157,7 @@ export function StatusUpdate() {
                         <div className="bg-white rounded-[1.5rem] border border-gray-100 overflow-hidden">
                             <table className="rtable w-full text-xs">
                                 <thead><tr className="text-[10px] text-gray-400 uppercase text-left border-b border-gray-100">
-                                    <th className="p-3 pl-4 font-extrabold">AWB</th><th className="p-3 font-extrabold">Consignee</th><th className="p-3 font-extrabold">Current status</th>{eachDocket && <th className="p-3 font-extrabold">Docket / LR no.</th>}<th className="p-3 w-10"></th>
+                                    <th className="p-3 pl-4 font-extrabold">AWB</th><th className="p-3 font-extrabold">Receiver</th><th className="p-3 font-extrabold">Current status</th>{eachDocket && <th className="p-3 font-extrabold">Docket / LR no.</th>}<th className="p-3 w-10"></th>
                                 </tr></thead>
                                 <tbody id="batchRows" className="divide-y divide-gray-100">
                                     {batch.current.length ? batch.current.map(b => (
@@ -203,7 +203,7 @@ export function StatusUpdate() {
                             <div><label className="ui-label" htmlFor="eventAt">Date &amp; time</label><input id="eventAt" type="datetime-local" className="field" value={eventAt} onChange={e => setEventAt(e.target.value)} /></div>
                             <div><label className="ui-label" htmlFor="location">Location</label><input id="location" className="field" placeholder="Defaults to your branch" value={locationV} onChange={e => setLocationV(e.target.value)} /></div>
                         </div>
-                        <div><label className="ui-label" htmlFor="remark">Remark <span id="remarkReq" className={`req${req.includes('remark') ? '' : ' hidden'}`}>*</span></label><input id="remark" className="field" placeholder="Optional note shown on the timeline" value={remark} onChange={e => setRemark(e.target.value)} /></div>
+                        <div><label className="ui-label" htmlFor="remark">Note <span id="remarkReq" className={`req${req.includes('remark') ? '' : ' hidden'}`}>*</span></label><input id="remark" className="field" placeholder="Optional note shown on the timeline" value={remark} onChange={e => setRemark(e.target.value)} /></div>
                         <button id="updateBtn" type="button" disabled={busy || !ok.length || !code} className="btn btn-coral !py-4 !text-sm mt-auto" onClick={update}>{busy ? 'Updating…' : `Update ${ok.length} shipment${ok.length === 1 ? '' : 's'}`}</button>
                         <p className="text-[10px] text-gray-400 leading-relaxed">Statuses only move forward. Managers can move one back. Exceptions (hold, failed delivery…) need a remark.</p>
                     </div>

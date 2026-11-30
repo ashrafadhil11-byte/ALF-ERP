@@ -4,6 +4,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Modal, useDismiss } from '../components/Modal';
+import { Empty, EmptyRow } from '../components/Empty';
 import { Icon } from '../components/Icon';
 import { Combobox, type ComboboxHandle } from '../components/fields/Combobox';
 import { ScanInput } from '../components/fields/Scan';
@@ -196,7 +197,7 @@ export function Delivery() {
             </article>
         );
     });
-    const empty = (t: string) => <p className="col-span-full p-10 text-center text-xs text-gray-400 bg-[#F8F8FA] rounded-[2rem]">{t}</p>;
+    const empty = (t: string) => <Empty className="col-span-full" icon="truck" title={t} hint="Shipments show here when they are sent out with a driver." />;
     const del = outcome === 'delivered';
 
     const popups = <>
@@ -292,7 +293,7 @@ export function Delivery() {
                     <div className="flex items-center gap-3.5 bg-[#F8F8FA] p-1.5 pr-5 rounded-full border border-gray-200/70 shadow-sm self-start">
                         <div className="w-10 h-10 rounded-full bg-[#111827] text-white flex items-center justify-center"><Icon name="truck" /></div>
                         <div>
-                            <div className="flex items-center gap-2"><span className="text-xs font-extrabold tracking-tight">Delivery &amp; POD</span><span className="w-1.5 h-1.5 rounded-full bg-coral-500"></span></div>
+                            <div className="flex items-center gap-2"><span className="text-xs font-extrabold tracking-tight">Deliveries</span><span className="w-1.5 h-1.5 rounded-full bg-coral-500"></span></div>
                             <p className="text-[10px] font-medium text-gray-400 leading-tight mt-0.5">Send out • proof of delivery • failed attempts • reviews</p>
                         </div>
                     </div>
@@ -334,7 +335,7 @@ export function Delivery() {
                                         <td className="p-3" data-label="Status"><Pill code={b.current_status_code} label={b.current_status} /></td>
                                         <td className="p-3 pr-4 text-right" data-label=""><button type="button" className="btn btn-light btn-sm" data-collect={b.awb} onClick={() => openPod(b.awb, 'delivered', true)}><Icon name="userCheck" />Collected</button></td>
                                     </tr>
-                                )) : <tr><td colSpan={6} className="p-8 text-center text-gray-400">{ql ? 'No match.' : 'Nothing waiting for delivery.'}</td></tr>}
+                                )) : <EmptyRow cols={6} icon="boxCheck" title={ql ? 'No match.' : 'Nothing waiting for delivery.'} hint={ql ? 'Check the number or clear the search.' : 'Shipments appear here when they arrive at your branch for delivery.'} />}
                             </tbody>
                         </table>
                     </div>
@@ -361,7 +362,7 @@ export function Delivery() {
                                         <td className="p-3 pr-4 text-right" data-label="">{d.status === 'delivered' && d.bookings?.review_token && <button type="button" className="btn btn-light btn-sm" data-review={d.awb}
                                             onClick={() => openReview(d.awb, d.bookings.review_token, d.bookings.receiver_whatsapp || d.bookings.consignee_phone, d.bookings.consignee)}><Icon name="star" />{d.bookings?.reviewed_at ? 'Reviewed' : 'Send'}</button>}</td>
                                     </tr>
-                                )) : <tr><td colSpan={6} className="p-8 text-center text-gray-400">No deliveries completed today yet.</td></tr>}
+                                )) : <EmptyRow cols={6} icon="checkCircle" title="No deliveries done today yet." hint="Finished deliveries (with their proof) are listed here." />}
                             </tbody>
                         </table>
                     </div>

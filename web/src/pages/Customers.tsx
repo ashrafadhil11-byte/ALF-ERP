@@ -5,6 +5,7 @@ import { useSearchParams } from 'react-router-dom';
 import { LoyaltyCard, LoyaltySettingsButton, type LoyaltyStatus, type PointsRow } from '../components/Loyalty';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Modal, useDismiss } from '../components/Modal';
+import { EmptyRow } from '../components/Empty';
 import { Icon } from '../components/Icon';
 import { PageLink } from '../components/PageLink';
 import { PhoneField, type PhoneHandle } from '../components/fields/PhoneField';
@@ -246,7 +247,7 @@ export function Customers() {
                                     <td className="p-3 pr-4 text-right" data-label="Balance due">{cu.balance.length ? cu.balance.map((b, i) => <span key={i} className="block font-extrabold text-[#D55C48] money">{money(b.currency, b.amount)}</span>) : '—'}</td>
                                 </tr>
                             ))}
-                            {loaded && !list.length && <tr><td colSpan={6} className="p-10 text-center text-gray-400">{search ? 'No customer matches.' : 'Customers appear here automatically as bookings are made.'}</td></tr>}
+                            {loaded && !list.length && <EmptyRow cols={6} icon="users" title={search ? 'No customer matches.' : 'No customers yet.'} hint={search ? 'Try part of the name or the phone number.' : 'Customers are added by themselves when you book a shipment.'} />}
                         </tbody>
                     </table>
                 </div>

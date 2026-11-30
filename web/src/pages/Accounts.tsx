@@ -7,6 +7,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Navigate } from 'react-router-dom';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Modal, useDismiss } from '../components/Modal';
+import { Empty, EmptyRow } from '../components/Empty';
 import { Icon } from '../components/Icon';
 import type { IconName } from '../lib/icons';
 import { PhoneField, type PhoneHandle } from '../components/fields/PhoneField';
@@ -691,12 +692,12 @@ function AccountsPage() {
     const table = (head: [string, string?][], rows: ReactNode[], empty: string) => (
         <div className="bg-white rounded-[1.5rem] border border-gray-100 overflow-hidden"><table className="rtable w-full text-xs">
             <thead><tr className="text-[10px] text-gray-400 uppercase text-left border-b border-gray-100">{head.map((h, i) => <th key={i} className={`p-3 ${i === 0 ? 'pl-4' : ''} font-extrabold ${/right/.test(h[1] || '') ? 'text-right' : ''}`}>{h[0]}</th>)}</tr></thead>
-            <tbody className="divide-y divide-gray-100">{rows.length ? rows : <tr><td colSpan={head.length} className="p-8 text-center text-gray-400">{empty}</td></tr>}</tbody></table></div>
+            <tbody className="divide-y divide-gray-100">{rows.length ? rows : <EmptyRow cols={head.length} title={empty} />}</tbody></table></div>
     );
     const toolbar = (left: ReactNode, right: ReactNode) => <div className="flex flex-wrap items-center justify-between gap-3 mb-4"><div className="flex flex-wrap gap-2 items-center">{left}</div><div className="flex flex-wrap gap-2">{right}</div></div>;
     const opts = (items: [string, string][], attr: string, cur: string, onPick: (k: string) => void, cls = 'flex gap-1 bg-[#F8F8FA] p-1 rounded-full') =>
         <div className={cls}>{items.map(([k, l]) => <button key={k} type="button" className="opt px-3 py-1.5 rounded-full text-[11px] font-extrabold" {...{ [attr]: k }} aria-pressed={k === cur} onClick={() => onPick(k)}>{l}</button>)}</div>;
-    const emptyBox = (t: string, cls = 'p-10') => <p className={`${cls} text-center text-xs text-gray-400 bg-[#F8F8FA] rounded-[2rem]`}>{t}</p>;
+    const emptyBox = (t: string, cls = '') => <Empty title={t} className={cls.replace(/p-10/, '')} />;
     const addBtn = (label: string, onClick: () => void, cls = 'btn btn-coral', icon: 'plus' | 'cash' = 'plus') => <button type="button" className={cls} data-guide={`add-${label.toLowerCase().replace(/\W+/g, '-')}`} onClick={onClick}><Icon name={icon} />{label}</button>;
     const voidOrPill = (isVoid: boolean, action: string, id: any, no: string, title?: string) => isVoid ? <span className="pill-tag pill-gray" title={title}>Void</span> : <button type="button" className="btn btn-light btn-sm" onClick={() => voidDoc(action, id, no)}>Void</button>;
 
@@ -726,7 +727,7 @@ function AccountsPage() {
                         <td className="p-3" data-label="Date">{day(i.issued_at)}{i.terms !== 'cash' && <span className="block text-[10px] text-gray-400">{i.terms === 'credit' ? 'Credit · due ' + day(i.due_date) : 'Pay on delivery'}</span>}</td>
                         <td className="p-3 text-right money" data-label="Total">{money(i.currency, i.total)}</td>
                         <td className="p-3 text-right money" data-label="Balance">{+i.balance ? money(i.currency, i.balance) : '—'}</td>
-                        <td className="p-3 pr-4" data-label="Status"><span className={`pill-tag ${STATUS_PILL[i.status]}`}>{i.status}</span></td></tr>)), 'No invoices for this filter.')}</>;
+                        <td className="p-3 pr-4" data-label="Status"><span className={`pill-tag ${STATUS_PILL[i.status]}`}>{i.status}</span></td></tr>)), 'No invoices for these dates. An invoice is made by itself when a booking with a price is saved.')}</>;
         },
         payments: d => table([['Receipt'], ['For'], ['Customer'], ['Method'], ['Date'], ['Amount', 'right'], ['']], d.payments.map((p: any) => (
             <tr key={p.id} className={p.void ? 'opacity-50' : ''}>
@@ -736,7 +737,7 @@ function AccountsPage() {
                 <td className="p-3" data-label="Method">{`${METHOD_LABEL[p.method]}${p.reference ? ` · ${p.reference}` : ''}`}</td>
                 <td className="p-3" data-label="Date">{day(p.received_at)}<span className="block text-[10px] text-gray-400">{p.received_by_name || ''}</span></td>
                 <td className="p-3 text-right money font-extrabold" data-label="Amount">{money(p.currency, p.amount)}</td>
-                <td className="p-3 pr-4 text-right" data-label="">{voidOrPill(!!p.void, 'payment_void', p.id, p.receipt_no, p.void_reason || '')}</td></tr>)), 'No receipts in this period.'),
+                <td className="p-3 pr-4 text-right" data-label="">{voidOrPill(!!p.void, 'payment_void', p.id, p.receipt_no, p.void_reason || '')}</td></tr>)), 'No money received in these dates. When a customer pays, use + → Record payment.'),
         expenses: d => <>{toolbar(null, addBtn('Add expense', newExpense))}
             {table([['No.'], ['Date'], ['Category'], ['Paid to'], ['Method'], ['Amount', 'right'], ['']], d.expenses.map((e: any) => (
                 <tr key={e.id} className={e.void ? 'opacity-50' : ''}>
@@ -746,9 +747,9 @@ function AccountsPage() {
                     <td className="p-3" data-label="Paid to">{e.paid_to || '—'}{e.notes && <span className="block text-[10px] text-gray-400">{e.notes}</span>}</td>
                     <td className="p-3" data-label="Method">{METHOD_LABEL[e.method]}</td>
                     <td className="p-3 text-right money font-extrabold" data-label="Amount">{money(e.currency, e.amount)}</td>
-                    <td className="p-3 pr-4 text-right" data-label="">{voidOrPill(!!e.void, 'expense_void', e.id, e.expense_no)}</td></tr>)), 'No expenses in this period.')}</>,
+                    <td className="p-3 pr-4 text-right" data-label="">{voidOrPill(!!e.void, 'expense_void', e.id, e.expense_no)}</td></tr>)), 'No expenses in these dates. Tap “Add expense” above to add one.')}</>,
         money: d => {
-            if (d.none) return emptyBox('Choose a branch (top right) to see its cash and bank.');
+            if (d.none) return emptyBox('Pick a branch in the Branch box above to see its cash and bank.');
             if (!d.main_office) return emptyBox('There is no Main Office yet. The super admin adds it in Branch Network (type: Main Office).');
             const me = d.branch, o = d.office || { owes: 0, in_transit: 0, currency: d.money[0]?.currency };
             const incoming = d.transfers.filter((t: any) => t.to_branch === me && t.status === 'sent');
@@ -780,7 +781,7 @@ function AccountsPage() {
                         <td className="p-3 pr-4 text-right" data-label="">{r.status === 'requested' && <button type="button" className="btn btn-light btn-sm" onClick={() => cancelRequest(r)}>Withdraw</button>}</td></tr>)), 'No requests yet.')}</>;
         },
         cash: d => {
-            if (d.none) return emptyBox('Choose a branch (top right) to close its cash.');
+            if (d.none) return emptyBox('Pick a branch in the Branch box above to close its cash.');
             const date = d.date;
             const closed = (c: string) => d.closings.find((x: any) => x.currency === c && x.close_date === date);
             return <>{toolbar(<><label className="text-xs font-bold text-gray-500" htmlFor="cashDate">Day</label><input id="cashDate" type="date" className="field !py-2 !w-40" defaultValue={date} max={iso(new Date())} onChange={e => setCache('cashDate', e.target.value)} /></>, null)}
@@ -855,7 +856,7 @@ function AccountsPage() {
             return <>{opts(subs, 'data-psub', sub, k => setCache('pricingSub', k), 'flex flex-wrap gap-1 bg-[#F8F8FA] p-1 rounded-full w-fit mb-4')}{body}</>;
         },
         materials: d => {
-            if (d.none) return emptyBox('Choose a branch (top right) to see its packing-material stock.');
+            if (d.none) return emptyBox('Pick a branch in the Branch box above to see its packing-material stock.');
             return <>{toolbar(<p className="text-xs text-gray-500">{'Stock at '}<b>{curBranch()}</b>{` (${d.currency}). Consumables (bubble roll, tape…) are expensed on purchase and not counted.`}</p>,
                 <>{addBtn('Counter sale', newSale, 'btn btn-coral', 'cash')}{addBtn('Purchase', newPurchase, 'btn btn-light')}{addBtn('New item', () => editProduct(), 'btn btn-light')}</>)}
                 {table([['Item'], ['Type'], ['In stock', 'right'], ['Avg cost', 'right'], ['Sell price', 'right'], ['']], d.products.map((p: any) => {
@@ -909,7 +910,7 @@ function AccountsPage() {
                 const tot: Record<string, { revenue: number; cost: number; profit: number }> = {};
                 d.profit.rows.forEach((r: any) => { const t = (tot[r.currency] ||= { revenue: 0, cost: 0, profit: 0 }); t.revenue += +r.revenue; t.cost += +r.direct_cost + +r.allocated_cost; t.profit += +r.profit; });
                 return <>{head}<div className="flex flex-wrap gap-2 mb-4">{Object.entries(tot).map(([c, t]) => <div key={c} className="bg-[#F8F8FA] rounded-2xl px-4 py-3 text-xs"><span className="pill-tag pill-dark mr-2">{c}</span>{'Revenue '}<b className="money">{fmt(c, t.revenue)}</b>{' · Cost '}<b className="money">{fmt(c, t.cost)}</b>{' · Profit '}<b className={`money ${t.profit < 0 ? 'text-[#D55C48]' : 'text-emerald-600'}`}>{fmt(c, t.profit)}</b>{` ${t.revenue ? `(${(t.profit / t.revenue * 100).toFixed(1)}%)` : ''}`}</div>)}</div>
-                    {table([['Shipment'], ['Consignee'], ['Revenue', 'right'], ['Direct cost', 'right'], ['MAWB / container share', 'right'], ['Profit', 'right']], d.profit.rows.map((r: any, i: number) => (
+                    {table([['Shipment'], ['Receiver'], ['Revenue', 'right'], ['Direct cost', 'right'], ['MAWB / container share', 'right'], ['Profit', 'right']], d.profit.rows.map((r: any, i: number) => (
                         <tr key={i}><td className="p-3 pl-4 font-extrabold font-mono" data-label="AWB"><a href={`/app/shipments?awb=${encodeURIComponent(r.awb)}`} className="hover:text-coral-600">{r.awb}</a><span className="block text-[10px] text-gray-400 font-sans">{`${day(r.booked_at)} · ${r.branch_code}`}</span></td>
                             <td className="p-3" data-label="Consignee">{r.consignee || '—'}<span className="block text-[10px] text-gray-400">{r.dest_country || ''}</span></td>
                             <td className="p-3 text-right money" data-label="Revenue">{fmt(r.currency, r.revenue)}</td>

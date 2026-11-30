@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Modal, useDismiss } from '../components/Modal';
+import { EmptyRow } from '../components/Empty';
 import { Icon } from '../components/Icon';
 import { Combobox, type ComboboxHandle } from '../components/fields/Combobox';
 import { ScanInput } from '../components/fields/Scan';
@@ -398,7 +399,7 @@ export function Consolidation() {
                         <div data-need="agent_docket" className={st.requires.includes('agent_docket') ? '' : 'hidden'}><label className="ui-label" htmlFor="bDocket">Agent docket no.</label>
                             <ScanInput mode="fill" inputProps={{ id: 'bDocket', className: 'field', 'aria-label': 'agent docket number', autoComplete: 'off', placeholder: 'Scan or type', value: bf.docket, onChange: e => setBf({ ...bf, docket: e.target.value }) }} /></div>
                         <div><label className="ui-label" htmlFor="bLoc">Location</label><input id="bLoc" className="field" placeholder="Optional" value={bf.loc} onChange={e => setBf({ ...bf, loc: e.target.value })} /></div>
-                        <div><label className="ui-label" htmlFor="bRemark">Remark</label><input id="bRemark" className="field" placeholder="Optional" value={bf.remark} onChange={e => setBf({ ...bf, remark: e.target.value })} /></div>
+                        <div><label className="ui-label" htmlFor="bRemark">Note</label><input id="bRemark" className="field" placeholder="Optional" value={bf.remark} onChange={e => setBf({ ...bf, remark: e.target.value })} /></div>
                         <button id="bApply" type="button" className="btn btn-dark sm:col-span-2" onClick={applyStatus}><Icon name="refresh" />Update</button>
                     </div>
                 </details>
@@ -516,7 +517,7 @@ export function Consolidation() {
                                                     <td className="p-3" data-label="Receiver">{b.consignee || '—'}{+b.pieces > 1 && <button type="button" onClick={() => reBoxOut(b.awb)} className={`block text-[10px] font-extrabold ${obPieces[b.awb] ? 'text-[#D55C48]' : 'text-gray-400'} hover:underline`}>{(obPieces[b.awb] ? `Boxes ${obPieces[b.awb].join(', ')} of ${b.boxes_total || b.pieces}` : +b.boxes_total > +b.pieces ? `Boxes ${b.boxes.join(', ')} here (of ${b.boxes_total})` : `${b.pieces} boxes`) + (batch.has(b.awb) ? ' · change' : '')}</button>}</td>
                                                     <td className="p-3" data-label="Destination">{[b.dest_city, b.dest_country].filter(Boolean).join(', ') || '—'}</td>
                                                     <td className="p-3" data-label="Status"><span className="pill-tag pill-gray">{b.current_status || ''}</span></td></tr>
-                                            )) : <tr><td colSpan={5} className="p-8 text-center text-gray-400">{q ? 'No match.' : 'No shipments held at this branch.'}</td></tr>}
+                                            )) : <EmptyRow cols={5} icon="box" title={q ? 'No match.' : 'No shipments at this branch right now.'} hint={q ? 'Check the number or clear the search.' : 'Booked shipments wait here until they go into a load or a transfer.'} />}
                                         </tbody>
                                     </table>
                                 </div>

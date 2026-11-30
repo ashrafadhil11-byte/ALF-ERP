@@ -320,7 +320,7 @@ const Latest: WidgetDef['render'] = (d, _size, { query, setQuery }) => {
             <div className="overflow-auto custom-scrollbar flex-1">
                 <table className="w-full text-xs">
                     <thead><tr className="text-[10px] text-gray-400 uppercase text-left">
-                        <th className="pb-2 pl-2 font-extrabold">AWB</th><th className="pb-2 font-extrabold">Branch</th><th className="pb-2 font-extrabold">Consignee</th>
+                        <th className="pb-2 pl-2 font-extrabold">AWB</th><th className="pb-2 font-extrabold">Branch</th><th className="pb-2 font-extrabold">Receiver</th>
                         <th className="pb-2 font-extrabold">Destination</th><th className="pb-2 font-extrabold">Status</th><th className="pb-2 pr-2 font-extrabold text-right">Booked</th>
                     </tr></thead>
                     <tbody id="latest-bookings-tbody" className="divide-y divide-gray-100">

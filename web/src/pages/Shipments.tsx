@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Modal, useDismiss as useDismissSafe } from '../components/Modal';
+import { EmptyRow } from '../components/Empty';
 import { Icon, Svg } from '../components/Icon';
 import { openMenu } from '../components/RowMenu';
 import { PageLink } from '../components/PageLink';
@@ -159,7 +160,7 @@ export function Shipments() {
         e.preventDefault();
         const { awb, fields, branch } = readForm();
         if (!awb) return toast(false, 'Booking ID / AWB is required.');
-        if (!fields.shipper.trim() || !fields.consignee.trim()) return toast(false, 'Shipper and consignee names are required.');
+        if (!fields.shipper.trim() || !fields.consignee.trim()) return toast(false, 'Sender and receiver names are required.');
         const f = form.current;
         if (f.mode === 'edit') {
             const changed: Record<string, string> = Object.fromEntries(Object.entries(fields).filter(([k, v]) => String(v ?? '') !== String(f.original[k] ?? '')));
@@ -238,7 +239,7 @@ export function Shipments() {
         setCsvRows(rows.map(r => {
             const o: any = Object.fromEntries(CSV_COLS.map(([, k], i) => [k, idx[i] >= 0 ? (r[idx[i]] || '').trim() : '']));
             o.awb = clean(o.awb);
-            o.problem = !o.awb ? 'No Booking ID' : seen.has(o.awb) ? 'Duplicate in file' : !o.shipper || !o.consignee ? 'Shipper & consignee needed' : '';
+            o.problem = !o.awb ? 'No Booking ID' : seen.has(o.awb) ? 'Duplicate in file' : !o.shipper || !o.consignee ? 'Sender & receiver needed' : '';
             seen.add(o.awb);
             return o;
         }));
@@ -396,7 +397,7 @@ export function Shipments() {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div><label className="ui-label" htmlFor="f_awb">Booking ID / AWB <span className="req">*</span></label><input id="f_awb" className={`field${mode !== 'new' ? ' soft' : ''}`} required placeholder="e.g. 0620366" autoComplete="off" readOnly={mode !== 'new'} value={awb} onChange={e => setAwb(e.target.value)} /></div>
                     <div className={isAdmin ? '' : 'hidden'}><label className="ui-label" htmlFor="f_branch">Branch</label><select id="f_branch" className="field" disabled={!isAdmin} value={fBranch} onChange={e => setFBranch(e.target.value)}>{fBranch && !branches.some(b => b.branch_code === fBranch) && <option value={fBranch} hidden></option>}{branchOpts}</select></div>
-                    <div><label className="ui-label">Intake</label>
+                    <div><label className="ui-label">How it came in</label>
                         <div className="seg w-full" role="group" aria-label="Intake mode" id="f_intake">
                             <button type="button" data-v="drop_off" aria-pressed={fIntake === 'drop_off'} className="flex-1" onClick={() => setFIntake('drop_off')}>Drop-off</button>
                             <button type="button" data-v="pickup" aria-pressed={fIntake === 'pickup'} className="flex-1" onClick={() => setFIntake('pickup')}>Pickup</button>
@@ -415,7 +416,7 @@ export function Shipments() {
                 </fieldset>
 
                 <fieldset className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <legend className="text-[10px] font-extrabold text-gray-400 uppercase mb-2">Shipper</legend>
+                    <legend className="text-[10px] font-extrabold text-gray-400 uppercase mb-2">Sender</legend>
                     <div><label className="ui-label" htmlFor="f_shipper">Name <span className="req">*</span></label><input id="f_shipper" className="field" placeholder="Sender's name" value={plain.shipper} onChange={setP('shipper')} /></div>
                     <div><label className="ui-label" htmlFor="f_shipper_phone">Phone</label><PhoneField ref={shipperPh} country="OM" inputProps={{ id: 'f_shipper_phone', className: 'field', placeholder: 'Mobile number' }} /></div>
                     <div><label className="ui-label" htmlFor="f_origin_city">Origin city</label><CityField ref={oCity} country={originCountry} inputProps={{ id: 'f_origin_city', className: 'field', placeholder: 'Select or type city' }} /></div>
@@ -423,7 +424,7 @@ export function Shipments() {
                 </fieldset>
 
                 <fieldset className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <legend className="text-[10px] font-extrabold text-gray-400 uppercase mb-2">Consignee</legend>
+                    <legend className="text-[10px] font-extrabold text-gray-400 uppercase mb-2">Receiver</legend>
                     <div><label className="ui-label" htmlFor="f_consignee">Name <span className="req">*</span></label><input id="f_consignee" className="field" placeholder="Receiver's name" value={plain.consignee} onChange={setP('consignee')} /></div>
                     <div><label className="ui-label" htmlFor="f_consignee_phone">Phone</label><PhoneField ref={consigneePh} country="IN" inputProps={{ id: 'f_consignee_phone', className: 'field', placeholder: 'Mobile number' }} /></div>
                     <div className="sm:col-span-2"><label className="ui-label" htmlFor="f_consignee_address">Address</label><input id="f_consignee_address" className="field" placeholder="House, street, post office, district, state, PIN" value={plain.consignee_address} onChange={setP('consignee_address')} /></div>
@@ -563,7 +564,7 @@ export function Shipments() {
                     <div className="bg-white rounded-[1.5rem] border border-gray-100 overflow-x-auto custom-scrollbar max-lg:bg-transparent max-lg:border-0">
                         <table className="rtable w-full text-xs min-w-[820px]">
                             <thead><tr className="text-[10px] text-gray-400 uppercase text-left border-b border-gray-100">
-                                <th className="p-3 pl-4 font-extrabold">AWB</th><th className="p-3 font-extrabold">Branch</th><th className="p-3 font-extrabold">Shipper / Consignee</th>
+                                <th className="p-3 pl-4 font-extrabold">AWB</th><th className="p-3 font-extrabold">Branch</th><th className="p-3 font-extrabold">Sender / Receiver</th>
                                 <th className="p-3 font-extrabold">Destination</th><th className="p-3 font-extrabold text-right">Wt / Pcs</th>
                                 <th className="p-3 font-extrabold">Status</th><th className="p-3 font-extrabold text-right">Booked</th><th className="p-3 w-12"></th>
                             </tr></thead>
@@ -591,7 +592,7 @@ export function Shipments() {
                                                 <button type="button" onClick={e => rowMenu(e.currentTarget, b.awb)} aria-label={`Actions for ${b.awb}`} className="icon-btn"><Icon name="more" cls="w-5 h-5" /></button>
                                             </td>
                                         </tr>
-                                    )) : <tr><td colSpan={8} className="cell-empty p-8 text-center text-gray-400">No shipments yet. Use <b>New Shipment</b>, scan an order, or upload a CSV.</td></tr>}
+                                    )) : <EmptyRow cols={8} icon="box" title="No shipments here yet" hint="Book one at the counter, scan an Al-Farha Online order above, or upload a list (CSV)." action={{ label: 'Book a shipment', page: 'booking.html' }} />}
                             </tbody>
                         </table>
                     </div>

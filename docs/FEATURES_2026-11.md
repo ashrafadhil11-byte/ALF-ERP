@@ -155,6 +155,15 @@
   ERP that day, and Farah wishes them. Every colleague gets a note from Farah the day before ("tomorrow is …'s
   birthday") and on the day (with a link to message them). Sent by the 6 am job. 29 Feb → 28 Feb in other years.
 
+## Page polish (part 3)
+- **Plain words on screen:** Sender / Receiver (not Shipper / Consignee), Note (not Remark), "How it came in" (not
+  Intake), "Print proof of delivery", Deliveries. Printed documents, manifests and Excel columns keep the trade terms.
+- **Empty lists explain themselves:** a picture, one sentence on why it is empty, what to do, and a button where there
+  is a next step (Shipments → "Book a shipment"; Accounts tables; Deliveries; Customers; Loads). Shared component:
+  web/src/components/Empty.tsx.
+- **Book a shipment:** each numbered step has a one-line hint beside it; "Declared value — for customs, if asked";
+  notes say "Only staff see this".
+
 ## Fonts
 - English: Plus Jakarta Sans (as before). Malayalam: Noto Sans Malayalam · Hindi: Noto Sans Devanagari · Arabic: IBM Plex
   Sans Arabic — each loads only when its letters are on screen. AWB and other codes: JetBrains Mono (0 and O differ).

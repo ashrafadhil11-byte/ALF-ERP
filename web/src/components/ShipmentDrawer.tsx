@@ -198,8 +198,8 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
                             {tile(b.amount != null ? 'Charge' : 'Declared value', b.amount ?? b.declared_value ?? '—')}
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-2.5">
-                            {person('Shipper', 'user', b.shipper, b.shipper_phone, [b.origin_city, b.origin_country].filter(Boolean).join(', '))}
-                            {person('Consignee', 'pin', b.consignee, b.consignee_phone, b.consignee_address || [b.dest_city, b.dest_country].filter(Boolean).join(', '))}
+                            {person('Sender', 'user', b.shipper, b.shipper_phone, [b.origin_city, b.origin_country].filter(Boolean).join(', '))}
+                            {person('Receiver', 'pin', b.consignee, b.consignee_phone, b.consignee_address || [b.dest_city, b.dest_country].filter(Boolean).join(', '))}
                         </div>
                         <div className="sx-tile sx-soft mt-2.5 flex items-center justify-between gap-3">
                             <div><p className="sx-k !text-coral-600">Booked</p><p className="sx-v">{fmtDate(b.booked_at, { day: '2-digit', month: 'short', year: 'numeric' })}</p></div>
@@ -225,7 +225,7 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
                     <div className={`sx-pane${cardTab === 'pod' ? '' : ' hidden'}`} data-pane="pod"><div id="podBox">
                         {pod && <div className="space-y-3">
                             <div className="flex items-center justify-between"><span className="sd-label">{'Delivery & proof of delivery'}</span>
-                                {pod.list.some(d => d.status === 'delivered') && <button type="button" className="btn btn-light btn-sm" onClick={printPod}><Icon name="clipboard" cls="w-3.5 h-3.5" />Print POD</button>}</div>
+                                {pod.list.some(d => d.status === 'delivered') && <button type="button" className="btn btn-light btn-sm" onClick={printPod}><Icon name="clipboard" cls="w-3.5 h-3.5" />Print proof of delivery</button>}</div>
                             {pod.b.reviewed_at && <div className="flex items-center gap-2 bg-amber-50 rounded-2xl px-4 py-3"><span className="text-amber-500 font-extrabold">{'★'.repeat(pod.b.review_rating || 0)}</span><span className="text-gray-300 font-extrabold">{'★'.repeat(5 - (pod.b.review_rating || 0))}</span><span className="text-xs text-gray-600">{pod.b.review_comment || 'Customer review'}</span></div>}
                             {pod.list.slice().reverse().map((d, i) => (
                                 <div key={i} className="border border-gray-100 rounded-2xl p-4">
