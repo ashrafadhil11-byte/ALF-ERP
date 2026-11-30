@@ -37,7 +37,7 @@ const TABS: [string, string, boolean?][] = [
 const GROUPS: { id: string; label: string; hint: string; icon: IconName; tabs: string[]; full?: boolean }[] = [
     { id: 'overview', label: 'Overview', hint: 'money at a glance', icon: 'chart', tabs: ['overview'] },
     { id: 'customer', label: 'Customer money', hint: 'invoices · received · who owes', icon: 'cash', tabs: ['invoices', 'payments', 'balances'] },
-    { id: 'spending', label: 'Our spending', hint: 'expenses · purchases · suppliers', icon: 'wallet', tabs: ['expenses', 'purchases', 'parties', 'costs'] },
+    { id: 'spending', label: 'Our spending', hint: 'expenses · purchases · load costs', icon: 'wallet', tabs: ['expenses', 'purchases', 'costs'] },
     { id: 'cash', label: 'Cash', hint: 'close today · cash & bank', icon: 'lock', tabs: ['cash', 'money'] },
     { id: 'stock', label: 'Prices & stock', hint: 'price lists · materials · stock', icon: 'box', tabs: ['pricing', 'materials', 'inventory'] },
     { id: 'books', label: 'Bookkeeping', hint: 'head office', icon: 'clipboard', tabs: ['journal', 'chart'], full: true }
@@ -243,13 +243,19 @@ type FormSpec = { title: string; sub: string; body: ReactNode; okText: string; e
 export function Accounts() {
     const params = new URLSearchParams(location.search);
     if (params.get('tab') === 'reports') return <Navigate to={`/reports${params.get('report') ? '?report=' + params.get('report') : ''}`} replace />;
+    if (params.get('tab') === 'parties') return <Navigate to="/suppliers" replace />;   // moved to its own page
     return <AccountsPage />;
 }
 
-function AccountsPage() {
+/** Menu → Suppliers & agents: the same list and forms as before, on a page of its own. */
+export function Suppliers() {
+    return <AccountsPage only="parties" />;
+}
+
+function AccountsPage({ only }: { only?: string }) {
     const [ctx, setCtx] = useState<any>({ full: false, branches: [], my_branch: null, loaded: false });
     const ctxRef = useRef(ctx); ctxRef.current = ctx;
-    const [tab, setTabS] = useState(() => new URLSearchParams(location.search).get('tab') || 'overview');
+    const [tab, setTabS] = useState(() => only || new URLSearchParams(location.search).get('tab') || 'overview');
     const tabRef = useRef(tab); tabRef.current = tab;
     const [range, setRangeS] = useState('month');
     const [dates, setDates] = useState({ from: '', to: '', branch: '' });
@@ -310,7 +316,7 @@ function AccountsPage() {
         catch (e) { if (n === seq.current) setView({ kind: 'error', msg: (e as Error).message, n }); }
         return n;
     }
-    const setTab = (t: string) => { tabRef.current = t; setTabS(t); history.replaceState(null, '', `?tab=${t}`); show(); };
+    const setTab = (t: string) => { tabRef.current = t; setTabS(t); if (!only) history.replaceState(null, '', `?tab=${t}`); show(); };
     const setCache = (k: string, v: any) => { cache.current[k] = v; return show(); };
 
     // ---------- start ----------
@@ -1042,7 +1048,7 @@ function AccountsPage() {
                     <div className="flex items-center gap-3.5 bg-[#F8F8FA] p-1.5 pr-5 rounded-full border border-gray-200/70 shadow-sm self-start">
                         <div className="w-10 h-10 rounded-full bg-[#111827] text-white flex items-center justify-center"><Icon name="cash" /></div>
                         <div>
-                            <div className="flex items-center gap-2"><span className="text-xs font-extrabold tracking-tight">Accounts</span><span id="scopePill" className="pill-tag pill-gray">{ctx.loaded ? (ctx.full ? 'Full accounting' : `Branch ${ctx.my_branch || ''}`) : ''}</span></div>
+                            <div className="flex items-center gap-2"><span className="text-xs font-extrabold tracking-tight">{only ? 'Suppliers & agents' : 'Accounts'}</span><span id="scopePill" className="pill-tag pill-gray">{ctx.loaded ? (ctx.full ? 'Full accounting' : `Branch ${ctx.my_branch || ''}`) : ''}</span></div>
                             <p className="text-[10px] font-medium text-gray-400 leading-tight mt-0.5">{'Invoices • receipts • expenses • cash • reports — per currency'}</p>
                         </div>
                     </div>
@@ -1057,7 +1063,7 @@ function AccountsPage() {
                     </div>
                 </section>
 
-                {ctx.loaded && (() => {
+                {ctx.loaded && !only && (() => {
                     const g = groupOf(tab);
                     const label = (k: string) => TABS.find(t => t[0] === k)?.[1] || k;
                     return <nav id="tabs" aria-label="Accounts sections" className="mb-5">

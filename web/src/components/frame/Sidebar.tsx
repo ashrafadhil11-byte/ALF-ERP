@@ -37,6 +37,7 @@ function groups(): Group[] {
         ] },
         { id: 'biz', label: 'Money', items: [
             ['Accounts', 'accounts.html', 'cash', role !== 'staff', 'invoices · cash · costs'],
+            ['Suppliers & agents', 'suppliers.html', 'building', role !== 'staff', 'who we pay'],
             ['Main Office', 'main-office.html', 'wallet', isMainOffice, 'approve and pay'],
             ['Warehouse', 'warehouse.html', 'warehouse', isWarehouse || isAdmin, 'packing stock'],
             ['Reports', 'reports.html', 'chart', isAdmin, 'charts and exports']

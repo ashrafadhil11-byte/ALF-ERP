@@ -137,8 +137,10 @@
   Ask Farah; managers "Close today's cash"; head office "Plan a load" (opens the planner); super admin / cashier
   "Approvals". Home itself stays as it was.
 - **Accounts in 5 groups** (+ Overview): Customer money (Invoices · Money received · Who owes us) · Our spending
-  (Expenses · Purchases · Suppliers & agents · Load costs) · Cash (Close today's cash · Cash & bank) · Prices & stock
+  (Expenses · Purchases · Load costs) · Cash (Close today's cash · Cash & bank) · Prices & stock
   (Price lists · Packing materials · Stock) · Bookkeeping (head office: Journal · Chart of accounts). Old ?tab= links work.
+- **Suppliers & agents** is its own menu item (Money → Suppliers & agents, /app/suppliers): same list, filters and
+  forms as before; old Accounts links to it open the new page.
 - **Every page says what it is for**: its name and one plain line under the greeting, and a **? Help** button.
 
 ## Step-by-step guides (part 2)

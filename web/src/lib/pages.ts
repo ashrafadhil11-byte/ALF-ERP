@@ -3,18 +3,18 @@
 export type PageFile =
     | 'super-dashboard.html' | 'shipments.html' | 'booking.html' | 'status-update.html' | 'delivery.html'
     | 'consolidation.html' | 'customers.html' | 'crm.html' | 'accounts.html' | 'warehouse.html'
-    | 'attendance.html' | 'create-user.html' | 'branches.html' | 'integrations.html' | 'activity.html' | 'reports.html' | 'main-office.html' | 'messages.html' | 'pickups.html' | 'summary.html' | 'backups.html' | 'assistant.html' | 'todo.html';
+    | 'attendance.html' | 'create-user.html' | 'branches.html' | 'integrations.html' | 'activity.html' | 'reports.html' | 'main-office.html' | 'messages.html' | 'pickups.html' | 'summary.html' | 'backups.html' | 'assistant.html' | 'todo.html' | 'suppliers.html';
 
 type Page = { file: PageFile; path: string; react: boolean };
 
 export const PAGES: Page[] = ([
     'super-dashboard', 'shipments', 'booking', 'status-update', 'delivery', 'consolidation', 'customers', 'crm',
-    'accounts', 'warehouse', 'attendance', 'create-user', 'branches', 'integrations', 'activity', 'reports', 'main-office', 'messages', 'pickups', 'summary', 'backups', 'assistant', 'todo'
+    'accounts', 'warehouse', 'attendance', 'create-user', 'branches', 'integrations', 'activity', 'reports', 'main-office', 'messages', 'pickups', 'summary', 'backups', 'assistant', 'todo', 'suppliers'
 ] as const).map(name => ({ file: `${name}.html` as PageFile, path: `/${name}`, react: false }));
 
 /** Converted pages (flip `react` to true here when a page is approved). */
 // Keep in step with REACT_PAGES in admin/components/sidebar.js (the old pages' menu).
-export const CONVERTED = new Set<PageFile>(['activity.html', 'crm.html', 'status-update.html', 'customers.html', 'integrations.html', 'super-dashboard.html', 'attendance.html', 'warehouse.html', 'create-user.html', 'delivery.html', 'booking.html', 'branches.html', 'consolidation.html', 'shipments.html', 'accounts.html', 'reports.html', 'main-office.html', 'messages.html', 'pickups.html', 'summary.html', 'backups.html', 'assistant.html', 'todo.html']);
+export const CONVERTED = new Set<PageFile>(['activity.html', 'crm.html', 'status-update.html', 'customers.html', 'integrations.html', 'super-dashboard.html', 'attendance.html', 'warehouse.html', 'create-user.html', 'delivery.html', 'booking.html', 'branches.html', 'consolidation.html', 'shipments.html', 'accounts.html', 'reports.html', 'main-office.html', 'messages.html', 'pickups.html', 'summary.html', 'backups.html', 'assistant.html', 'todo.html', 'suppliers.html']);
 PAGES.forEach(p => { p.react = CONVERTED.has(p.file); });
 
 /** The browser-tab title of each page (same as the old pages' <title>). */
@@ -22,7 +22,7 @@ export const TITLES: Record<PageFile, string> = {
     'super-dashboard.html': 'Home', 'shipments.html': 'All shipments', 'booking.html': 'Book a shipment', 'status-update.html': 'Update status',
     'delivery.html': 'Deliveries', 'consolidation.html': 'Loads', 'customers.html': 'Customers', 'crm.html': 'WhatsApp',
     'accounts.html': 'Accounts', 'warehouse.html': 'Warehouse', 'attendance.html': 'Attendance', 'create-user.html': 'Staff & users',
-    'branches.html': 'Branches', 'integrations.html': 'Integrations', 'activity.html': 'Activity log', 'reports.html': 'Reports', 'main-office.html': 'Main Office', 'messages.html': 'Messages', 'pickups.html': 'Pickups', 'summary.html': 'Daily summary', 'backups.html': 'Backups', 'assistant.html': 'Farah · AI', 'todo.html': 'To-do'
+    'branches.html': 'Branches', 'integrations.html': 'Integrations', 'activity.html': 'Activity log', 'reports.html': 'Reports', 'main-office.html': 'Main Office', 'messages.html': 'Messages', 'pickups.html': 'Pickups', 'summary.html': 'Daily summary', 'backups.html': 'Backups', 'assistant.html': 'Farah · AI', 'todo.html': 'To-do', 'suppliers.html': 'Suppliers & agents'
 };
 
 export const pageByFile = (file: string) => PAGES.find(p => p.file === file);
@@ -54,5 +54,6 @@ export const PURPOSE: Partial<Record<PageFile, string>> = {
     'pickups.html': 'Customer pickup requests: record, give to a driver, mark picked up.',
     'summary.html': "One day's numbers: bookings, money in and out, what is still waiting.",
     'backups.html': 'Nightly copies of all data. Download one, or back up now.',
+    'suppliers.html': 'Agents and suppliers we pay: contacts, services, terms and how much we owe each.',
     'todo.html': 'Your own list. Only you see it. Farah can add to it too.'
 };
