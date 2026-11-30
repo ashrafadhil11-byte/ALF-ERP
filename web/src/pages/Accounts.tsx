@@ -265,7 +265,9 @@ function AccountsPage() {
     };
     const qs = (extra: Record<string, string> = {}) => new URLSearchParams({ from: F.current.from, to: F.current.to, ...(ctxRef.current.full && F.current.branch ? { branch: F.current.branch } : {}), ...extra }).toString();
     const curBranch = () => (ctxRef.current.full ? F.current.branch : ctxRef.current.my_branch) || '';
-    const needBranch = () => { if (!curBranch()) { toast(false, 'Choose a branch first (top right).'); return false; } return true; };
+    const pendingJob = useRef<string | null>(null);     // + → Counter sale, waiting for head office to pick a branch
+    const runJob = (j: string) => ({ sale: () => newSale(), invoice: () => newInvoice(), expense: () => newExpense() } as Record<string, () => unknown>)[j]?.();
+    const needBranch = () => { if (!curBranch()) { toast(false, 'Pick a branch in the Branch box above first.'); return false; } return true; };
 
     // ---------- views: load the data, then draw it ----------
     const LOAD: Record<string, () => Promise<any>> = {
@@ -322,6 +324,14 @@ function AccountsPage() {
             ctxRef.current = c; setCtx(c);
             if (!TABS.some(([k, , f]) => k === tabRef.current && (!f || c.full))) { tabRef.current = 'overview'; setTabS('overview'); }
             show();
+            // + → Counter sale / New invoice / Add expense open here with ?do=…: the form opens straight away
+            const job = new URLSearchParams(location.search).get('do');
+            if (job) {
+                history.replaceState(null, '', `?tab=${tabRef.current}`);
+                // head office on "All branches": a sale needs one branch — ask for it, then open the sale
+                if (job === 'sale' && !curBranch()) { pendingJob.current = job; setTimeout(() => { const b = document.getElementById('fBranch') as HTMLSelectElement | null; b?.focus(); b?.classList.add('ring-4', 'ring-coral-500/30'); }, 50); toast(true, 'Which branch is selling? Pick it in the Branch box — the sale opens next.'); }
+                else runJob(job);
+            }
         })();
         // eslint-disable-next-line
     }, []);
@@ -1006,7 +1016,10 @@ function AccountsPage() {
                     <td className="p-3" data-label="Type"><span className="pill-tag pill-gray">{a.type}</span></td><td className="p-3 pr-4" data-label="">{a.active ? '' : 'Inactive'}</td></tr>)), 'No accounts.')}</>
     };
 
-    const filterChanged = (k: 'from' | 'to' | 'branch', v: string) => { const next = { ...F.current, [k]: v }; F.current = next; setDates(next); setRangeS(''); show(); };
+    const filterChanged = (k: 'from' | 'to' | 'branch', v: string) => {
+        const next = { ...F.current, [k]: v }; F.current = next; setDates(next); setRangeS(''); show();
+        if (k === 'branch' && v && pendingJob.current) { const j = pendingJob.current; pendingJob.current = null; document.getElementById('fBranch')?.classList.remove('ring-4', 'ring-coral-500/30'); runJob(j); }
+    };
 
     const popups = (
         <Modal id="formModal" open={formOpen} onClose={() => setFormOpen(false)} panelClassName="max-w-2xl" form={{ id: 'form', onSubmit: submitForm }}>

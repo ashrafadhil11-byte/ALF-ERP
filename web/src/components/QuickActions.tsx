@@ -12,7 +12,7 @@ import { type PageFile } from '../lib/pages';
 import { session } from '../lib/session';
 import type { IconName } from '../lib/icons';
 
-type Tile = { id: string; label: string; hint: string; icon: IconName; tone: string; page?: PageFile; search?: string; ask?: 'pay' | 'track'; farah?: boolean; guide?: boolean };
+type Tile = { id: string; group: 'ship' | 'money' | 'help'; label: string; hint: string; icon: IconName; tone: string; page?: PageFile; search?: string; ask?: 'pay' | 'track'; farah?: boolean; guide?: boolean };
 
 const TONES: Record<string, string> = {
     coral: 'bg-[#FFF5F3] text-[#E86D58]', dark: 'bg-[#111827] text-white', green: 'bg-emerald-50 text-emerald-600',
@@ -23,18 +23,22 @@ const TONES: Record<string, string> = {
 export function tilesFor({ role, isCashier = false }: { role: string; isCashier?: boolean }): Tile[] {
     const admin = role === 'super_admin' || role === 'head_office';
     const manager = admin || role === 'branch_manager';
+    const office = role !== 'staff';          // may use Accounts
     const t: (Tile | false)[] = [
-        { id: 'book', label: 'Book a shipment', hint: 'new booking', icon: 'plus', tone: 'coral', page: 'booking.html' },
-        { id: 'scan', label: 'Update status', hint: 'scan boxes', icon: 'refresh', tone: 'dark', page: 'status-update.html' },
-        { id: 'pay', label: 'Record payment', hint: 'money received', icon: 'cash', tone: 'green', ask: 'pay' },
-        { id: 'track', label: 'Find a shipment', hint: 'by AWB number', icon: 'search', tone: 'sky', ask: 'track' },
-        { id: 'pickups', label: 'Pickups', hint: 'collect from customers', icon: 'truck', tone: 'amber', page: 'pickups.html' },
-        { id: 'deliver', label: 'Deliveries', hint: 'deliver and take proof', icon: 'boxCheck', tone: 'green', page: 'delivery.html' },
-        manager && { id: 'cash', label: "Close today's cash", hint: 'end of the day', icon: 'wallet', tone: 'violet', page: 'accounts.html', search: '?tab=cash' },
-        admin && { id: 'plan', label: 'Plan a load', hint: 'MAWB up to a weight', icon: 'layers', tone: 'dark', page: 'consolidation.html', search: '?tab=mawb&plan=1' },
-        (role === 'super_admin' || isCashier) && { id: 'approvals', label: 'Approvals', hint: 'payment requests', icon: 'checkCircle', tone: 'amber', page: 'main-office.html', search: '?tab=approvals' },
-        { id: 'help', label: 'How do I…?', hint: 'step-by-step guides', icon: 'checkCircle', tone: 'sky', guide: true },
-        { id: 'farah', label: 'Ask Farah', hint: 'AI helper', icon: 'sparkles', tone: 'violet', farah: true }
+        { id: 'book', group: 'ship', label: 'Book a shipment', hint: 'new booking', icon: 'plus', tone: 'coral', page: 'booking.html' },
+        { id: 'scan', group: 'ship', label: 'Update status', hint: 'scan boxes', icon: 'refresh', tone: 'dark', page: 'status-update.html' },
+        { id: 'track', group: 'ship', label: 'Find a shipment', hint: 'by AWB number', icon: 'search', tone: 'sky', ask: 'track' },
+        { id: 'pickups', group: 'ship', label: 'Pickups', hint: 'collect from customers', icon: 'truck', tone: 'amber', page: 'pickups.html' },
+        { id: 'deliver', group: 'ship', label: 'Deliveries', hint: 'deliver and take proof', icon: 'boxCheck', tone: 'green', page: 'delivery.html' },
+        admin && { id: 'plan', group: 'ship', label: 'Plan a load', hint: 'MAWB up to a weight', icon: 'layers', tone: 'dark', page: 'consolidation.html', search: '?tab=mawb&plan=1' },
+        { id: 'pay', group: 'money', label: 'Record payment', hint: 'money for a shipment', icon: 'cash', tone: 'green', ask: 'pay' },
+        office && { id: 'sale', group: 'money', label: 'Counter sale', hint: 'sell packing materials', icon: 'box', tone: 'coral', page: 'accounts.html', search: '?tab=overview&do=sale' },
+        office && { id: 'invoice', group: 'money', label: 'New invoice', hint: 'bill a customer', icon: 'clipboard', tone: 'sky', page: 'accounts.html', search: '?tab=invoices&do=invoice' },
+        office && { id: 'expense', group: 'money', label: 'Add expense', hint: 'rent, fuel, salary…', icon: 'wallet', tone: 'amber', page: 'accounts.html', search: '?tab=expenses&do=expense' },
+        manager && { id: 'cash', group: 'money', label: "Close today's cash", hint: 'end of the day', icon: 'lock', tone: 'violet', page: 'accounts.html', search: '?tab=cash' },
+        (role === 'super_admin' || isCashier) && { id: 'approvals', group: 'money', label: 'Approvals', hint: 'payment requests', icon: 'checkCircle', tone: 'amber', page: 'main-office.html', search: '?tab=approvals' },
+        { id: 'help', group: 'help', label: 'How do I…?', hint: 'step-by-step guides', icon: 'checkCircle', tone: 'sky', guide: true },
+        { id: 'farah', group: 'help', label: 'Ask Farah', hint: 'AI helper', icon: 'sparkles', tone: 'violet', farah: true }
     ];
     return t.filter(Boolean) as Tile[];
 }
@@ -58,17 +62,19 @@ export function QuickMenu({ open, onClose }: { open: boolean; onClose: () => voi
     const pick = (t: Tile) => { onClose(); if (t.guide) openHelp(); else setAsk(t.ask!); };
 
     return <>
-        <Modal id="quickMenu" open={open} onClose={onClose} panelClassName="max-w-xl">
+        <Modal id="quickMenu" open={open} onClose={onClose} panelClassName="max-w-3xl">
             <div className="flex items-center justify-between mb-4">
                 <div><h3 className="text-lg font-extrabold">What do you want to do?</h3><p className="text-xs text-gray-400 mt-0.5">Tap a job to start.</p></div>
                 <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {tiles.map(t => t.page
+            {([['ship', 'Shipments'], ['money', 'Money'], ['help', 'Help']] as const).map(([g, name]) => <div key={g} className="mb-3 last:mb-0">
+            <p className="sd-label mb-1.5 px-1">{name}</p>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {tiles.filter(t => t.group === g).map(t => t.page
                     ? <PageLink key={t.id} page={t.page} search={t.search || ''} className={cls} data-quick={t.id} onClick={onClose}>{inner(t)}</PageLink>
                     : t.farah ? <PageLink key={t.id} page="messages.html" search="?farah=1" className={cls} data-quick={t.id} onClick={onClose}>{inner(t)}</PageLink>
                         : <button key={t.id} type="button" className={cls} data-quick={t.id} onClick={() => pick(t)}>{inner(t)}</button>)}
-            </div>
+            </div></div>)}
         </Modal>
         <Modal id="quickAsk" open={ask != null} onClose={() => setAsk(null)} panelClassName="max-w-sm" form={{ onSubmit: go, noValidate: true }}>
             <h3 className="text-lg font-extrabold">{ask === 'pay' ? 'Record payment' : 'Find a shipment'}</h3>
