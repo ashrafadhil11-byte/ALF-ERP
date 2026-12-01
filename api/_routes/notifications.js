@@ -138,7 +138,7 @@ export default async function handler(req, res) {
     ];
 
     const [events, manifests, carrier] = await Promise.all([
-        get(`tracking_events?event_at=gte.${enc(since)}&status_code=in.(${codes})${notMine}&select=id,status_code,status,remark,event_at,created_by_name,bookings!inner(awb,branch_code)${inBranch}&order=event_at.desc&limit=${LIMIT}`),
+        get(`tracking_events?event_at=gte.${enc(since)}&status_code=in.(${codes})${notMine}&select=id,status_code,status,remark,event_at,created_by_name,bookings!inner(awb,branch_code,current_status_code)${inBranch}&order=event_at.desc&limit=${LIMIT}`),
         branch || isAdmin
             ? get(`transfer_manifests?status=in.(in_transit,partial)${isAdmin && !branch ? '' : `&to_branch=eq.${enc(branch)}`}&created_at=gte.${enc(since)}&select=id,manifest_no,from_branch,to_branch,status,created_at,created_by_name,transfers(status)&order=created_at.desc&limit=20`)
             : [],
@@ -156,7 +156,9 @@ export default async function handler(req, res) {
                 body: `${m.manifest_no}${m.status === 'partial' ? ' · partly received' : ''}${m.created_by_name ? ' · sent by ' + m.created_by_name : ''}`
             };
         }),
-        ...events.map(e => ({
+        // a problem shows only while the shipment is still in that problem — once it moved on (e.g. delivered after a
+        // failed attempt) it is solved and leaves the bell and Farah's check-in. Reviews always show.
+        ...events.filter(e => e.status_code === 'REVIEWED' || e.bookings?.current_status_code === e.status_code).map(e => ({
             id: `ev-${e.id}`, kind: e.status_code === 'REVIEWED' ? 'review' : 'exception', at: e.event_at,
             href: `shipments.html?awb=${enc(e.bookings.awb)}`,
             title: e.status_code === 'REVIEWED' ? `New review · ${e.bookings.awb}` : `${e.status} · ${e.bookings.awb}`,

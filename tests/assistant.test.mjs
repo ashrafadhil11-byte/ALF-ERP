@@ -123,3 +123,11 @@ test('assistant: optional tool fields allow null (Groq checks strictly); null ar
     assert.equal(count.properties.group_by.type, 'string');   // required stays strict
     assert.ok(!JSON.stringify(body.tools).includes('maximum'));
 });
+
+import { waitSeconds } from '../api/_lib/assistant.js';
+test('rate limit: reads how long the AI service asks us to wait', () => {
+    assert.equal(waitSeconds(new Error('Rate limit reached for model `openai/gpt-oss-120b` … Please try again in 7.48s. Need more tokens?')), 7.48);
+    assert.equal(waitSeconds(new Error('Please try again in 1m2.5s.')), 62.5);
+    assert.equal(waitSeconds(new Error('Please try again in 450ms.')), 0.45);
+    assert.equal(waitSeconds(new Error('Too many requests')), null);
+});

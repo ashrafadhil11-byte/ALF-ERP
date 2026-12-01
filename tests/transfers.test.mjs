@@ -96,7 +96,9 @@ test('notifications: branch-scoped, own actions excluded, unread after last seen
     const calls = fake({ ...STAFF, notif_seen_at: '2026-11-16T10:00:00Z' }, {
         '/rest/v1/statuses': () => [{ code: 'DELIVERY_FAILED' }, { code: 'CANCELLED' }],
         '/rest/v1/tracking_events': () => [
-            { id: 1, status_code: 'DELIVERY_FAILED', status: 'Delivery Attempt Failed', remark: 'Not reachable', event_at: '2026-11-16T11:00:00Z', created_by_name: 'Rashid', bookings: { awb: 'A1' } },
+            { id: 1, status_code: 'DELIVERY_FAILED', status: 'Delivery Attempt Failed', remark: 'Not reachable', event_at: '2026-11-16T11:00:00Z', created_by_name: 'Rashid', bookings: { awb: 'A1', current_status_code: 'DELIVERY_FAILED' } },
+            // failed earlier, delivered since: solved — not in the bell
+            { id: 3, status_code: 'DELIVERY_FAILED', status: 'Delivery Attempt Failed', remark: 'Closed', event_at: '2026-11-16T08:00:00Z', created_by_name: 'Rashid', bookings: { awb: 'A3', current_status_code: 'DELIVERED' } },
             { id: 2, status_code: 'REVIEWED', status: 'Customer Reviewed', remark: '5★', event_at: '2026-11-16T09:00:00Z', bookings: { awb: 'A2' } }
         ],
         // incoming manifests only (the 'received' query for the sender's confirmations returns nothing here)

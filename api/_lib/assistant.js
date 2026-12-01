@@ -208,6 +208,7 @@ const system = (session, opts = {}) => {
         + 'check them all with check_awbs, then read each row\'s carrier (e.g. DELHIVERY) and docket / LR number (a long number near the carrier). If a carrier or docket is missing, unclear or rows disagree, ask first. '
         + 'Then prepare ONE propose_assign_agent with every good row (items [{awb, docket}]) and say which AWBs were not found, belong to another branch, or already have an agent.',
         guideLine(),
+        'There are no tickets: a "problem" is a shipment whose current status is an exception (hold, failed delivery, returned). It is solved by changing its status (e.g. to Delivered or Out for Delivery) — offer that update; never ask for a ticket ID.',
         'Jobs only via propose_* tools (call more_tools first if you do not have them): they prepare a card the user Confirms — never say it is done. Ask for missing details first. Payment / cash / warehouse approvals need their PIN: give the link instead.'
     ].join('\n');
 };
@@ -224,6 +225,27 @@ const OPENAI = { all: TOOLS.map(toOpenAI), read: TOOLS.filter(t => !t.jobs).map(
 const CLAUDE = (list) => list.map(t => ({ name: t.name, description: t.description, input_schema: t.schema }));
 const CLAUDE_TOOLS = { all: CLAUDE(TOOLS), read: CLAUDE(TOOLS.filter(t => !t.jobs)) };
 
+/** "Please try again in 7.48s" / retry-after → seconds to wait (null when not said) */
+export function waitSeconds(e) {
+    const m = String(e?.message || '').match(/try again in\s+(?:(\d+)m)?\s*([\d.]+)\s*s/i) || String(e?.message || '').match(/try again in\s+(\d+)ms/i);
+    if (!m) return null;
+    if (/ms/i.test(m[0]) && m.length === 2) return Number(m[1]) / 1000;
+    return (Number(m[1] || 0) * 60) + Number(m[2] || 0);
+}
+/** the free plan's per-minute limit (429): wait once when it is short, else answer with the lighter model
+ *  (on Groq it has its own limit). Only then does the user see "a bit swamped". */
+export async function callAi(adapter, endpoint, params, row, sleep = (ms) => new Promise(r => setTimeout(r, ms))) {
+    try { return await callApi(adapter, endpoint, params, row); }
+    catch (e) {
+        if (e?.status !== 429) throw e;
+        const wait = waitSeconds(e);
+        if (wait != null && wait <= 12) { await sleep(Math.ceil((wait + 0.5) * 1000)); return callApi(adapter, endpoint, params, row); }
+        const fallback = row?.config?.fallback_model || (/groq\.com/i.test(String(row?.base_url || '')) && String(row?.config?.model || '') !== 'openai/gpt-oss-20b' ? 'openai/gpt-oss-20b' : null);
+        if (adapter === 'openai_compat' && fallback) return callApi(adapter, endpoint, params, { ...row, config: { ...(row.config || {}), model: fallback } });
+        throw e;
+    }
+}
+
 /** one question (with a short history) → { answer, tools } */
 export async function ask(question, history, session, auth, opts = {}) {
     const ctx = { auth, proposals: [], jobs: wantsJobs(question) };
@@ -234,7 +256,7 @@ export async function ask(question, history, session, auth, opts = {}) {
     if (row.adapter === 'claude') {
         const messages = [...past, { role: 'user', content: question }];
         for (let i = 0; i < MAX_ROUNDS; i++) {
-            const d = await callApi('claude', 'messages', { system: system(session, opts), messages, tools: ctx.jobs ? CLAUDE_TOOLS.all : CLAUDE_TOOLS.read }, row);
+            const d = await callAi('claude', 'messages', { system: system(session, opts), messages, tools: ctx.jobs ? CLAUDE_TOOLS.all : CLAUDE_TOOLS.read }, row);
             const calls = (d.content || []).filter(c => c.type === 'tool_use');
             if (!calls.length) return { answer: (d.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n').trim(), tools: used, actions: ctx.proposals };
             messages.push({ role: 'assistant', content: d.content });
@@ -245,7 +267,7 @@ export async function ask(question, history, session, auth, opts = {}) {
     } else {
         const messages = [{ role: 'system', content: system(session, opts) }, ...past, { role: 'user', content: question }];
         for (let i = 0; i < MAX_ROUNDS; i++) {
-            const d = await callApi('openai_compat', 'chat', { messages, tools: ctx.jobs ? OPENAI.all : OPENAI.read }, row);
+            const d = await callAi('openai_compat', 'chat', { messages, tools: ctx.jobs ? OPENAI.all : OPENAI.read }, row);
             const msg = d?.choices?.[0]?.message || {};
             if (!msg.tool_calls?.length) return { answer: String(msg.content || '').trim(), tools: used, actions: ctx.proposals };
             // send back only what the next step needs (not the model's own reasoning text — it only costs tokens)
