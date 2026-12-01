@@ -5,7 +5,7 @@
 import { serviceHeaders } from './auth.js';
 
 const SKIP = new Set(['notifications:seen']);           // noise
-const PRIVATE = new Set(['chat', 'assistant']);                      // private messages are never copied into the activity log
+const PRIVATE = new Set(['chat', 'assistant', 'oauth']);   // oauth: sign-in codes and keys never go into the log                      // private messages are never copied into the activity log
 const SECRET = /pass|pin|secret|token|api_?key|apikey|signature|photo|authorization|cookie/i;
 const MAX_JSON = 6000;
 const names = new Map();                                 // user id → { name, role, branch, at } (warm-function cache)
@@ -57,8 +57,9 @@ export async function withAudit(routeName, handler, req, res) {
     const method = String(req.method || 'GET').toUpperCase();
     if (method === 'GET' || method === 'OPTIONS' || method === 'HEAD') return handler(req, res);
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const action = body.action || null;
-    if (PRIVATE.has(routeName) || SKIP.has(`${routeName}:${action}`)) return handler(req, res);
+    // the AI connector: only real questions (tools/call) are logged — not its handshakes and tool lists
+    const action = routeName === 'mcp' ? (body.method === 'tools/call' ? String(body.params?.name || 'tool') : null) : body.action || null;
+    if (PRIVATE.has(routeName) || SKIP.has(`${routeName}:${action}`) || (routeName === 'mcp' && !action)) return handler(req, res);
 
     let pending = null;
     const json = res.json.bind(res);
@@ -74,8 +75,9 @@ export async function withAudit(routeName, handler, req, res) {
 }
 
 async function save(routeName, method, action, req, status, payload, body) {
-    const u = jwtUser(req);
-    const info = u ? await who(u.id) : {};
+    // the AI connector says who it acts for (its own key was checked); otherwise the user from the sign-in token
+    const u = req.auditUser ? { id: req.auditUser.id, email: null } : jwtUser(req);
+    const info = req.auditUser ? { name: req.auditUser.name, role: req.auditUser.role, branch: req.auditUser.branch } : u ? await who(u.id) : {};
     const details = sanitize({ query: req.query || {}, body });
     let text = JSON.stringify(details);
     if (text.length > MAX_JSON) text = JSON.stringify({ truncated: true, preview: text.slice(0, MAX_JSON) });

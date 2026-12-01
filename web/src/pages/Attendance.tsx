@@ -11,6 +11,8 @@ import { confirm } from '../lib/dialogs';
 import { session } from '../lib/session';
 import { beep, toast } from '../lib/toast';
 import './attendance.css';
+import { branchPcToken } from '../lib/branchPc';
+import { BranchComputers } from '../components/BranchComputers';
 
 const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const ST: Record<string, [string, string]> = { present: ['pill-green', 'Present'], late: ['pill-amber', 'Late'], absent: ['pill-coral', 'Absent'], leave: ['pill-dark', 'Leave'], off: ['pill-gray', 'Off'], upcoming: ['pill-gray', '—'] };
@@ -21,7 +23,7 @@ export const dd = (v: string) => new Date(v + 'T00:00:00').toLocaleDateString('e
 const Pill = ({ s }: { s: string }) => <span className={`pill-tag ${ST[s]?.[0] || 'pill-gray'}`}>{ST[s]?.[1] || s}</span>;
 const hh = (v?: string | null) => v ? String(v).slice(0, 5) : '';
 
-type Tab = 'me' | 'today' | 'report' | 'leave' | 'shifts';
+type Tab = 'me' | 'today' | 'report' | 'leave' | 'shifts' | 'pcs';
 type Rec = { check_in?: string; check_out?: string; break_started_at?: string; break_ended_at?: string; break_min?: number; break_over_min?: number; late_min?: number; worked_min?: number };
 type Leave = { id: number; from_date: string; to_date: string; reason?: string; leave_type: string; days: number; status: string; decided_by?: string; decision_note?: string; full_name?: string; branch_code?: string };
 type DayRow = { employee_id: string; work_date: string; full_name: string; branch?: string; status: string; leave_type?: string; edited?: boolean; check_in?: string; check_out?: string; late_min?: number; worked_min?: number };
@@ -88,6 +90,9 @@ export function Attendance() {
                 d = await api('/api/attendance?view=leave');
                 const pending = d.rows.filter((l: Leave) => l.status === 'pending').length;
                 setLeaveCount(pending ? `· ${pending}` : '');
+            } else if (t === 'pcs') {
+                const [dv, br] = await Promise.all([api('/api/attendance?view=devices'), ['super_admin', 'head_office'].includes(session.role()) ? api<any>('/api/branches').catch(() => ({ branches: [] })) : Promise.resolve({ branches: [] })]);
+                d = { rows: dv.rows, branches: br.branches || [] };
             } else d = await api('/api/attendance?view=shifts');
             setError(null); setGpsNote(null); setBusy(null);
             setView(v => ({ tab: t, d, n: (v?.n || 0) + 1 }));
@@ -118,7 +123,7 @@ export function Attendance() {
             let c: GeolocationCoordinates | null = null;
             if (gps && me.branch?.has_location) c = await position();
             else if (gps) c = await position().catch(() => null);
-            const out = await api<{ record: Rec }>('/api/attendance', { method: 'POST', body: { action: 'punch', kind, lat: c?.latitude, lng: c?.longitude, accuracy: c?.accuracy } });
+            const out = await api<{ record: Rec }>('/api/attendance', { method: 'POST', body: { action: 'punch', kind, lat: c?.latitude, lng: c?.longitude, accuracy: c?.accuracy, device: branchPcToken() } });
             const rec = out.record;
             toast(true, ({ in: `Checked in at ${hm(rec.check_in)}${rec.late_min ? ` — ${rec.late_min} min late` : ''}.`, break: `Break started at ${hm(rec.break_started_at)}.`,
                 resume: `Back from break${rec.break_over_min ? ` — ${rec.break_over_min} min over` : ''}.`, out: `Checked out at ${hm(rec.check_out)}. Worked ${hrs(rec.worked_min)}.` } as Record<string, string>)[kind]);
@@ -324,7 +329,7 @@ export function Attendance() {
 
     const pane = !view ? null : error ? <p className="text-center text-gray-400 p-10">{error}</p>
         // called as functions (not <Me/>) so the pane is not rebuilt from scratch on every change
-        : view.tab === 'me' ? Me({ me: view.d }) : view.tab === 'today' ? Today({ d: view.d }) : view.tab === 'report' ? Report({ d: view.d }) : view.tab === 'leave' ? LeavePane({ d: view.d }) : Shifts({ d: view.d });
+        : view.tab === 'me' ? Me({ me: view.d }) : view.tab === 'today' ? Today({ d: view.d }) : view.tab === 'report' ? Report({ d: view.d }) : view.tab === 'leave' ? LeavePane({ d: view.d }) : view.tab === 'pcs' ? <BranchComputers rows={view.d.rows} branches={view.d.branches} reload={() => show('pcs')} /> : Shifts({ d: view.d });
     const n = leaveDays();
 
     const popups = <>
@@ -384,6 +389,7 @@ export function Attendance() {
                         {tabBtn('report', 'Report', true)}
                         {tabBtn('leave', <>Leave <span id="leaveCount">{leaveCount}</span></>, true)}
                         {tabBtn('shifts', 'Shifts', true)}
+                        {tabBtn('pcs', 'Branch computers', true)}
                     </div>
                 </section>
                 <div id="pane" key={view?.n || 0} className="ui-fade">{pane}</div>

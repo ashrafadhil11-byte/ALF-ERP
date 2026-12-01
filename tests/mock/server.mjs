@@ -258,6 +258,11 @@ http.createServer((req, res) => {
     if (v === 'leave') return send({ rows: [{ id: 2, employee_id: 'e2', full_name: 'Sara Al Balushi', branch_code: 'ALFSLL', from_date: dstr(27), to_date: dstr(28), leave_type: 'sick', days: 2, status: 'pending', reason: 'Doctor appointment' }, { id: 1, employee_id: 'u1', full_name: 'Muhammed Adhil', branch_code: 'ALFSLL', from_date: dstr(10), to_date: dstr(11), leave_type: 'annual', days: 2, status: 'approved', decided_by: 'Fathima Salim' }].filter(r => !u.searchParams.get('status') || r.status === u.searchParams.get('status')) });
     if (v === 'shifts') return send({ rows: [{ id: 'u1', full_name: 'Muhammed Adhil', branch: 'ALFSLL', role: 'super_admin', shift_start: '09:00:00', shift_end: '18:00:00', grace_min: 10, weekly_off: [5] }, { id: 'e2', full_name: 'Sara Al Balushi', branch: 'ALFSLL', role: 'staff', shift_start: '14:00:00', shift_end: '22:00:00', grace_min: 5, weekly_off: [5, 6] }] });
   }
+  // branch computers + AI connector (sample)
+  if (u.pathname === '/api/attendance' && u.searchParams.get('view') === 'devices') return send({ rows: [{ id: 1, branch: 'ALFSLL', name: 'Front desk PC', created_by_name: 'Muhammed Adhil', created_at: new Date(Date.now() - 3 * 864e5).toISOString(), last_used_at: new Date(Date.now() - 2 * 36e5).toISOString() }] });
+  if (u.pathname === '/api/branches') return send({ branches: [{ branch_code: 'ALFSLL', branch_name: 'Al-Farha Cargo Salalah' }, { branch_code: 'ALFSNY', branch_name: 'Al-Farha Cargo Sannayya' }], managers: [] });
+  if (u.pathname === '/api/oauth' && u.searchParams.get('step') === 'apps') return send({ url: 'https://alf-erp.vercel.app/api/mcp', apps: [{ id: 1, client_name: 'Claude', created_at: new Date(Date.now() - 864e5).toISOString(), last_used_at: new Date(Date.now() - 6e5).toISOString() }] });
+  if (u.pathname === '/api/oauth' && u.searchParams.get('step') === 'client') return send({ client: { client_name: 'ChatGPT', redirect_ok: true } });
   if (u.pathname === '/api/activity') {
     const now = Date.now();
     return send({ page: 0, more: false, from: '', users: [{ id: 'u1', full_name: 'Muhammed Adhil', branch: null }, { id: 'e2', full_name: 'Sara Al Balushi', branch: 'ALFSLL' }], rows: [

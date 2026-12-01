@@ -49,7 +49,7 @@ test('main office: locked until the PIN is entered; the unlock works only for Ma
     let r = res(); await mainOffice(req('GET', { query: { view: 'overview' } }), r);
     assert.equal(r.code, 423);
     r = res(); await mainOffice(req('POST', { body: { action: 'unlock', pin: '1111' } }), r);
-    assert.equal(r.code, 401);
+    assert.equal(r.code, 403);   // wrong PIN: 403, never 401 (401 signs the person out)
     r = res(); await mainOffice(req('POST', { body: { action: 'unlock', pin: '4826' } }), r);
     assert.equal(r.code, 200);
     const token = r.body.token;
@@ -72,7 +72,7 @@ test('super admin: opens Main Office and any warehouse, but only with their own 
     assert.equal(r.body.access, true);
     assert.equal(r.body.warehouse, 'CWH');
     r = res(); await warehouse(req('POST', { body: { action: 'unlock', pin: '0000', warehouse: 'CWH' } }), r);
-    assert.equal(r.code, 401);
+    assert.equal(r.code, 403);
     r = res(); await warehouse(req('POST', { body: { action: 'unlock', pin: '4826', warehouse: 'CWH' } }), r);
     assert.equal(r.code, 200);
     const token = r.body.token;

@@ -23,6 +23,10 @@
   ],
   "rewrites": [
     {
+      "source": "/.well-known/:wk*",
+      "destination": "/api/router?__route=oauth&wk=:wk*"
+    },
+    {
       "source": "/api/:__route",
       "destination": "/api/router?__route=:__route"
     },

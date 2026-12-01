@@ -11,8 +11,10 @@
 //   POST { action:'dispatch', id, lines } | { action:'reject', id, reason } | { action:'price', product_id, sell_price, reorder_level }
 //        | { action:'count', product_id, counted, note } | { action:'purchase', supplier_id?, pay_method, lines, bill_ref?, date? }
 //        | { action:'item', sku, name, unit, sell_price }
+//        | { action:'receive', awbs, pieces?, note? }   inbound: shipments sent to this warehouse arrive
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { warehouseOf, isSuperAdmin, pinAction } from '../_lib/pin.js';
+import { cleanOrderNo } from '../_lib/booking-map.js';
 
 const enc = encodeURIComponent;
 class UserError extends Error { constructor(m, s = 400) { super(m); this.status = s; } }
@@ -120,6 +122,14 @@ export default async function handler(req, res) {
             return r;
         };
         switch (b.action) {
+            // inbound: shipments sent to this warehouse arrive — scan them in (same as a branch receiving a transfer)
+            case 'receive': {
+                const awbs = [...new Set((Array.isArray(b.awbs) ? b.awbs : []).map(cleanOrderNo).filter(Boolean))].slice(0, 300);
+                if (!awbs.length) throw new UserError('Scan at least one shipment.');
+                const pieces = b.pieces && typeof b.pieces === 'object' ? Object.fromEntries(Object.entries(b.pieces).map(([k, v]) => [cleanOrderNo(k), (Array.isArray(v) ? v : []).map(Number).filter(Number.isInteger)])) : null;
+                const results = await rpc('transfer_inbound', { p_awbs: awbs, p_branch: wh, p_user_id: session.user.id, p_user_name: userName, p_note: str(b.note, 300) || null, p_pieces: pieces });
+                return res.status(200).json({ success: true, results });
+            }
             case 'dispatch': {
                 const r = await reqRow();
                 return res.status(200).json({ success: true, ...(await rpc('stock_request_dispatch', { p_id: r.id, p_lines: Array.isArray(b.lines) ? b.lines.slice(0, 60) : [], p_user_name: userName })) });

@@ -92,7 +92,7 @@ test('warehouse: wrong PIN counts down, 5th locks for 15 min; operations need th
     const h = hashPin('4826');
     let calls = fake({ ...OP, wh_pin_hash: h, wh_pin_failed: 3 });
     let r = res(); await warehouse(req('POST', { body: { action: 'unlock', pin: '0000' } }), r);
-    assert.equal(r.code, 401); assert.match(r.body.error, /1 tries left/);
+    assert.equal(r.code, 403); assert.match(r.body.error, /1 tries left/);
     calls = fake({ ...OP, wh_pin_hash: h, wh_pin_failed: 4 });
     r = res(); await warehouse(req('POST', { body: { action: 'unlock', pin: '0000' } }), r);
     assert.match(r.body.error, /Locked for 15 minutes/);

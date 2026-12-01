@@ -15,6 +15,7 @@ import { packingSummaries } from './packing.js';
 import { planLoad, compactLabels } from '../_lib/loadPlan.js';
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { cleanOrderNo } from '../_lib/booking-map.js';
+import { canOperations, operationsOf, pinAction } from '../_lib/pin.js';
 
 const enc = encodeURIComponent;
 const MAX = 300;
@@ -24,7 +25,9 @@ export default async function handler(req, res) {
     const session = await requireSession(req, res);
     if (!session) return;
     const rest = `${process.env.SUPABASE_URL}/rest/v1`;
-    const isAdmin = ADMIN_ROLES.includes(session.role);
+    // head office, or Operations staff who unlocked with their PIN: loads for every branch
+    const opsStaff = !ADMIN_ROLES.includes(session.role) && canOperations(session);
+    const isAdmin = ADMIN_ROLES.includes(session.role) || (opsStaff && operationsOf(session, req));
     const userName = session.employee?.full_name || session.user.email;
     const branch = session.branch || 'HQ';
     const get = async (path) => { const r = await fetch(`${rest}/${path}`, { headers: serviceHeaders() }); return r.ok ? r.json() : []; };
@@ -49,6 +52,11 @@ export default async function handler(req, res) {
     try {
         if (req.method === 'GET') {
             const q = { ...(req.query || {}) };
+            if (q.view === 'ops_status') {
+                const e = session.employee || {};
+                return res.status(200).json({ is_operations: opsStaff, unlocked: Boolean(opsStaff && isAdmin), has_pin: Boolean(e.wh_pin_hash),
+                    locked_until: e.wh_pin_locked_until && new Date(e.wh_pin_locked_until) > new Date() ? e.wh_pin_locked_until : null });
+            }
             if (q.view === 'plan_options' || q.view === 'plan') {
                 if (!isAdmin) throw new UserError('The load planner is for head office.');
                 const branches = String(q.branches || '').split(',').map(x => x.trim().toUpperCase()).filter(x => /^[A-Z0-9-]{2,20}$/.test(x));
@@ -112,6 +120,14 @@ export default async function handler(req, res) {
         }
         if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
         const b = req.body || {};
+        // Operations staff: set / unlock their PIN (the same personal PIN as warehouse / Main Office) → 30-minute token
+        if (b.action === 'ops_set_pin' || b.action === 'ops_unlock') {
+            if (!opsStaff) throw new UserError('Only Operations staff use this.');
+            const e = session.employee || {};
+            const patchEmp = (id, body) => fetch(`${rest}/employees?id=eq.${enc(id)}`, { method: 'PATCH', headers: serviceHeaders(), body: JSON.stringify(body) });
+            try { return res.status(200).json({ success: true, ...(await pinAction({ ...b, action: b.action === 'ops_set_pin' ? 'set_pin' : 'unlock' }, { ...e, id: e.id || session.user.id }, patchEmp, 'OPS')) }); }
+            catch (err) { return res.status(err.status || 400).json({ error: err.message }); }
+        }
 
         if (b.action === 'create') {
             const mawb = String(b.mawb || '').trim().toUpperCase().replace(/\s+/g, '');

@@ -8,6 +8,7 @@ import { Icon } from '../components/Icon';
 import { SafeNumber } from '../components/fields/SafeNumber';
 import { api, ApiError } from '../lib/api';
 import { toast } from '../lib/toast';
+import { WarehouseInbound } from '../components/WarehouseInbound';
 import './warehouse.css';
 
 const THREE = ['OMR', 'BHD', 'KWD'];
@@ -248,11 +249,12 @@ export function Warehouse() {
         const kg = d.cargo.reduce((n: number, c: any) => n + (+c.weight || 0), 0), cbm = d.cargo.reduce((n: number, c: any) => n + (+c.cbm || 0), 0);
         const coming = d.incoming.reduce((n: number, m: any) => n + (m.transfers || []).filter((t: any) => t.status === 'pending').reduce((k: number, t: any) => k + (t.pieces ? t.pieces.length : +t.bookings?.pieces || 1), 0), 0);
         return <>
+            <WarehouseInbound incoming={d.incoming || []} wh={wh} reload={() => show('cargo')} />
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3">
                 {([['Shipments', String(d.cargo.length)], ['Boxes', String(boxes)], ['Weight', `${Math.round(kg * 100) / 100} kg`], ['Coming in', `${coming} box${coming === 1 ? '' : 'es'}`]] as [string, string][]).map(([l, v]) =>
                     <div key={l} className="bg-[#F8F8FA] rounded-2xl px-4 py-3"><p className="sd-label">{l}</p><p className="text-lg font-extrabold tabular-nums">{v}</p></div>)}
             </div>
-            <p className="text-xs text-gray-500 mb-3">{`Customer cargo in the warehouse${cbm ? ` · ${Math.round(cbm * 1000) / 1000} CBM` : ''}. Packing materials are on their own tab. Receive or send cargo on `}<a className="font-bold underline" href="/app/consolidation">Consolidation &amp; Bulk</a>.</p>
+            <p className="text-xs text-gray-500 mb-3">{`Customer cargo in the warehouse${cbm ? ` · ${Math.round(cbm * 1000) / 1000} CBM` : ''}. Packing materials are on their own tab. Receive arriving shipments above; send cargo on `}<a className="font-bold underline" href="/app/consolidation">Loads</a>.</p>
             <Table heads={[['Shipment'], ['Receiver'], ['Destination'], ['Boxes here', 'right'], ['Weight', 'right'], ['Status'], ['Since']]} empty="No cargo in the warehouse.">
                 {d.cargo.map((c: any) => (
                     <tr key={c.awb}><td className="p-3 pl-4 font-mono font-bold" data-label="Shipment">{c.awb}</td>

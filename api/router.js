@@ -5,6 +5,8 @@ import { withAudit } from './_lib/audit.js';
 import accounts from './_routes/accounts.js';
 import assistant from './_routes/assistant.js';
 import activity from './_routes/activity.js';
+import mcp from './_routes/mcp.js';
+import oauth from './_routes/oauth.js';
 import attendance from './_routes/attendance.js';
 import backups from './_routes/backups.js';
 import bookings from './_routes/bookings.js';
@@ -39,6 +41,8 @@ const ROUTES = {
     accounts,
     assistant,
     activity,
+    mcp,
+    oauth,
     attendance,
     backups,
     bookings,

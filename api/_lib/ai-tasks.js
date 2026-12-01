@@ -46,7 +46,10 @@ export async function callRoute(name, handler, { method = 'GET', query = {}, bod
         json(b) { out.body = b; return this; },
         setHeader() { return this; }, end() { return this; }, send(b) { out.body = b; return this; }
     };
-    const req = { method, query: { ...query }, body, headers: { authorization: auth, 'user-agent': 'Farah (AI assistant)' } };
+    // auth: the user's Bearer header (Farah), or { session, agent } for a session already checked (AI connector)
+    const inner = auth && typeof auth === 'object' ? auth : null;
+    const req = { method, query: { ...query }, body, headers: { authorization: inner ? 'Bearer internal' : auth, 'user-agent': inner?.agent || 'Farah (AI assistant)' } };
+    if (inner) { req.internalSession = inner.session; req.auditUser = { id: inner.session.user.id, name: inner.session.employee?.full_name, role: inner.session.role, branch: inner.session.branch }; }
     await withAudit(name, handler, req, res);
     return out;
 }

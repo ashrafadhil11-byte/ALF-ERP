@@ -4,13 +4,21 @@
 //   GET  ?view=report&from&to[&branch][&format=csv]
 //   GET  ?view=leave[&status=pending]              managers: leave requests
 //   GET  ?view=shifts[&branch]                     managers: staff shifts
-//   POST { action:'punch', kind:'in'|'out', lat, lng, accuracy }
+//   POST { action:'punch', kind:'in'|'out', lat, lng, accuracy, device? }   device = this computer's branch-PC key
+//   GET  ?view=devices[&branch]                    managers: the branch computers
+//   POST { action:'device_add', name, branch? }    managers: make THIS computer a branch computer → { token } (kept on the PC)
+//   POST { action:'device_remove', id }            managers
+// Branch computers: office PCs have no GPS (the browser guesses from the internet line, often far off). A manager marks
+// a PC once; check-in / out on it then needs no location — for staff of that branch only. Only a hash of the key is stored.
 //   POST { action:'leave_request', leave_type, from_date, to_date, reason }
 //   POST { action:'leave_cancel', id }
 //   POST { action:'leave_decide', id, decision:'approved'|'rejected', note }     managers
 //   POST { action:'manual', employee_id, date, check_in:'HH:MM'|null, check_out, reason }   managers
 //   POST { action:'shift', employee_id, shift_start, shift_end, break_start?, break_end?, grace_min, weekly_off:[1..7] } managers
+import { createHash, randomBytes } from 'node:crypto';
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
+
+export const deviceHash = (token) => createHash('sha256').update(String(token || '')).digest('hex');
 
 const enc = encodeURIComponent;
 const MANAGERS = ['super_admin', 'head_office', 'branch_manager'];
@@ -190,6 +198,12 @@ export default async function handler(req, res) {
                 const emps = ids.length ? await get(`employees?id=in.(${ids.map(enc).join(',')})&select=id,full_name`) : [];
                 return res.status(200).json({ rows: rows.map(r => ({ ...r, full_name: emps.find(e => e.id === r.employee_id)?.full_name || '—' })) });
             }
+            if (q.view === 'devices') {
+                needManager();
+                const br = scopeBranch(q.branch);
+                const rows = await get(`trusted_devices?revoked_at=is.null${br ? `&branch=eq.${enc(br)}` : ''}&select=id,branch,name,created_by_name,created_at,last_used_at&order=created_at.desc`);
+                return res.status(200).json({ rows });
+            }
             if (q.view === 'shifts') {
                 const br = scopeBranch(q.branch);
                 const rows = await get(`employees?${br ? `branch=eq.${enc(br)}&` : ''}active=is.true&select=id,full_name,branch,role,shift_start,shift_end,break_start,break_end,grace_min,weekly_off&order=full_name.asc`);
@@ -210,9 +224,18 @@ export default async function handler(req, res) {
                 const br = await branchOf(me.branch);
                 const lat = Number(b.lat), lng = Number(b.lng);
                 let fence = { ok: true, distance: null, unset: true };
+                // a branch computer of this person's own branch: no location needed
+                const pc = b.device ? (await get(`trusted_devices?token_hash=eq.${deviceHash(b.device)}&revoked_at=is.null&select=id,branch,name`))[0] : null;
+                if (pc && pc.branch === me.branch) {
+                    await fetch(`${rest}/trusted_devices?id=eq.${pc.id}`, { method: 'PATCH', headers: { ...serviceHeaders(), Prefer: 'return=minimal' }, body: JSON.stringify({ last_used_at: new Date().toISOString() }) }).catch(() => {});
+                    const out = await rpc('attendance_punch', { p_emp: myId, p_kind: b.kind, p_branch: me.branch, p_lat: null, p_lng: null, p_distance: null });
+                    return res.status(200).json({ success: true, record: out, branch_pc: pc.name });
+                }
                 if (br?.lat != null && br?.lng != null) {
                     if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) throw new UserError('Location is needed to check in. Allow location for this site and try again.');
                     fence = insideFence(br, lat, lng, b.accuracy);
+                    // a computer guessing its place from the internet line (accuracy of kilometres): say what to do instead
+                    if (!fence.ok && +b.accuracy > 1000) throw new UserError(`This computer cannot tell where it is (it guesses about ${(fence.distance / 1000).toFixed(1)} km away). Check ${b.kind} on your phone — or ask your manager to make this a branch computer (Attendance → Branch computers).`, 403);
                     if (!fence.ok) throw new UserError(`You are about ${fence.distance >= 1000 ? (fence.distance / 1000).toFixed(1) + ' km' : fence.distance + ' m'} from ${br.branch_name || me.branch}. Check ${b.kind} at the branch.`, 403);
                 }
                 const out = await rpc('attendance_punch', {
@@ -220,6 +243,27 @@ export default async function handler(req, res) {
                     p_lat: Number.isFinite(lat) ? lat : null, p_lng: Number.isFinite(lng) ? lng : null, p_distance: fence.distance
                 });
                 return res.status(200).json({ success: true, record: out, no_location: Boolean(fence.unset) });
+            }
+            case 'device_add': {
+                needManager();
+                const branch = isAdmin ? String(b.branch || me.branch || '').trim() : session.branch;
+                if (!branch) throw new UserError('Choose the branch this computer belongs to.');
+                if (!(await branchOf(branch))) throw new UserError('Branch not found.', 404);
+                const name = String(b.name || '').trim().slice(0, 60) || 'Office computer';
+                const token = randomBytes(32).toString('hex');
+                const r = await fetch(`${rest}/trusted_devices`, { method: 'POST', headers: { ...serviceHeaders(), Prefer: 'return=representation' },
+                    body: JSON.stringify({ token_hash: deviceHash(token), branch, name, created_by: myId, created_by_name: userName }) });
+                const row = (r.ok ? await r.json() : [])[0];
+                if (!row) throw new UserError('Could not save this computer.', 500);
+                return res.status(200).json({ success: true, token, device: { id: row.id, branch, name } });
+            }
+            case 'device_remove': {
+                needManager();
+                const d = (await get(`trusted_devices?id=eq.${enc(b.id)}&select=id,branch`))[0];
+                if (!d) throw new UserError('Computer not found.', 404);
+                if (!isAdmin && d.branch !== session.branch) throw new UserError('That computer is not in your branch.', 403);
+                await fetch(`${rest}/trusted_devices?id=eq.${d.id}`, { method: 'PATCH', headers: { ...serviceHeaders(), Prefer: 'return=minimal' }, body: JSON.stringify({ revoked_at: new Date().toISOString() }) });
+                return res.status(200).json({ success: true });
             }
             case 'leave_request': {
                 if (!LEAVE_TYPES.includes(b.leave_type)) throw new UserError('Pick a leave type.');

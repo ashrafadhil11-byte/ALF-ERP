@@ -188,6 +188,22 @@
   WhatsApp page. Staff still tap Send — WhatsApp Web cannot be shown inside the ERP, and automatic sending without the
   official API risks the number being banned.
 
+## Branch computers · Operations staff · warehouse inbound · AI connector (migration 037)
+- **Branch computers:** office PCs have no GPS (they guess from the internet line — "857 km away"). Attendance → Branch
+  computers → "Make this a branch computer" (managers; head office picks the branch). Check-in / out on that PC then needs
+  no location, for staff of that branch only. Remove any time. Other PCs get a clear message (use the phone, or ask).
+- **Operations staff:** Staff & users → tick "Operations". On Loads they unlock with their PIN (same personal PIN as
+  warehouse / Main Office, 30 min) and then build, plan ("Plan a load") and export loads with shipments from all branches.
+- **Wrong PIN no longer signs you out** (warehouse, Main Office, Operations).
+- **Warehouse inbound:** Warehouse → Cargo → "Inbound — receive shipments": what is on the way to this warehouse, and a
+  scan box to receive arriving shipments (same receiving as a branch).
+- **WhatsApp welcome:** after adding a shipment (Al-Farha Online order or counter), "Send on WhatsApp?" with a creative
+  welcome + booking-confirmed message (tracking link). Same message on the shipment card and the booking done screen.
+- **AI connector (ChatGPT, Gemini, Claude):** address `/api/mcp`. Profile → "AI connector" shows how to add it in each app
+  and the connected apps (disconnect any time). Adding it opens the ERP sign-in and an Allow page. Read-only, the user's
+  own permissions; each question is in the Activity log. Sign-in: OAuth 2.1 + PKCE (api/_routes/oauth.js), keys stored
+  as hashes, access 1 h, refresh 60 days.
+
 ## Needs setting once
 - **CRON_SECRET** in Vercel → Settings → Environment Variables (Production): any long random text. Vercel then signs its
   scheduled calls; without it the 8 pm summary save and the nightly backup do not run (the pages still work).

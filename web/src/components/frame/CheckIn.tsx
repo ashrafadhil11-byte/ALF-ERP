@@ -9,6 +9,7 @@ import { api } from '../../lib/api';
 import { beep, toast } from '../../lib/toast';
 import { Icon, Svg } from '../Icon';
 import { PageLink } from '../PageLink';
+import { branchPcToken } from '../../lib/branchPc';
 
 const CHECK_EVERY_MS = 5 * 60e3;
 const SNOOZE_MS = 30 * 60e3;
@@ -62,7 +63,7 @@ export function useCheckin() {
         try {
             const needsGps = kind === 'in' || kind === 'out';
             const c = !needsGps ? null : state?.branch?.has_location ? await position() : await position().catch(() => null);
-            const out = await api<{ record?: Rec }>('/api/attendance', { method: 'POST', body: { action: 'punch', kind, lat: c?.latitude, lng: c?.longitude, accuracy: c?.accuracy } });
+            const out = await api<{ record?: Rec }>('/api/attendance', { method: 'POST', body: { action: 'punch', kind, lat: c?.latitude, lng: c?.longitude, accuracy: c?.accuracy, device: branchPcToken() } });
             const r = out.record || {};
             toast(true, {
                 in: `Checked in at ${hm(r.check_in)}${r.late_min ? ` — ${r.late_min} min late` : ''}.`,

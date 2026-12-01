@@ -22,6 +22,7 @@ import { pickBoxes } from '../lib/pickBoxes';
 import { session } from '../lib/session';
 import { beep, toast } from '../lib/toast';
 import './consolidation.css';
+import { OpsUnlock } from '../components/OpsUnlock';
 
 type Tab = 'outbound' | 'inbound' | 'mawb';
 const fmt = (v?: string) => v ? new Date(v).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
@@ -160,7 +161,8 @@ export function Consolidation() {
     const [cOpen, setCOpen] = useState(false);
     const [kind, setKind] = useState('mawb');
     const blankC = { no: '', carrier: '', flight: '', size: '20GP', seal: '', voy: '', bl: '', eta: '', date: '', notes: '', boxStart: '' };
-    const isHO = ['super_admin', 'head_office'].includes(session.role());
+    const [opsOn, setOpsOn] = useState(false);   // Operations staff unlocked with their PIN: loads for all branches
+    const isHO = ['super_admin', 'head_office'].includes(session.role()) || opsOn;
     const [planOpen, setPlanOpen] = useState(() => isHO && params.get('plan') === '1');   // Home → "Plan a load"
     const [cf, setCf] = useState(blankC);
     const cDest = useRef<ComboboxHandle>(null);
@@ -479,6 +481,7 @@ export function Consolidation() {
                         {cell('Sent, not yet received', `${outShip} shipment${outShip === 1 ? '' : 's'}`, 'Left this stock when sent')}
                     </div>;
                 })()}
+                <OpsUnlock onChange={(on) => { if (on !== opsOn) { setOpsOn(on); loadCons(); } }} />
                 <div className="flex flex-wrap gap-1.5 bg-[#F8F8FA] p-1.5 rounded-full w-fit mb-5" role="tablist">
                     <button type="button" className="tab px-4 py-2 rounded-full text-xs font-extrabold" data-tab="outbound" role="tab" aria-selected={tab === 'outbound'} onClick={() => showTab('outbound')}>Outbound</button>
                     <button type="button" className="tab px-4 py-2 rounded-full text-xs font-extrabold" data-tab="inbound" role="tab" aria-selected={tab === 'inbound'} onClick={() => showTab('inbound')}>Inbound <span data-count="inbound">{pendingIn ? `· ${pendingIn}` : ''}</span></button>

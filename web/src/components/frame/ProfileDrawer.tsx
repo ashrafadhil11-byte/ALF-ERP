@@ -175,6 +175,7 @@ export function ProfileDrawer({ open, onClose }: { open: boolean; onClose: () =>
                                 </span>
                             </div>
                             {!isPhone() && <div className="pt-2"><WhatsAppSetting /></div>}
+                            <a id="aiConnectLink" href="/app/connect" className="flex items-center justify-between gap-3 bg-[#F8F8FA] hover:bg-gray-100 p-3.5 rounded-2xl border border-gray-100 no-underline"><span><b className="block text-xs font-extrabold text-gray-900">AI connector</b><span className="text-[11px] text-gray-400">Use the ERP inside ChatGPT, Gemini or Claude</span></span><span className="text-gray-400">›</span></a>
                         </div>
 
                         <div id="profTabSecurityPane" className={`w-1/2 px-6 transition-opacity duration-300 ${sec ? 'opacity-100' : 'opacity-40'}`}>

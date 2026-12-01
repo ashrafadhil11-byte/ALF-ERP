@@ -25,6 +25,7 @@ import { hrefFor } from '../lib/pages';
 import { session } from '../lib/session';
 import { beep, toast } from '../lib/toast';
 import { whatsapp as openWhatsapp } from '../lib/whatsapp';
+import { welcomeMessage, customerPhone } from '../lib/welcomeMessage';
 
 const STAGES = ['', 'Booking', 'Pickup', 'Origin', 'Export', 'Transit', 'Destination', 'Last Mile', 'Delivered', 'Review'];
 const FIELDS = ['package_type', 'weight', 'pieces', 'shipper', 'shipper_phone', 'origin_city', 'origin_country', 'consignee', 'consignee_phone', 'consignee_address', 'dest_city', 'dest_country', 'declared_value', 'amount'] as const;
@@ -185,6 +186,10 @@ export function Shipments() {
             const out = await api('/api/bookings', { method: 'POST', body: { action: 'create', awb, fields, branch, source: f.source, external_ref: f.external_ref, raw: f.raw } });
             toast(true, `Shipment ${out.awb} added.`); beep(true);
             setFOpen(false); loadList();
+            // welcome the customer on WhatsApp (asked, never automatic) — Al-Farha Online orders and counter entries alike
+            const phone = customerPhone(fields.shipper_phone);
+            if (phone && await confirm({ title: `${out.awb} added ✅`, message: <>{'Send '}<b>{fields.shipper || 'the customer'}</b>{' a welcome & booking-confirmed message on WhatsApp?'}<span className="block bg-[#F0FDF4] rounded-2xl p-3 mt-2 text-xs text-gray-700 whitespace-pre-line max-h-52 overflow-y-auto">{welcomeMessage({ ...fields, awb: out.awb })}</span></>, confirmText: 'Send on WhatsApp' }))
+                openWhatsapp(phone, welcomeMessage({ ...fields, awb: out.awb }));
         } catch (err) { toast(false, (err as Error).message); beep(false); }
     };
 
@@ -305,7 +310,7 @@ export function Shipments() {
         const b = listCache.current.find(x => x.awb === a); if (!b) return;
         let phone = String(b.shipper_phone || '').replace(/[^0-9]/g, '');
         if (phone.length === 8) phone = '968' + phone; // Omani local number
-        const text = `Hello ${b.shipper || 'Customer'},\n\nYour booking with *Al-Farha Cargo* is confirmed.\n\n📦 *Tracking ID:* ${a}\n🎯 *To:* ${b.consignee || ''}, ${[b.dest_city, b.dest_country].filter(Boolean).join(', ')}\n\nThank you for choosing Al-Farha Cargo.`;
+        const text = welcomeMessage({ ...b, awb: a });
         openWhatsapp(phone, text);
     }
 

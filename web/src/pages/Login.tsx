@@ -28,8 +28,9 @@ export function Login() {
             localStorage.setItem('cargo_user_role', result.role || 'staff');
             localStorage.setItem('cargo_is_warehouse', result.is_warehouse ? '1' : '');
             localStorage.setItem('cargo_is_cashier', result.is_cashier ? '1' : '');
-            // one dashboard for every role; it adapts to the role
-            window.location.href = '/app/super-dashboard';
+            // back to where they were going (same site, /app/ only — e.g. the AI connector's Allow page), else the dashboard
+            const next = new URLSearchParams(location.search).get('next') || '';
+            window.location.href = next.startsWith('/app/') && !next.startsWith('/app/login') && !/[\s\\]/.test(next) ? next : '/app/super-dashboard';
         } catch (err) {
             setError((err as Error).message);
             setBusy(false);

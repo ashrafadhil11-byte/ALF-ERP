@@ -34,7 +34,20 @@ function tokenSub(authHeader) {
     } catch (e) { return null; }
 }
 
+/** The session of an employee by id (for the AI connector, whose own key was already checked). null if inactive / no role. */
+export async function sessionForEmployee(id) {
+    const r = await fetch(`${process.env.SUPABASE_URL}/rest/v1/employees?id=eq.${encodeURIComponent(id)}&select=*`, { headers: serviceHeaders() });
+    const employee = (r.ok ? await r.json() : [])[0];
+    if (!employee || employee.active === false) return null;
+    const role = normalizeRole(employee.role);
+    if (!role) return null;
+    return { user: { id: employee.id, email: employee.recovery_email || null }, employee, role, branch: employee.branch || null };
+}
+
 export async function getSession(req) {
+    // a call made inside the server for a user who was already checked (AI connector → ERP pages). Only server code
+    // can set this property — nothing in an HTTP request can.
+    if (req.internalSession) return req.internalSession;
     const authHeader = req.headers.authorization || '';
     if (!authHeader.startsWith('Bearer ')) return null;
     const hit = sessions.get(authHeader);

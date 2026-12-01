@@ -56,6 +56,15 @@ export function warehouseOf(session, req) {
     return t.warehouse === e.warehouse_code ? e.warehouse_code : null;
 }
 
+/** Operations staff (Staff & Users → Operations): build, plan and export loads for ALL branches — after unlocking with
+ *  their PIN (header x-ops-token, area 'OPS'). Head office / super admin never need it. */
+export const canOperations = (session) => Boolean(session?.employee?.is_operations);
+export function operationsOf(session, req) {
+    if (!canOperations(session)) return false;
+    const t = readToken(req.headers?.['x-ops-token'], session.user.id);
+    return Boolean(t && t.warehouse === 'OPS');
+}
+
 /** Main Office money: cashiers (Staff & Users → Main Office cashier) and super admins, after unlocking with their PIN. */
 export const canMainOffice = (session) => Boolean(session?.employee?.is_cashier) || isSuperAdmin(session);
 export function mainOfficeOf(session, req) {
@@ -84,7 +93,8 @@ export async function pinAction(b, employee, patchEmp, area) {
     if (!checkPin(b.pin, employee.wh_pin_hash)) {
         const tries = (employee.wh_pin_failed || 0) + 1, lock = tries >= MAX_TRIES;
         await patchEmp(employee.id, { wh_pin_failed: lock ? 0 : tries, wh_pin_locked_until: lock ? new Date(Date.now() + LOCK_MINUTES * 60e3).toISOString() : null });
-        fail(lock ? `Wrong PIN. Locked for ${LOCK_MINUTES} minutes.` : `Wrong PIN. ${MAX_TRIES - tries} tries left.`, 401);
+        // 403, not 401: the app treats 401 as "signed out" and would send the person to the sign-in page
+        fail(lock ? `Wrong PIN. Locked for ${LOCK_MINUTES} minutes.` : `Wrong PIN. ${MAX_TRIES - tries} tries left.`, 403);
     }
     await patchEmp(employee.id, { wh_pin_failed: 0, wh_pin_locked_until: null });
     return signToken(employee.id, area);
