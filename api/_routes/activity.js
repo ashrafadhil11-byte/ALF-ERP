@@ -1,5 +1,7 @@
 // File: api/_routes/activity.js — read the activity log (super admin / head office).
-//   GET ?from&to&user&route&q&failed=1&page=   newest first, 100 per page
+//   GET ?from&to&user&area&q&failed=1&page=   newest first, 100 per page
+// (the filter is called 'area', not 'route': the live address rule /api/:route used to add route=activity to
+//  every request, which silently limited the list to the Activity area itself — always empty)
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 
 const enc = encodeURIComponent;
@@ -20,7 +22,7 @@ export default async function handler(req, res) {
         `at=gte.${from}`,
         to && `at=lt.${new Date(new Date(to + 'T00:00:00Z').getTime() + 864e5).toISOString()}`,
         q.user && `user_id=eq.${enc(q.user)}`,
-        q.route && `route=eq.${enc(q.route)}`,
+        q.area && `route=eq.${enc(q.area)}`,
         q.failed === '1' && 'ok=is.false',
         s && `or=(target.ilike.*${enc(s)}*,action.ilike.*${enc(s)}*,user_name.ilike.*${enc(s)}*,error.ilike.*${enc(s)}*)`
     ].filter(Boolean).join('&');

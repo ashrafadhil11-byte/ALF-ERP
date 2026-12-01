@@ -58,7 +58,7 @@ export function Activity() {
         const p = new URLSearchParams({ from, page: String(page.current) });
         if (to) p.set('to', to);
         if (user) p.set('user', user);
-        if (route) p.set('route', route);
+        if (route) p.set('area', route);
         if (qLive.trim()) p.set('q', qLive.trim());
         if (failed) p.set('failed', '1');
         try {
