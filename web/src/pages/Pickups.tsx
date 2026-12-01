@@ -10,6 +10,7 @@ import { api } from '../lib/api';
 import { useLive } from '../lib/live';
 import { confirm } from '../lib/dialogs';
 import { toast } from '../lib/toast';
+import { whatsapp } from '../lib/whatsapp';
 
 type Pickup = { id: number; pickup_no: string; branch_code: string; customer_name: string; phone: string; address: string; city?: string; pickup_date: string; slot: string;
     pieces?: number; weight_kg?: number; dest_country?: string; notes?: string; status: string; driver_id?: string; driver_name?: string; picked_pieces?: number; booking_awb?: string; reason?: string; created_by_name?: string };
@@ -78,7 +79,7 @@ export function Pickups() {
         {p.notes && <p className="text-[11px] bg-[#F8F8FA] rounded-xl px-3 py-2 text-gray-600">{p.notes}</p>}
         <div className="flex flex-wrap gap-1.5">
             <a className="btn btn-light btn-sm" href={`tel:${p.phone}`}><Icon name="phone" cls="w-3.5 h-3.5" />Call</a>
-            <a className="btn btn-light btn-sm" target="_blank" rel="noopener" href={`https://wa.me/${digits(p.phone)}`}><Icon name="message" cls="w-3.5 h-3.5" />WhatsApp</a>
+            <button type="button" className="btn btn-light btn-sm" onClick={() => whatsapp(digits(p.phone))}><Icon name="message" cls="w-3.5 h-3.5" />WhatsApp</button>
             <a className="btn btn-light btn-sm" target="_blank" rel="noopener" href={mapUrl(p)}><Icon name="pin" cls="w-3.5 h-3.5" />Map</a>
             {p.status === 'assigned' && (driverView || d?.me.manager) && <><button type="button" className="btn btn-dark btn-sm" onClick={() => picked(p)}><Icon name="check" cls="w-3.5 h-3.5" />Picked up</button>
                 <button type="button" className="btn btn-light btn-sm" onClick={() => ask(p, 'fail')}>Could not</button></>}

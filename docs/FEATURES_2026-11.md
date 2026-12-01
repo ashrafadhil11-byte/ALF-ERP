@@ -180,6 +180,14 @@
   Main Office payment lists them in two groups. "Both" appears in both.
 - **Icons:** Phosphor (MIT), duotone in the menu, + popup, Accounts groups and empty lists.
 
+## WhatsApp opens fast
+- Computers: the first WhatsApp button asks once (remembered on that computer; profile → "WhatsApp opens in"):
+  **WhatsApp app** (whatsapp:// link — the chat opens instantly in the installed app, message ready) or **WhatsApp Web**
+  (the old docked window; reloads for every new chat). Phones open the WhatsApp app directly.
+- Every WhatsApp button uses it: shipment card, booking done screen, invoices, deliveries (chat + review), pickups,
+  WhatsApp page. Staff still tap Send — WhatsApp Web cannot be shown inside the ERP, and automatic sending without the
+  official API risks the number being banned.
+
 ## Needs setting once
 - **CRON_SECRET** in Vercel → Settings → Environment Variables (Production): any long random text. Vercel then signs its
   scheduled calls; without it the 8 pm summary save and the nightly backup do not run (the pages still work).

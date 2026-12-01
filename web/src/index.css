@@ -16,7 +16,7 @@
       Update status / WhatsApp row). They come back when it closes.
    2. A page's own scrolling area ends with room for the button, so the last row can always scroll clear of it. */
 .chat-fab, .chat-peek, #checkinPop { transition: opacity .18s ease, transform .18s ease; }
-body:has(.ui-modal.open, .sx-modal.open, #helpPanel, #guideBubble) :is(.chat-fab, .chat-peek, #checkinPop) {
+body:has(.ui-modal.open, .sx-modal.open, #helpPanel, #guideBubble, #profileDrawerPanel[data-open]) :is(.chat-fab, .chat-peek, #checkinPop) {
     opacity: 0; transform: scale(.85); pointer-events: none;
 }
 main > .overflow-y-auto { padding-bottom: 6.5rem !important; }

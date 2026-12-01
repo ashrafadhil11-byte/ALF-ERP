@@ -13,6 +13,7 @@ import { useLive } from '../lib/live';
 import { clean } from '../lib/format';
 import { beep, toast } from '../lib/toast';
 import './delivery.css';
+import { whatsapp } from '../lib/whatsapp';
 
 const AGENTS = ['Aramex', 'SMSA Express', 'DHL Express', 'FedEx', 'UPS', 'India Post', 'Blue Dart', 'DTDC', 'Delhivery', 'Professional Couriers', 'Pakistan Post', 'TCS', 'Leopards', 'Sundarban Courier', 'Nepal Post', 'Naqel', 'Oman Post'];
 type Tab = 'mine' | 'ready' | 'out' | 'done';
@@ -187,7 +188,7 @@ export function Delivery() {
                 </div>
                 <div className="grid grid-cols-3 gap-2">
                     {phone ? <a className="btn btn-light btn-sm" href={`tel:${telLink(phone)}`}><Icon name="phone" />Call</a> : <span></span>}
-                    {wa ? <a className="btn btn-light btn-sm" target="_blank" rel="noopener" href={`https://wa.me/${waNum(wa)}`}><Icon name="message" />Chat</a> : <span></span>}
+                    {wa ? <button type="button" className="btn btn-light btn-sm" onClick={() => whatsapp(waNum(wa))}><Icon name="message" />Chat</button> : <span></span>}
                     <a className="btn btn-light btn-sm" target="_blank" rel="noopener" href={mapLink(bk)}><Icon name="pin" />Map</a>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
@@ -278,7 +279,7 @@ export function Delivery() {
                 <p className="text-xs text-gray-500">Send the customer their tracking page with a 1–5 star review form.</p>
                 <input id="rLink" className="field text-xs" readOnly aria-label="Review link" value={rv?.link || ''} />
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <a id="rWa" target="_blank" rel="noopener" className={`btn btn-coral${rv && !rv.n ? ' hidden' : ''}`} href={rv ? `https://wa.me/${rv.n}?text=${encodeURIComponent(rv.msg)}` : undefined} onClick={() => sent('whatsapp')}><Icon name="message" />WhatsApp</a>
+                    <button id="rWa" type="button" className={`btn btn-coral${rv && !rv.n ? ' hidden' : ''}`} onClick={() => { if (rv) whatsapp(rv.n, rv.msg); sent('whatsapp'); }}><Icon name="message" />WhatsApp</button>
                     <a id="rMail" className="btn btn-light" href={rv ? `mailto:?subject=${encodeURIComponent(`How was your delivery? (${rv.awb})`)}&body=${encodeURIComponent(rv.msg)}` : undefined} onClick={() => sent('email')}><Icon name="link" />Email</a>
                     <button id="rCopy" type="button" className="btn btn-light" onClick={async () => { try { await navigator.clipboard.writeText(rv!.link); toast(true, 'Link copied.'); sent('link'); } catch { (document.getElementById('rLink') as HTMLInputElement).select(); } }}><Icon name="copy" />Copy</button>
                 </div>

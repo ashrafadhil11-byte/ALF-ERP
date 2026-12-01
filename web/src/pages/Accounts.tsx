@@ -18,6 +18,7 @@ import { confirm } from '../lib/dialogs';
 import { markClean } from '../lib/guard';
 import { toast } from '../lib/toast';
 import './accounts.css';
+import { whatsapp } from '../lib/whatsapp';
 
 const THREE = ['OMR', 'BHD', 'KWD', 'JOD', 'TND', 'LYD', 'IQD'];
 const money = (cur: string | undefined | null, v: unknown) => `${cur ? cur + ' ' : ''}${(Number(v) || 0).toLocaleString('en', { minimumFractionDigits: THREE.includes(cur || '') ? 3 : 2, maximumFractionDigits: THREE.includes(cur || '') ? 3 : 2 })}`;
@@ -448,7 +449,7 @@ function AccountsPage({ only }: { only?: string }) {
                 <button type="button" className="btn btn-dark" onClick={() => takePayment(i.id)}><Icon name="cash" />Receive</button></div>}</>,
             null, '', <>
                 <button type="button" className="btn btn-light" onClick={printInvoice}><Icon name="clipboard" />Print</button>
-                {i.customer_phone && <a className="btn btn-light" target="_blank" rel="noopener" href={`https://wa.me/${String(i.customer_phone).replace(/\D/g, '')}?text=${encodeURIComponent(waText)}`}><Icon name="message" />WhatsApp</a>}
+                {i.customer_phone && <button type="button" className="btn btn-light" onClick={() => whatsapp(i.customer_phone, waText)}><Icon name="message" />WhatsApp</button>}
                 {i.status !== 'void' && !payments.some((p: any) => !p.void) && <button type="button" className="btn btn-danger" onClick={() => voidDoc('invoice_void', i.id, i.invoice_no)}>Void</button>}</>);
     }
     const openInvoiceSafe = (id: any) => openInvoice(id).catch(err => toast(false, err.message));

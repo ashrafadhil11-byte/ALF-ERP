@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { allowClose, markClean } from '../../lib/guard';
 import { jwtPayload, session } from '../../lib/session';
+import { WhatsAppSetting } from '../WhatsAppChooser';
+import { isPhone } from '../../lib/whatsapp';
 
 type Profile = { full_name?: string; username?: string; role?: string; branch?: string; recovery_email?: string; contact_number?: string; oman_civil_id?: string; date_of_birth?: string };
 
@@ -91,7 +93,7 @@ export function ProfileDrawer({ open, onClose }: { open: boolean; onClose: () =>
             <div id="profileDrawerBackdrop" onClick={close}
                 className={`fixed inset-0 z-50 bg-gray-900/30 backdrop-blur-sm ${mounted ? '' : 'hidden '}${shown ? '' : 'opacity-0 '}transition-opacity duration-300`}></div>
 
-            <aside id="profileDrawerPanel" ref={panel} data-guard=""
+            <aside id="profileDrawerPanel" ref={panel} data-guard="" data-open={shown ? '1' : undefined}
                 className={`fixed top-3 bottom-3 right-3 z-50 w-full max-w-md bg-white rounded-[2.5rem] shadow-2xl border border-gray-100 flex flex-col justify-between overflow-hidden transform ${shown ? '' : 'translate-x-[110%] '}transition-transform duration-500 ${EASE}`}>
                 <div>
                     <div className="relative bg-gradient-to-br from-[#111827] via-[#1F2937] to-[#111827] p-6 pb-14 text-white overflow-hidden">
@@ -172,6 +174,7 @@ export function ProfileDrawer({ open, onClose }: { open: boolean; onClose: () =>
                                     <svg className="w-3.5 h-3.5 inline -mt-0.5 mr-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 21v-8a2 2 0 00-2-2H6a2 2 0 00-2 2v8M4 16s.5-1 2-1 2.5 2 4 2 2.5-2 4-2 2.5 2 4 2 2-1 2-1M2 21h20M7 8v3M12 8v3M17 8v3M7 4h.01M12 4h.01M17 4h.01" /></svg>Birthday Sync Active
                                 </span>
                             </div>
+                            {!isPhone() && <div className="pt-2"><WhatsAppSetting /></div>}
                         </div>
 
                         <div id="profTabSecurityPane" className={`w-1/2 px-6 transition-opacity duration-300 ${sec ? 'opacity-100' : 'opacity-40'}`}>

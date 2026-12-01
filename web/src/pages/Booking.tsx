@@ -19,6 +19,7 @@ import { printDoc } from '../lib/print';
 import { session } from '../lib/session';
 import { beep, toast } from '../lib/toast';
 import './booking.css';
+import { whatsapp } from '../lib/whatsapp';
 
 const findCountry = (t?: string) => { const s = String(t || '').trim().toLowerCase(); return countries().find(c => c.n.toLowerCase() === s || c.c.toLowerCase() === s) || null; };
 const num = (v: unknown) => { const n = parseFloat(v as string); return Number.isFinite(n) && n >= 0 ? n : 0; };
@@ -314,7 +315,7 @@ export function Booking() {
         if (!done) return;
         const p = String(done.shipper_phone || '').replace(/[^0-9]/g, '');
         const text = `Hello ${done.shipper},\n\nYour booking with *Al-Farha Cargo* is confirmed.\n\nTracking ID: *${done.awb}*\nTo: ${done.consignee}, ${done.dest_city}, ${done.dest_country}\nBoxes: ${done.pieces} · ${done.chargeable_weight} kg\n\nThank you for choosing Al-Farha Cargo.`;
-        window.open(`https://wa.me/${p}?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+        whatsapp(p, text);
     };
 
     // ---------- init ----------
