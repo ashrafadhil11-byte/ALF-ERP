@@ -10,3 +10,22 @@
 @keyframes chat-peek { from { opacity: 0; transform: translateY(10px) scale(.96); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .chat-popup, .chat-popup.open { transition: none; } .chat-peek { animation: none; } }
 @media print { .chat-fab, .chat-popup, .chat-peek { display: none !important; } }
+
+/* The floating chat button (and its message preview, and the check-in reminder) sit in the bottom-right corner.
+   1. While a card, form or panel is open they step aside, so they never cover its buttons (e.g. the shipment card's
+      Update status / WhatsApp row). They come back when it closes.
+   2. A page's own scrolling area ends with room for the button, so the last row can always scroll clear of it. */
+.chat-fab, .chat-peek, #checkinPop { transition: opacity .18s ease, transform .18s ease; }
+body:has(.ui-modal.open, .sx-modal.open, #helpPanel, #guideBubble) :is(.chat-fab, .chat-peek, #checkinPop) {
+    opacity: 0; transform: scale(.85); pointer-events: none;
+}
+main > .overflow-y-auto { padding-bottom: 6.5rem !important; }
+/* Shipment card on a phone: the small buttons on one line (sliding sideways if there are many), and "Update status"
+   as a big full-width button underneath — nothing is cut off at the edge. */
+@media (max-width: 640px) {
+    .sx-foot { flex-wrap: wrap; }
+    .sx-foot > div:first-child { flex: 1 1 100%; overflow-x: auto; scrollbar-width: none; }
+    .sx-foot > div:first-child::-webkit-scrollbar { display: none; }
+    .sx-foot .fab-primary { flex: 1 1 100%; justify-content: center; }
+    .sx-foot .fab.fab-primary .fab-label { max-width: 170px; opacity: 1; margin-left: 8px; }
+}
