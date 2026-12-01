@@ -43,7 +43,7 @@ export const PURPOSE: Partial<Record<PageFile, string>> = {
     'customers.html': 'Every customer: details, past shipments, money owed and loyalty points.',
     'crm.html': 'Message customers on WhatsApp and follow up leads.',
     'accounts.html': 'Pick a group below: customer money, our spending, cash, prices & stock, bookkeeping.',
-    'warehouse.html': 'Packing materials: stock, prices to branches, and branch requests.',
+    'warehouse.html': 'Cargo: shipments in the warehouse and receiving. Materials: packing stock, prices and branch requests.',
     'attendance.html': 'Check in and out, see your days, ask for leave.',
     'create-user.html': 'Add staff, give them a branch and a role, reset access.',
     'branches.html': 'Branches and offices: address, phone, currency, codes.',

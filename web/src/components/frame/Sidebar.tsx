@@ -2,13 +2,14 @@
 // hint under each item. Groups fold open / closed (remembered; Settings starts folded); the group of the current page
 // always opens. Sign out stays pinned at the bottom.
 import { useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { type NavIconName } from '../../lib/icons';
 import { session } from '../../lib/session';
 import type { PageFile } from '../../lib/pages';
 import { PageLink } from '../PageLink';
 import { NavIcon } from '../Icon';
 
-type Item = [label: string, page: PageFile, icon: NavIconName, show: boolean, hint?: string];
+type Item = [label: string, page: PageFile, icon: NavIconName, show: boolean, hint?: string, search?: string];
 type Group = { id: string; label?: string; items: Item[]; folded?: boolean };
 
 function groups(): Group[] {
@@ -39,8 +40,11 @@ function groups(): Group[] {
             ['Accounts', 'accounts.html', 'cash', role !== 'staff', 'invoices · cash · costs'],
             ['Suppliers & agents', 'suppliers.html', 'handshake', role !== 'staff', 'who we pay'],
             ['Main Office', 'main-office.html', 'wallet', isMainOffice, 'approve and pay'],
-            ['Warehouse', 'warehouse.html', 'warehouse', isWarehouse || isAdmin, 'packing stock'],
             ['Reports', 'reports.html', 'chartLine', isAdmin, 'charts and exports']
+        ] },
+        { id: 'wh', label: 'Warehouse', items: [
+            ['Cargo', 'warehouse.html', 'ship', isWarehouse || isAdmin, 'shipments here · receive', '?tab=cargo'],
+            ['Materials', 'warehouse.html', 'warehouse', isWarehouse || isAdmin, 'requests · stock · purchases', '?tab=requests']
         ] },
         { id: 'team', label: 'Team', items: [
             ['Attendance', 'attendance.html', 'clock', true, 'check in · leave'],
@@ -62,6 +66,7 @@ function readFolded(): Record<string, boolean> {
 }
 
 export function Sidebar({ current }: { current: PageFile | undefined }) {
+    const loc = useLocation();   // ?tab= decides which Warehouse item (Cargo / Materials) is lit
     // remembered folds; the group of the current page starts open, and any group can then be folded or opened
     const folded = useRef(readFolded());
     const [openMap, setOpenMap] = useState<Record<string, boolean>>(() =>
@@ -87,10 +92,11 @@ export function Sidebar({ current }: { current: PageFile | undefined }) {
         const l = document.createElement('link'); l.rel = 'prefetch'; l.href = a.href; document.head.appendChild(l);
     };
 
-    const item = ([label, page, icon, , hint]: Item) => {
-        const on = current === page;
+    const item = ([label, page, icon, , hint, search]: Item) => {
+        // two menu items on one page (Warehouse → Cargo / Materials): the one matching the page's ?tab= is lit
+        const on = current === page && (!search || (new URLSearchParams(loc.search).get('tab') === 'cargo') === search.includes('cargo'));
         return (
-            <PageLink key={page} page={page} aria-current={on ? 'page' : undefined} title={hint ? `${label} — ${hint}` : label}
+            <PageLink key={page + (search || '')} page={page} search={search || ''} aria-current={on ? 'page' : undefined} title={hint ? `${label} — ${hint}` : label}
                 className={`nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[13px] transition-colors ${on ? 'bg-[#111827] text-white font-semibold shadow-sm' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50 font-medium'}`}>
                 {navSvg(icon, on ? 'text-[#E86D58]' : '')}
                 <span className="truncate">{label}</span>

@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import { Modal } from './Modal';
 import { Icon } from './Icon';
-import { COLUMNS, PRESETS, SEPARATORS, allColumns, cell, customCombos, download, labelOf, newCombo, saveColumns, savedColumns, setCustomCombos, toCsv } from '../lib/manifestColumns';
+import { COLUMNS, PRESETS, SEPARATORS, allColumns, cell, customCombos, download, labelOf, newCombo, saveColumns, savedColumns, setCustomCombos, setHeadings, toCsv } from '../lib/manifestColumns';
+import { code39Svg } from '../lib/barcode';
 import { toast } from '../lib/toast';
 
 const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
@@ -40,11 +41,14 @@ export function ManifestExport({ open, onClose, title, fileName, meta = [], rows
         w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>
             body{font-family:Arial,sans-serif;margin:24px;color:#111;font-size:11px}h1{font-size:17px;margin:0 0 4px}.meta{display:flex;flex-wrap:wrap;gap:6px 22px;margin:10px 0 14px}
             .meta b{display:block;font-size:9px;color:#666;text-transform:uppercase}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:5px;text-align:left;vertical-align:top}
-            th{background:#f3f3f3;font-size:10px}@page{size:landscape;margin:12mm}</style></head><body>
+            th{background:${keys.includes('barcode') ? '#FFF200' : '#f3f3f3'};font-size:10px;text-align:center}td.bc{text-align:center;vertical-align:middle;white-space:nowrap}td.bc svg{height:46px;width:auto}
+            tr{page-break-inside:avoid}@page{size:landscape;margin:12mm}</style></head><body>
             <h1>${esc(title)}</h1><div style="color:#666">Al-Farha Cargo · printed ${esc(new Date().toLocaleString())} · ${rows.length} shipment(s)</div>
             <div class="meta">${meta.filter(([, v]) => v).map(([k, v]) => `<div><b>${esc(k)}</b>${esc(v)}</div>`).join('')}</div>
             <table><thead><tr><th>#</th>${keys.map(k => `<th>${esc(labelOf(k))}</th>`).join('')}</tr></thead>
-            <tbody>${rows.map((r, i) => `<tr><td>${i + 1}</td>${keys.map(k => `<td>${esc(cell(r, k)).replace(/\n/g, '<br>')}</td>`).join('')}</tr>`).join('')}</tbody></table></body></html>`);
+            <tbody>${rows.map((r, i) => `<tr><td>${i + 1}</td>${keys.map(k => k === 'barcode'
+                ? `<td class="bc">${code39Svg(r.awb)}</td>`   // a real, scannable Code 39 barcode of the AWB
+                : `<td>${esc(cell(r, k)).replace(/\n/g, '<br>')}</td>`).join('')}</tr>`).join('')}</tbody></table></body></html>`);
         w.document.close();
         w.onload = () => setTimeout(() => w.print(), 300);
     }
@@ -56,7 +60,7 @@ export function ManifestExport({ open, onClose, title, fileName, meta = [], rows
         </div>
         <div className="flex flex-wrap items-center gap-2 py-3">
             <span className="text-[11px] font-extrabold text-gray-400 uppercase tracking-wider mr-1">Start from</span>
-            {PRESETS.map(([name, k]) => <button key={name} type="button" className="btn btn-light btn-sm" onClick={() => setKeys(k)}>{name}</button>)}
+            {PRESETS.map(([name, k, h]) => <button key={name} type="button" data-preset={name} className={`btn btn-sm ${h ? 'btn-dark' : 'btn-light'}`} onClick={() => { setHeadings(h); setKeys(k); }}>{name}</button>)}
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <section>

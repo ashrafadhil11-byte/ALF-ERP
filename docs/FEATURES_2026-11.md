@@ -204,6 +204,15 @@
   own permissions; each question is in the Activity log. Sign-in: OAuth 2.1 + PKCE (api/_routes/oauth.js), keys stored
   as hashes, access 1 h, refresh 60 days.
 
+## Warehouse menu · cargo manifest preset with real barcodes
+- **Menu → Warehouse** is its own group: **Cargo** (shipments in the warehouse, Inbound receiving) and **Materials**
+  (requests, stock & prices, purchases).
+- **Manifest export → "Cargo manifest"** preset, like the sample sheet: Box. No. · Invoice (AWB) · BARCODE · No. of Pkgs ·
+  Consignee Name & Address (name, address, city, PIN, state, phones in one cell) · Description of Goods (packing-list
+  items, else contents, + box weights "(49+37.9=86.9)") · Kgs · Invoice value $ · Shipper · Date (15-Oct) · Dest Port
+  (SEA / AIR from the booking, else the load type). Print: yellow header and **real Code 39 barcodes** (scannable —
+  checked with the ERP's own scanner). Excel: the barcode cell holds *AWB* (shows as a barcode with a Code 39 font).
+
 ## Needs setting once
 - **CRON_SECRET** in Vercel → Settings → Environment Variables (Production): any long random text. Vercel then signs its
   scheduled calls; without it the 8 pm summary save and the nightly backup do not run (the pages still work).

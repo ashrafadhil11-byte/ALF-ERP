@@ -250,7 +250,7 @@ export function Consolidation() {
         const c = detail.consolidation;
         setExp({ title: `${KIND_NAME[c.kind] || 'MAWB'} manifest — ${c.mawb}`, fileName: `manifest-${String(c.mawb).replace(/[^A-Za-z0-9-]+/g, '_')}`,
             meta: [['Carrier', c.carrier], [c.kind === 'container' ? 'Vessel' : 'Flight', c.flight_no || c.vessel], ['Departure', c.departure_date], ['Destination', c.dest_country], ['Origin branch', c.origin_branch]],
-            rows: detail.items.map((i: any) => ({ ...i, pieces: i.boxes_in ? i.in_pieces : i.pieces, weight: i.in_weight || i.weight })) });
+            rows: detail.items.map((i: any) => ({ ...i, load_kind: c.kind, pieces: i.boxes_in ? i.in_pieces : i.pieces, weight: i.in_weight || i.weight })) });
     };
     async function exportTransfer(id: number | string) {
         try {

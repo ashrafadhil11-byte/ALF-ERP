@@ -82,7 +82,7 @@ export default async function handler(req, res) {
             if (q.id) {
                 const c = await load(q.id);
                 const [items, costs, alloc, shares, names] = await Promise.all([
-                    get(`consolidation_items?consolidation_id=eq.${enc(q.id)}&select=added_at,pieces,bookings(id,awb,shipper,consignee,dest_city,dest_country,pieces,weight,chargeable_weight,current_status,current_status_code,branch_code,shipper_phone,shipper_id_no,consignee_phone,receiver_whatsapp,consignee_address,receiver_parts,origin_city,package_type,contents,declared_value,booked_at,booking_pieces(piece_no,weight,l,w,h,status))&order=added_at.asc`),
+                    get(`consolidation_items?consolidation_id=eq.${enc(q.id)}&select=added_at,pieces,bookings(id,awb,shipper,consignee,dest_city,dest_country,pieces,weight,chargeable_weight,current_status,current_status_code,branch_code,shipper_phone,shipper_id_no,consignee_phone,receiver_whatsapp,consignee_address,receiver_parts,origin_city,package_type,contents,declared_value,booked_at,cargo_type_code,booking_pieces(piece_no,weight,l,w,h,status))&order=added_at.asc`),
                     get(`cost_bills?consolidation_id=eq.${enc(q.id)}&status=neq.void&select=id,bill_no,branch_code,cost_type,description,currency,amount,paid,status,bill_ref,bill_date,split,suppliers(name),cost_bill_shares(branch_code,amount)&order=id`),
                     fetch(`${rest}/rpc/consolidation_allocation`, { method: 'POST', headers: serviceHeaders(), body: JSON.stringify({ p_id: Number(q.id) }) }).then(r => r.ok ? r.json() : []),
                     // how a bill on this consolidation is shared between the branches that booked its shipments

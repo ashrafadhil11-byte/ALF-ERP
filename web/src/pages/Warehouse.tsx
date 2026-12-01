@@ -10,6 +10,7 @@ import { api, ApiError } from '../lib/api';
 import { toast } from '../lib/toast';
 import { WarehouseInbound } from '../components/WarehouseInbound';
 import './warehouse.css';
+import { useSearchParams } from 'react-router-dom';
 
 const THREE = ['OMR', 'BHD', 'KWD'];
 const KEY = 'alf_wh_token';
@@ -51,7 +52,10 @@ export function Warehouse() {
     const [whPick, setWhPick] = useState('');   // super admin: which warehouse to open
     const gCur = useRef<HTMLInputElement>(null), gPin = useRef<HTMLInputElement>(null);
 
-    const [tab, setTab] = useState<Tab>('requests');
+    // the menu has two parts: Warehouse → Cargo (?tab=cargo) and Warehouse → Materials (requests, stock, purchases)
+    const [params, setParams] = useSearchParams();
+    const section: 'cargo' | 'materials' = params.get('tab') === 'cargo' ? 'cargo' : 'materials';
+    const [tab, setTab] = useState<Tab>(() => section === 'cargo' ? 'cargo' : (['stock', 'purchases'].includes(params.get('tab') || '') ? params.get('tab') as Tab : 'requests'));
     const [view, setView] = useState<{ tab: Tab; d: any; n: number } | null>(null);
     const [paneErr, setPaneErr] = useState<string | null>(null);
     const [reqCount, setReqCount] = useState('');
@@ -149,7 +153,12 @@ export function Warehouse() {
             if ((e as ApiError).status !== 423) { setPaneErr((e as Error).message); setView(v => ({ tab: t, d: null, n: (v?.n || 0) + 1 })); }
         }
     }
-    const pick = (t: Tab) => { setTab(t); show(t); };
+    const pick = (t: Tab) => { setTab(t); show(t); setParams({ tab: t }, { replace: true }); };
+    // menu click to the other part: switch to its first tab
+    useEffect(() => {
+        if (section === 'cargo' && tab !== 'cargo') { setTab('cargo'); if (phase === 'work') show('cargo'); }
+        if (section === 'materials' && tab === 'cargo') { setTab('requests'); if (phase === 'work') show('requests'); }
+    }, [section]);   // eslint-disable-line react-hooks/exhaustive-deps
 
     // ---------- send a request ----------
     const [sending, setSending] = useState<any>(null);
@@ -438,10 +447,13 @@ export function Warehouse() {
 
                 <div id="work" className={working ? '' : 'hidden'}>
                     <div className="flex flex-wrap gap-1 bg-[#F8F8FA] p-1 rounded-full self-start w-fit mb-5" role="tablist">
-                        <button type="button" className="opt px-4 py-2 rounded-full text-[11px] font-extrabold" data-tab="requests" aria-pressed={tab === 'requests'} onClick={() => pick('requests')}>Requests <span id="reqCount">{reqCount}</span></button>
-                        <button type="button" className="opt px-4 py-2 rounded-full text-[11px] font-extrabold" data-tab="cargo" aria-pressed={tab === 'cargo'} onClick={() => pick('cargo')}>Cargo</button>
-                        <button type="button" className="opt px-4 py-2 rounded-full text-[11px] font-extrabold" data-tab="stock" aria-pressed={tab === 'stock'} onClick={() => pick('stock')}>Packing materials</button>
-                        <button type="button" className="opt px-4 py-2 rounded-full text-[11px] font-extrabold" data-tab="purchases" aria-pressed={tab === 'purchases'} onClick={() => pick('purchases')}>Purchases</button>
+                        {section === 'cargo'
+                            ? <button type="button" className="opt px-4 py-2 rounded-full text-[11px] font-extrabold" data-tab="cargo" aria-pressed={tab === 'cargo'} onClick={() => pick('cargo')}>Cargo &amp; inbound</button>
+                            : <>
+                                <button type="button" className="opt px-4 py-2 rounded-full text-[11px] font-extrabold" data-tab="requests" aria-pressed={tab === 'requests'} onClick={() => pick('requests')}>Requests <span id="reqCount">{reqCount}</span></button>
+                                <button type="button" className="opt px-4 py-2 rounded-full text-[11px] font-extrabold" data-tab="stock" aria-pressed={tab === 'stock'} onClick={() => pick('stock')}>Stock &amp; prices</button>
+                                <button type="button" className="opt px-4 py-2 rounded-full text-[11px] font-extrabold" data-tab="purchases" aria-pressed={tab === 'purchases'} onClick={() => pick('purchases')}>Purchases</button>
+                            </>}
                     </div>
                     <div id="pane" key={view?.n || 0} className="ui-fade">{pane}</div>
                 </div>
