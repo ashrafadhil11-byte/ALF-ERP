@@ -5,6 +5,7 @@
 //          dockets?: { AWB: 'docket' } (each shipment its own docket / LR), to_branch?, mawb?, driver?, pieces?: { AWB: [1,2] } }
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { cleanOrderNo } from '../_lib/booking-map.js';
+import { customerUpdates } from '../_lib/customerEmail.js';
 
 const MAX_AWBS = 200;
 const CAN_GO_BACK = ['super_admin', 'head_office', 'branch_manager'];
@@ -105,7 +106,7 @@ export default async function handler(req, res) {
             if (!rp.ok) return res.status(400).json({ error: `${a}: ${po.message || 'Status update failed.'}` });
         }
         const whole = awbs.filter(a => !partial.includes(a));
-        if (!whole.length) return res.status(200).json({ success: true, updated: partial.length, status: status.label });
+        if (!whole.length) { await customerUpdates(partial); return res.status(200).json({ success: true, updated: partial.length, status: status.label }); }
         const r = await fetch(`${rest}/rpc/set_status`, {
             method: 'POST',
             headers: serviceHeaders(),
@@ -140,6 +141,7 @@ export default async function handler(req, res) {
         };
         if (status.requires.includes('agent_docket') || b.fwd_agent || b.fwd_docket) await saveAgent('fwd_agent', 'fwd_docket');
         if (status.requires.includes('delivery_docket') || b.delivery_agent || b.delivery_docket) await saveAgent('delivery_agent', 'delivery_docket');
+        await customerUpdates(awbs);   // email the customer when this is one of the chosen updates (never fails the save)
         return res.status(200).json({ success: true, updated: out + partial.length, status: status.label });
     } catch (e) {
         if (e instanceof UserError) return res.status(400).json({ error: e.message });

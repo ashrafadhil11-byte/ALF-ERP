@@ -210,7 +210,7 @@ function CostBody({ d, branchSel }: { d: any; branchSel: ReactNode }) {
         {field('cFor', 'For', <select id="cFor" className="field" value={forC} onChange={e => setForC(e.target.value)}><option value="">{'One shipment (enter AWB) …'}</option>{d.consolidations.map((c: any) => <option key={c.id} value={c.id}>{`${c.kind.toUpperCase()} ${c.mawb}${c.closed ? ' (closed)' : ''}`}</option>)}</select>)}
         <div id="cAwbWrap" className={forC ? 'hidden' : ''}>{field('cAwb', 'Shipment AWB', <input id="cAwb" className="field font-mono uppercase" />)}</div>
         {field('cType', 'Cost', <select id="cType" className="field"><option value="freight">Freight (airline / shipping line)</option><option value="customs">{'Customs & clearance'}</option><option value="trucking">Trucking / transport</option><option value="handling">Handling / terminal</option><option value="other">Other</option></select>)}
-        {field('cParty', 'Agent / supplier', <select id="cParty" className="field"><option value="">— none —</option>{d.parties.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>)}
+        {field('cParty', 'Agent', <select id="cParty" className="field"><option value="">— none —</option>{d.parties.filter((p: any) => p.kind !== 'supplier').map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>)}
         {field('cAmt', req('Amount'), <input id="cAmt" type="number" min="0" step="0.001" className="field" required />)}
         {field('cPay', 'Paid by', <select id="cPay" className="field"><option value="credit">On credit (pay later)</option><option value="bank">Bank</option><option value="cash">Cash</option><option value="card">Card</option></select>)}
         {field('cRef', 'Their bill no.', <input id="cRef" className="field" />)}{field('cDate2', 'Date', <input id="cDate2" type="date" className="field" defaultValue={iso(new Date())} />)}
@@ -584,7 +584,7 @@ function AccountsPage({ only }: { only?: string }) {
         const d = await ensureMaterials();
         form('New purchase', `Into ${curBranch()} · ${d.currency}. Counted items go to stock; consumables and other items are expensed.`, <>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {field('puSup', 'Supplier', <select id="puSup" className="field"><option value="">— Cash purchase / no supplier —</option>{d.suppliers.filter((s: any) => s.active).map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>)}
+                {field('puSup', 'Supplier', <select id="puSup" className="field"><option value="">— Cash purchase / no supplier —</option>{d.suppliers.filter((s: any) => s.active && s.kind !== 'agent').map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>)}
                 {field('puPay', 'Paid by', <select id="puPay" className="field"><option value="cash">Cash</option><option value="card">Card</option><option value="bank">Bank</option><option value="credit">Supplier credit (pay later)</option></select>)}
                 {field('puBill', 'Supplier bill no.', <input id="puBill" className="field" />)}{field('puDate', 'Date', <input id="puDate" type="date" className="field" defaultValue={iso(new Date())} />)}</div>
             <p className="sd-label mt-5 mb-2">Items</p><PurchaseLines d={d} /></>,

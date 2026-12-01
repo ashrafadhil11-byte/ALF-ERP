@@ -5,6 +5,11 @@ import { AppFrame } from '../components/frame/AppFrame';
 import { Icon } from '../components/Icon';
 import { session } from '../lib/session';
 import './integrations.css';
+// customer update emails: the updates that can be emailed (plain words) and the ones on by default
+const EMAIL_UPDATES: [string, string][] = [['BOOKED', 'Booked'], ['PICKED_UP', 'Picked up'], ['DEPARTED_ORIGIN', 'Left Oman (departed)'],
+    ['IMPORT_CUSTOMS', 'In customs (arrived, clearing)'], ['CUSTOMS_HOLD', 'Held at customs'], ['ASSIGNED_DELIVERY_AGENT', 'With delivery partner'],
+    ['OUT_FOR_DELIVERY', 'Out for delivery'], ['READY_FOR_COLLECTION', 'Ready for collection'], ['DELIVERED', 'Delivered']];
+const EMAIL_DEFAULT = 'BOOKED,IMPORT_CUSTOMS,OUT_FOR_DELIVERY,DELIVERED';
 
 type Adapter = { id: string; label: string; ready?: boolean; testInput?: string; configFields?: string[]; secretFields?: string[] };
 type Integration = { id: string; name: string; kind: string; adapter: string; base_url?: string; active: boolean; config?: Record<string, string>;
@@ -121,7 +126,14 @@ export function Integrations() {
                         </div>
                         <label className="block"><span className="text-xs font-bold text-gray-600">Base URL</span><input id="fUrl" type="url" className="field mt-1" placeholder="https://api.example.com" value={form.base_url} onChange={e => setForm({ ...form, base_url: e.target.value })} /></label>
                         <div id="configFields" className="space-y-3">
-                            {(fad.configFields || []).map(k => (
+                            {(fad.configFields || []).map(k => k === 'send_on' ? (() => {
+                                const on = (form.config[k] ?? EMAIL_DEFAULT).split(/[\s,]+/).filter(c => c && c !== 'NONE');
+                                const flip = (code: string) => setForm({ ...form, config: { ...form.config, [k]: (on.includes(code) ? on.filter(c => c !== code) : [...on, code]).join(',') || 'NONE' } });   // none ticked = send nothing
+                                return <fieldset key={k} className="bg-[#F8F8FA] rounded-2xl p-4 border border-gray-100"><legend className="text-xs font-bold text-gray-600 px-1">Email the customer when the shipment is…</legend>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 mt-1">{EMAIL_UPDATES.map(([code, l]) => <label key={code} className="flex items-center gap-2 text-xs font-semibold text-gray-700">
+                                        <input type="checkbox" className="w-4 h-4" data-send-on={code} checked={on.includes(code)} onChange={() => flip(code)} />{l}</label>)}</div>
+                                    <p className="text-[11px] text-gray-400 mt-2">Each one is emailed once per shipment, to the sender's email.</p></fieldset>;
+                            })() : (
                                 <label key={k} className="block"><span className="text-xs font-bold text-gray-600">{label(k)}</span>
                                     <input data-config={k} className="field mt-1" value={form.config[k] || ''} onChange={e => setForm({ ...form, config: { ...form.config, [k]: e.target.value } })} /></label>
                             ))}

@@ -41,7 +41,7 @@ export function Booking() {
     const [intake, setIntake] = useState('drop_off');
     const [, bump] = useState(0);
     const rerender = () => bump(n => n + 1);
-    const [v, setV] = useState({ packageType: 'Parcel', senderName: '', senderId: '', rcvName: '', house: '', street: '', landmark: '', pin: '', po: '', contents: '', declared: '', payment: 'cash', payStatus: 'unpaid', paidAmount: '', notes: '' });
+    const [v, setV] = useState({ packageType: 'Parcel', senderName: '', senderId: '', senderEmail: '', rcvName: '', house: '', street: '', landmark: '', pin: '', po: '', contents: '', declared: '', payment: 'cash', payStatus: 'unpaid', paidAmount: '', notes: '' });
     const set = (k: keyof typeof v) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setV(x => ({ ...x, [k]: e.target.value }));
     const boxKey = useRef(1);
     const [boxes, setBoxes] = useState<Box[]>([{ k: 0, commodity: 'GEN', weight: '', l: '', w: '', h: '' }]);
@@ -225,7 +225,7 @@ export function Booking() {
         try { d = await api(`/api/customers?lookup=${kind}&value=${encodeURIComponent(value)}`); } catch { return; }
         if (!d.customer) { if (kind === 'phone') setCustomer(null); return; }
         const c = d.customer;
-        setV(x => ({ ...x, senderName: x.senderName.trim() ? x.senderName : c.name || '', senderId: !x.senderId.trim() && c.civil_id ? c.civil_id : x.senderId }));
+        setV(x => ({ ...x, senderName: x.senderName.trim() ? x.senderName : c.name || '', senderId: !x.senderId.trim() && c.civil_id ? c.civil_id : x.senderId, senderEmail: x.senderEmail.trim() ? x.senderEmail : c.email || '' }));
         if (kind === 'civil' && !senderPh.current?.value && c.phone) senderPh.current?.setValue(c.phone);
         setCustomer(c); setContacts(d.contacts || []);
         if (c.blocked) toast(false, `${c.name} is marked as blocked — check with a manager.`);
@@ -270,7 +270,7 @@ export function Booking() {
         const address = [v.house, v.street, v.landmark, v.po, city, stateBox.current?.text || '', v.pin].map(x => x.trim()).filter(Boolean).join(', ');
         const amount = charges.current.length ? total().toFixed(3) : '';
         const fields = {
-            shipper: v.senderName, shipper_phone: senderPh.current!.value, shipper_id_no: v.senderId,
+            shipper: v.senderName, shipper_phone: senderPh.current!.value, shipper_id_no: v.senderId, shipper_email: v.senderEmail.trim() || undefined,
             consignee: v.rcvName, consignee_phone: rcvPh.current!.value, receiver_whatsapp: waPh.current!.value || rcvPh.current!.value,
             consignee_address: address, dest_city: city, dest_country: c!.n, dest_country_code: c!.c,
             origin_city: b.location || '', origin_country: b.country || '',
@@ -420,6 +420,7 @@ export function Booking() {
                                 </div>
                                 <div><label className="ui-label" htmlFor="senderName">Full name <span className="req">*</span></label><input id="senderName" className="field" placeholder="As on ID" value={v.senderName} onChange={set('senderName')} /></div>
                                 <div><label className="ui-label" htmlFor="senderId">Civil ID / passport</label><input id="senderId" className="field" placeholder="Optional" value={v.senderId} onChange={set('senderId')} onBlur={() => lookupCustomer('civil')} /></div>
+                                <div><label className="ui-label" htmlFor="senderEmail">Email <span className="text-gray-400 font-medium normal-case">— for shipment update emails</span></label><input id="senderEmail" type="email" inputMode="email" autoComplete="off" className="field" placeholder="Optional, e.g. name@gmail.com" value={v.senderEmail} onChange={set('senderEmail')} /></div>
                             </div>
                             <div id="custBox" className={customer ? '' : 'hidden'}>
                                 {customer && (() => {

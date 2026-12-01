@@ -12,6 +12,8 @@ import { autoInvoice, bookingMoney, bookingPayment } from '../_lib/accounts.js';
 import { callApi, loadIntegration } from '../_lib/integrations/http.js';
 import CONNECTORS, { alfarhaPayment } from '../_lib/integrations/connectors.js';
 import { cleanOrderNo, cleanFields } from '../_lib/booking-map.js';
+import { customerUpdates } from '../_lib/customerEmail.js';
+import { validEmail } from '../_lib/customerEmail.js';
 
 const MAX_IMPORT = 10;   // Al-Farha calls per request (time limit)
 const MAX_CSV = 100;     // rows per CSV request
@@ -193,6 +195,8 @@ export default async function handler(req, res) {
                 try { await bookingPayment({ booking: { ...fields, awb: out.awb || awb }, branch, userName, amount: body.paid_amount, method }); }
                 catch (e) { payment_error = e.message; }
             }
+            await saveSenderEmail(out.awb || awb, body.shipper_email);
+            await customerUpdates([out.awb || awb]);   // "booked" email when switched on
             return res.status(200).json({ ...out, invoice: acc.invoice || null, invoice_error: acc.error || null, payment_error, money: await bookingMoney(out.awb || awb).catch(() => null) });
         }
 
@@ -298,4 +302,16 @@ export default async function handler(req, res) {
         if (e instanceof UserError) return res.status(e.status).json({ error: e.message });
         return res.status(500).json({ error: 'Internal server error.' });
     }
+}
+
+/** the sender's email (for update emails): on the shipment, and on the customer when they have none or a new one */
+async function saveSenderEmail(awb, email) {
+    const e = String(email || '').trim().toLowerCase();
+    if (!awb || !validEmail(e)) return;
+    const rest = `${process.env.SUPABASE_URL}/rest/v1`;
+    try {
+        const r = await fetch(`${rest}/bookings?awb=eq.${encodeURIComponent(awb)}&select=customer_id`, { method: 'PATCH', headers: { ...serviceHeaders(), Prefer: 'return=representation' }, body: JSON.stringify({ shipper_email: e }) });
+        const cid = (r.ok ? await r.json() : [])[0]?.customer_id;
+        if (cid) await fetch(`${rest}/customers?id=eq.${cid}`, { method: 'PATCH', headers: { ...serviceHeaders(), Prefer: 'return=minimal' }, body: JSON.stringify({ email: e }) });
+    } catch (err) { console.error('[bookings] sender email:', err.message); }
 }

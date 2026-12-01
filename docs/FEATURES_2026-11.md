@@ -170,6 +170,16 @@
 - English: Plus Jakarta Sans (as before). Malayalam: Noto Sans Malayalam · Hindi: Noto Sans Devanagari · Arabic: IBM Plex
   Sans Arabic — each loads only when its letters are on screen. AWB and other codes: JetBrains Mono (0 and O differ).
 
+## Customer update emails (migration 036) · suppliers vs agents · Phosphor icons
+- **Emails to the sender** at the updates ticked in Integrations → "Customer emails (Google Apps Script)" — default
+  Booked, In customs, Out for delivery, Delivered; also available: Picked up, Left Oman, Held at customs, With delivery
+  partner, Ready for collection. Each once per shipment, whatever screen changed the status (Update status, Deliveries,
+  carrier sync, booking). Branded email: headline, journey tracker, details, "Track your shipment" button, branch phone.
+  Booking form → Sender → **Email** (filled in for returning customers; saved on the customer). Setup: docs/email/SETUP.md.
+- **Agents vs suppliers in forms:** load costs (Accounts, Loads) list agents only; purchases list suppliers only;
+  Main Office payment lists them in two groups. "Both" appears in both.
+- **Icons:** Phosphor (MIT), duotone in the menu, + popup, Accounts groups and empty lists.
+
 ## Needs setting once
 - **CRON_SECRET** in Vercel → Settings → Environment Variables (Production): any long random text. Vercel then signs its
   scheduled calls; without it the 8 pm summary save and the nightly backup do not run (the pages still work).

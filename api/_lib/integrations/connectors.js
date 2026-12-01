@@ -576,6 +576,31 @@ export default {
     //  AI — the assistant (api/_lib/assistant.js) uses whichever AI integration is active.
     //  Paste the key in Admin → Integrations; nothing works until a key is there.
     // -----------------------------------------------------------------
+    // Customer update emails through a Google Apps Script web app (docs/email/Code.gs) in the company's Google account.
+    // Base URL = the web app's /exec address. send_on = status codes to email (comma separated).
+    email_gas: {
+        label: 'Customer emails (Google Apps Script)',
+        kinds: ['notification'],
+        secrets: { secret: 'EMAIL_GAS_SECRET' },
+        requiredSecrets: ['secret'],
+        config: { from_name: 'Al-Farha Cargo', reply_to: '', site_url: 'https://alf-erp.vercel.app', send_on: 'BOOKED,IMPORT_CUSTOMS,OUT_FOR_DELIVERY,DELIVERED' },
+        testInput: 'email address',
+        endpoints: {
+            send: { method: 'POST', path: '', timeoutMs: 25000,
+                body: ({ params, secrets, config }) => ({ secret: secrets.secret, from_name: config.from_name || 'Al-Farha Cargo', reply_to: config.reply_to || '', messages: params.messages }),
+                isOk: (d) => d && d.ok === true }
+        },
+        async test({ call, input, row }) {
+            const { buildEmail } = await import('../customerEmail.js');
+            const to = String(input.value || '').trim();
+            const m = buildEmail({ awb: '311000045', shipper: 'Test Customer', consignee: 'Fathima S.', origin_city: 'Salalah', dest_city: 'Kochi', dest_country: 'India',
+                pieces: 3, chargeable_weight: 42.5, booked_at: new Date().toISOString() }, 'OUT_FOR_DELIVERY', { site_url: row?.config?.site_url });
+            const d = await call('send', { messages: [{ to, ...m, subject: '[Test] ' + m.subject }] });
+            const r = d.results?.[0];
+            if (r && !r.ok) return { ok: false, message: r.error || 'Not sent.' };
+            return { ok: true, message: `Sample email sent to ${to}${d.quota != null ? ` · ${d.quota} emails left today` : ''}.` };
+        }
+    },
     claude: {
         label: 'Claude (Anthropic) — AI assistant',
         kinds: ['ai'],

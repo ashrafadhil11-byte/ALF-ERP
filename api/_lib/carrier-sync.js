@@ -5,6 +5,7 @@
 import CONNECTORS, { carrierForAgent } from './integrations/connectors.js';
 import { callApi } from './integrations/http.js';
 import { serviceHeaders } from './auth.js';
+import { customerUpdates } from './customerEmail.js';
 
 const CLOSED = ['DELIVERED', 'REVIEW_REQUESTED', 'REVIEWED', 'CANCELLED', 'RETURNED_TO_SHIPPER'];
 const CONCURRENCY = 4;
@@ -54,6 +55,7 @@ export async function runCarrierSync({ awb, branch, limit = 40 } = {}) {
             if (!r.ok) throw new Error(out.message || 'Could not save events');
             if (out.added) summary.updated++;
             summary.moved += out.moved || 0;
+            if (out.moved) await customerUpdates([b.awb]);   // the carrier moved it to a new status: email when it is a chosen one
             perCarrier[carrier] = perCarrier[carrier] || { ok: 0, err: null };
             perCarrier[carrier].ok++;
         } catch (e) {

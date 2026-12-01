@@ -8,6 +8,7 @@
 //   POST { action:'review_sent', awb }   marks "Review Requested" after the WhatsApp / email link was sent
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { cleanOrderNo } from '../_lib/booking-map.js';
+import { customerUpdates } from '../_lib/customerEmail.js';
 
 const enc = encodeURIComponent;
 const MAX_DISPATCH = 100;
@@ -74,6 +75,7 @@ export default async function handler(req, res) {
                 p_agent_name: b.agent_name || null, p_agent_ref: b.agent_ref || null,
                 p_user_id: session.user.id, p_user_name: userName, p_branch: session.branch || 'HQ'
             });
+            await customerUpdates(awbs);   // "out for delivery" email when switched on
             return res.status(200).json({ success: true, dispatched: out });
         }
 
@@ -96,6 +98,7 @@ export default async function handler(req, res) {
                 p_lng: Number.isFinite(+b.lng) && b.lng !== null && b.lng !== '' ? +b.lng : null,
                 p_user_id: session.user.id, p_user_name: userName, p_branch: session.branch || 'HQ'
             });
+            await customerUpdates([awb]);   // "delivered" email when switched on
             return res.status(200).json({ success: true, ...out });
         }
 
