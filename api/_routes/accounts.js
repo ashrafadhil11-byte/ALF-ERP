@@ -12,6 +12,7 @@
 //                | rate_save | rate_delete | account_save | journal, ... }
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { pickCard, priceFor, quoteShipment, cleanLines, PAY_MAP } from '../_lib/accounts.js';
+import { buildDaybook, countDenominations, DENOMINATIONS } from '../_lib/daybook.js';
 
 const enc = encodeURIComponent;
 const FULL = ADMIN_ROLES;                         // super_admin, head_office
@@ -208,7 +209,21 @@ export default async function handler(req, res) {
                 const currencies = [...new Set([br.currency || 'OMR', ...used.map(u => u.currency)])];
                 const days = await Promise.all(currencies.map(async c => ({ currency: c, ...(await rpc('cash_day', { p_branch: b, p_currency: c, p_date: date })) })));
                 const closings = await get(`cash_closings?branch_code=eq.${enc(b)}&select=*&order=close_date.desc,currency&limit=60`);
-                return res.status(200).json({ branch: b, date, days, closings });
+                // the daybook: every money movement of the day, receipts split into cargo / packing materials
+                const entries = await get(`journal_entries?branch_code=eq.${enc(b)}&entry_date=eq.${enc(date)}&source=neq.closing&select=id,currency,source,source_id,memo,created_at,created_by_name,journal_lines(account_code,debit,credit)&order=created_at&limit=2000`);
+                const ids = (src) => [...new Set(entries.filter(e => e.source === src && e.source_id).map(e => e.source_id))];
+                const inList = (a) => a.map(enc).join(',');
+                const pIds = ids('payment'), xIds = ids('expense');
+                const pays = pIds.length ? await get(`payments?id=in.(${inList(pIds)})&select=id,receipt_no,method,customer_name,invoice_id`) : [];
+                const iIds = [...new Set(pays.map(p => p.invoice_id).filter(Boolean))];
+                const [invs, exps] = await Promise.all([
+                    iIds.length ? get(`invoices?id=in.(${inList(iIds)})&select=id,invoice_no,lines`) : [],
+                    xIds.length ? get(`expenses?id=in.(${inList(xIds)})&select=id,expense_no,paid_to,notes,accounts(name)`) : []
+                ]);
+                const byId = (rows, f = r => r) => Object.fromEntries(rows.map(r => [r.id, f(r)]));
+                const refs = { payments: byId(pays), invoices: byId(invs), expenses: byId(exps, x => ({ ...x, account_name: x.accounts?.name || null })) };
+                for (const d of days) { d.daybook = buildDaybook(d, entries.filter(e => e.currency === d.currency), refs); d.notes_coins = DENOMINATIONS[String(d.currency).toUpperCase()] || null; }
+                return res.status(200).json({ branch: b, branch_name: br.branch_name || b, date, days, closings });
             }
             if (view === 'rates' || view === 'pricing') {
                 const [cards, dests, cargo, packages, charges, commodities] = await Promise.all([
@@ -397,7 +412,9 @@ export default async function handler(req, res) {
                 return res.status(200).json({ success: true });
             }
             case 'cash_close': {
-                const out = await rpc('cash_close', { p_branch: writeBranch(b.branch), p_currency: b.currency, p_date: b.date || today(), p_counted: num(b.counted), p_notes: b.notes || null, p_user_name: userName });
+                // notes and coins counted: the total of the count is the counted cash
+                const den = countDenominations(b.currency, b.denominations);
+                const out = await rpc('cash_close', { p_branch: writeBranch(b.branch), p_currency: b.currency, p_date: b.date || today(), p_counted: den ? den.total : num(b.counted), p_notes: b.notes || null, p_user_name: userName, p_denominations: den ? den.counts : null });
                 return res.status(200).json({ success: true, ...out });
             }
             case 'rate_save': {

@@ -19,6 +19,7 @@ import { markClean } from '../lib/guard';
 import { toast } from '../lib/toast';
 import './accounts.css';
 import { whatsapp } from '../lib/whatsapp';
+import { cashReport } from '../lib/cashReport';
 
 const THREE = ['OMR', 'BHD', 'KWD', 'JOD', 'TND', 'LYD', 'IQD'];
 const money = (cur: string | undefined | null, v: unknown) => `${cur ? cur + ' ' : ''}${(Number(v) || 0).toLocaleString('en', { minimumFractionDigits: THREE.includes(cur || '') ? 3 : 2, maximumFractionDigits: THREE.includes(cur || '') ? 3 : 2 })}`;
@@ -248,6 +249,90 @@ export function Accounts() {
     return <AccountsPage />;
 }
 
+// ---------- Close today's cash: the daybook of one currency, the note / coin count and the close button ----------
+const hhmm = (v?: string | null) => v ? new Date(v).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '';
+type CashClose = (cur: string, counted: string, notes: string, denominations: Record<string, number> | null) => void;
+function CashDay({ c, date, done, split, onClose, onReport }: { c: any; date: string; done: any; split: boolean; onClose: CashClose; onReport: () => void }) {
+    const b = c.daybook || {}, cur = c.currency, r = b.received || {};
+    const notes: number[] = c.notes_coins || [];
+    const [count, setCount] = useState<Record<string, string>>({});
+    const [counted, setCounted] = useState('');
+    const [note, setNote] = useState('');
+    const n = (v: number) => Math.floor(+count[String(v)] || 0);
+    const denTotal = Math.round(notes.reduce((s, v) => s + v * n(v), 0) * 1000) / 1000;
+    const usingDen = notes.some(v => n(v) > 0);
+    const shown = usingDen ? String(denTotal) : counted;
+    const diff = shown === '' ? null : Math.round((+shown - +b.expected) * 1000) / 1000;
+    const row = (label: ReactNode, v: unknown, cls = '', sub = false) => <div className={`flex justify-between ${sub ? 'pl-3 text-[11px]' : ''}`}><span className={sub ? 'text-gray-400' : 'text-gray-500'}>{label}</span><span className={`money ${sub ? '' : 'font-bold'} ${cls}`}>{fmt(cur, v)}</span></div>;
+    const head = (t: string) => <p className="sd-label mt-4 mb-2">{t}</p>;
+    const tbl = (h: [string, string?][], rows: ReactNode[], empty: string) => (
+        <div className="bg-white rounded-2xl border border-gray-100 overflow-hidden"><table className="rtable w-full text-xs">
+            <thead><tr className="text-[10px] text-gray-400 uppercase text-left border-b border-gray-100">{h.map((x, i) => <th key={i} className={`p-2.5 ${i === 0 ? 'pl-4' : ''} font-extrabold ${x[1] === 'right' ? 'text-right' : ''}`}>{x[0]}</th>)}</tr></thead>
+            <tbody className="divide-y divide-gray-100">{rows.length ? rows : <EmptyRow cols={h.length} title={empty} />}</tbody></table></div>);
+    const savedDen = Object.entries(done?.denominations || {}).sort((a, z) => +z[0] - +a[0]);
+    const splitCols: [string, string][] = split ? [['Cargo', 'right'], ['Packing', 'right']] : [];
+    return <section className="bg-[#F8F8FA] rounded-[2rem] p-5 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_340px] gap-5" data-close={cur}>
+        <div className="min-w-0">
+            <div className="flex items-center gap-2"><span className="pill-tag pill-dark">{cur}</span><span className="text-sm font-extrabold">{`Daybook · ${day(date)}`}</span></div>
+            {head(`Receipts (${(b.receipts || []).length})`)}
+            {tbl([['Time'], ['Receipt'], ['Customer'], ['Method'], ...splitCols, ['Amount', 'right']],
+                (b.receipts || []).map((x: any, i: number) => <tr key={i} className={x.method === 'cash' ? '' : 'text-gray-400'}>
+                    <td className="p-2.5 pl-4" data-label="Time">{hhmm(x.at)}</td>
+                    <td className="p-2.5 font-mono" data-label="Receipt">{x.ref}{x.invoice && <span className="block text-[10px] text-gray-400">{x.invoice}</span>}</td>
+                    <td className="p-2.5" data-label="Customer">{x.customer || '—'}{x.by && <span className="block text-[10px] text-gray-400">{`by ${x.by}`}</span>}</td>
+                    <td className="p-2.5" data-label="Method">{METHOD_LABEL[x.method] || x.method}</td>
+                    {split && <><td className="p-2.5 text-right money" data-label="Cargo">{fmt(cur, x.cargo)}</td><td className="p-2.5 text-right money" data-label="Packing">{fmt(cur, x.materials)}</td></>}
+                    <td className={`p-2.5 pr-4 text-right money font-bold ${+x.amount < 0 ? 'text-[#D55C48]' : ''}`} data-label="Amount">{fmt(cur, x.amount)}</td></tr>), 'No receipts this day.')}
+            {head(`Cash paid out (${(b.cash_out || []).length})`)}
+            {tbl([['Time'], ['Type'], ['Ref'], ['Details'], ['Amount', 'right']], (b.cash_out || []).map((x: any, i: number) => <tr key={i}>
+                <td className="p-2.5 pl-4" data-label="Time">{hhmm(x.at)}</td><td className="p-2.5" data-label="Type">{x.label}</td>
+                <td className="p-2.5 font-mono" data-label="Ref">{x.ref || ''}</td>
+                <td className="p-2.5" data-label="Details">{x.detail || ''}{x.by && <span className="block text-[10px] text-gray-400">{`by ${x.by}`}</span>}</td>
+                <td className="p-2.5 pr-4 text-right money font-bold text-[#D55C48]" data-label="Amount">{fmt(cur, x.amount)}</td></tr>), 'No cash paid out this day.')}
+            {(b.other_in || []).length > 0 && <>{head('Other cash in')}
+                {tbl([['Time'], ['Type'], ['Details'], ['Amount', 'right']], b.other_in.map((x: any, i: number) => <tr key={i}>
+                    <td className="p-2.5 pl-4" data-label="Time">{hhmm(x.at)}</td><td className="p-2.5" data-label="Type">{x.label}</td><td className="p-2.5" data-label="Details">{x.detail || ''}</td>
+                    <td className="p-2.5 pr-4 text-right money font-bold text-emerald-600" data-label="Amount">{fmt(cur, x.amount)}</td></tr>), '')}</>}
+        </div>
+        <div className="space-y-3">
+            <div className="bg-white rounded-2xl p-4 text-xs space-y-1.5">
+                {row(`Opening balance${b.last_closed ? ` (count ${day(b.last_closed)})` : ''}`, b.opening)}
+                {row('+ Cash receipts', r.cash?.amount, 'text-emerald-600')}
+                {split && <>{row('Cargo', r.cash?.cargo, '', true)}{row('Packing materials', r.cash?.materials, '', true)}</>}
+                {+b.other_in_total > 0 && row('+ Other cash in', b.other_in_total, 'text-emerald-600')}
+                {row('− Cash paid out', b.cash_out_total, 'text-[#D55C48]')}
+                {Object.entries(b.cash_out_groups || {}).map(([g, v]) => <Fragment key={g}>{row(g, v, '', true)}</Fragment>)}
+                <div className="flex justify-between border-t border-gray-100 pt-1.5"><span className="font-extrabold">Should be in the drawer</span><span className="money font-extrabold">{money(cur, b.expected)}</span></div>
+                {(+r.card?.amount > 0 || +r.bank?.amount > 0) && <div className="border-t border-gray-100 pt-1.5 space-y-1">
+                    <p className="text-[10px] text-gray-400 uppercase font-extrabold">Not in the drawer</p>
+                    {+r.card?.amount > 0 && row('Card', r.card.amount, '', true)}{+r.bank?.amount > 0 && row('Bank transfer', r.bank.amount, '', true)}</div>}
+                {split && +r.all?.amount > 0 && <p className="text-[10px] text-gray-400 pt-1">{`All receipts ${fmt(cur, r.all.amount)} · cargo ${fmt(cur, r.all.cargo)} · packing ${fmt(cur, r.all.materials)}`}</p>}
+            </div>
+            {done ? <div className="bg-white rounded-2xl p-4 text-xs space-y-1.5">
+                <span className={`pill-tag ${+done.difference === 0 ? 'pill-green' : 'pill-amber'}`}>{`Closed by ${done.closed_by_name || ''}`}</span>
+                {row('Counted', done.counted)}
+                <div className="flex justify-between"><span className="text-gray-500">Difference</span><span className={`money font-extrabold ${+done.difference ? 'text-[#D55C48]' : 'text-emerald-600'}`}>{fmt(cur, done.difference)}</span></div>
+                {savedDen.length > 0 && <div className="border-t border-gray-100 pt-1.5">{savedDen.map(([v, k]) => <div key={v} className="flex justify-between text-[11px] text-gray-500"><span>{`${v} × ${k}`}</span><span className="money">{fmt(cur, +v * +(k as number))}</span></div>)}</div>}
+                {done.notes && <p className="text-gray-500">{done.notes}</p>}
+                <button type="button" className="btn btn-light w-full !mt-3" onClick={onReport}><Icon name="message" />WhatsApp report</button>
+            </div>
+            : <form className="bg-white rounded-2xl p-4 space-y-3" onSubmit={e => { e.preventDefault(); onClose(cur, shown, note, usingDen ? Object.fromEntries(notes.filter(v => n(v) > 0).map(v => [String(v), n(v)])) : null); }}>
+                {notes.length > 0 && <><p className="sd-label">Notes and coins</p>
+                    <div className="grid grid-cols-[auto_1fr_auto] gap-x-2 gap-y-1.5 items-center text-xs">{notes.map(v => <Fragment key={v}>
+                        <span className="font-bold money w-14">{String(v)}</span>
+                        <input type="number" min="0" step="1" inputMode="numeric" className="field !py-1.5" aria-label={`${v} count`} value={count[String(v)] || ''} onChange={e => setCount({ ...count, [String(v)]: e.target.value })} />
+                        <span className="money text-gray-500 w-20 text-right">{fmt(cur, v * n(v))}</span></Fragment>)}</div></>}
+                <div className="grid grid-cols-2 gap-2">
+                    <input name="counted" type="number" step="0.001" min="0" className="field" placeholder="Counted" required aria-label="Counted cash" readOnly={usingDen} value={shown} onChange={e => setCounted(e.target.value)} />
+                    <input name="notes" className="field" placeholder="Note (optional)" aria-label="Note" value={note} onChange={e => setNote(e.target.value)} /></div>
+                {diff !== null && <p className={`text-xs font-bold ${diff ? 'text-[#D55C48]' : 'text-emerald-600'}`}>{diff ? `${diff > 0 ? 'Over' : 'Short'} by ${fmt(cur, Math.abs(diff))}` : 'Matches the drawer'}</p>}
+                <button className="btn btn-dark w-full"><Icon name="check" />{`Close ${cur} for ${day(date)}`}</button>
+                <p className="text-[10px] text-gray-400">After closing, the report opens in WhatsApp — tap Send.</p>
+            </form>}
+        </div>
+    </section>;
+}
+
 /** Menu → Suppliers & agents: the same list and forms as before, on a page of its own. */
 export function Suppliers() {
     return <AccountsPage only="parties" />;
@@ -264,6 +349,11 @@ function AccountsPage({ only }: { only?: string }) {
     const cache = useRef<any>({});
     const [view, setView] = useState<{ kind: 'none' } | { kind: 'loading' } | { kind: 'ok'; tab: string; d: any; n: number } | { kind: 'error'; msg: string; n: number; init?: boolean }>({ kind: 'none' });
     const seq = useRef(0);
+    // Close today's cash: cargo / packing shown apart or together, and who gets the WhatsApp report (both remembered here)
+    const [cashSplit, setCashSplitS] = useState(() => { try { return localStorage.getItem('alf_cash_split') !== 'combined'; } catch { return true; } });
+    const [reportTo, setReportToS] = useState(() => { try { return localStorage.getItem('alf_cash_report_to') || ''; } catch { return ''; } });
+    const setCashSplit = (v: boolean) => { setCashSplitS(v); try { localStorage.setItem('alf_cash_split', v ? 'split' : 'combined'); } catch { /* private mode */ } };
+    const setReportTo = (v: string) => { setReportToS(v); try { localStorage.setItem('alf_cash_report_to', v); } catch { /* private mode */ } };
 
     const setRange = (r: string) => {
         const t = iso(new Date());
@@ -697,12 +787,21 @@ function AccountsPage({ only }: { only?: string }) {
         try { await post({ action: 'pay_request_cancel', id: r.id }); toast(true, 'Withdrawn.'); show(); } catch (e) { toast(false, (e as Error).message); }
     };
 
-    const closeCash = async (e: React.FormEvent<HTMLFormElement>, cur: string, date: string) => {
-        e.preventDefault();
-        const f = e.currentTarget, counted = (f.elements.namedItem('counted') as HTMLInputElement).value;
-        if (!await confirm({ title: `Close ${cur} cash for ${day(date)}?`, message: 'Any difference is booked as cash over / short. This cannot be undone.', confirmText: 'Close day' })) return;
-        try { const r = await post({ action: 'cash_close', branch: curBranch(), currency: cur, date, counted, notes: (f.elements.namedItem('notes') as HTMLInputElement).value }); toast(true, +r.difference ? `Closed with a difference of ${fmt(cur, r.difference)}.` : 'Closed — cash matches.'); show(); }
-        catch (err) { toast(false, (err as Error).message); }
+    const sendCashReport = (d: any, cur: string, closing: any) => {
+        const c = d.days.find((x: any) => x.currency === cur);
+        if (!c) return;
+        if (!reportTo.replace(/\D/g, '')) return toast(false, 'Enter the WhatsApp number for the report at the top of this page.');
+        whatsapp(reportTo, cashReport({ branch: d.branch_name || d.branch, date: d.date, currency: cur, daybook: c.daybook, closing, split: cashSplit }));
+    };
+    const closeCash = async (d: any, cur: string, counted: string, notes: string, denominations: Record<string, number> | null) => {
+        if (counted === '') return toast(false, 'Enter the cash you counted.');
+        if (!await confirm({ title: `Close ${cur} cash for ${day(d.date)}?`, message: 'Any difference is booked as cash over / short. This cannot be undone.', confirmText: 'Close day' })) return;
+        try {
+            const r = await post({ action: 'cash_close', branch: curBranch(), currency: cur, date: d.date, counted, notes, denominations });
+            toast(true, +r.difference ? `Closed with a difference of ${fmt(cur, r.difference)}.` : 'Closed — cash matches.');
+            sendCashReport(d, cur, { counted: +counted, difference: r.difference, notes, denominations });
+            show();
+        } catch (err) { toast(false, (err as Error).message); }
     };
 
     // ---------- drawing ----------
@@ -801,22 +900,12 @@ function AccountsPage({ only }: { only?: string }) {
             if (d.none) return emptyBox('Pick a branch in the Branch box above to close its cash.');
             const date = d.date;
             const closed = (c: string) => d.closings.find((x: any) => x.currency === c && x.close_date === date);
-            return <>{toolbar(<><label className="text-xs font-bold text-gray-500" htmlFor="cashDate">Day</label><input id="cashDate" type="date" className="field !py-2 !w-40" defaultValue={date} max={iso(new Date())} onChange={e => setCache('cashDate', e.target.value)} /></>, null)}
-                <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-4 mb-6">{d.days.map((c: any) => {
-                    const done = closed(c.currency);
-                    return <form key={c.currency} className="bg-[#F8F8FA] rounded-[2rem] p-5 space-y-3" data-close={c.currency} onSubmit={e => closeCash(e, c.currency, date)}>
-                        <div className="flex items-center justify-between"><span className="pill-tag pill-dark">{c.currency}</span>{done && <span className={`pill-tag ${+done.difference === 0 ? 'pill-green' : 'pill-amber'}`}>{`Closed by ${done.closed_by_name || ''}`}</span>}</div>
-                        <div className="bg-white rounded-2xl p-4 text-xs space-y-1.5">
-                            <div className="flex justify-between"><span className="text-gray-500">{`Opening (last count${c.last_closed ? ' ' + day(c.last_closed) : ''})`}</span><span className="money font-bold">{fmt(c.currency, c.opening)}</span></div>
-                            <div className="flex justify-between"><span className="text-gray-500">+ Cash received</span><span className="money font-bold text-emerald-600">{fmt(c.currency, c.cash_in)}</span></div>
-                            <div className="flex justify-between"><span className="text-gray-500">− Cash paid out</span><span className="money font-bold text-[#D55C48]">{fmt(c.currency, c.cash_out)}</span></div>
-                            <div className="flex justify-between border-t border-gray-100 pt-1.5"><span className="font-extrabold">Should be in the drawer</span><span className="money font-extrabold">{money(c.currency, c.expected)}</span></div>
-                        </div>
-                        {done ? <p className="text-xs">{'Counted '}<b className="money">{money(c.currency, done.counted)}</b>{' · difference '}<b className={`money ${+done.difference ? 'text-[#D55C48]' : 'text-emerald-600'}`}>{fmt(c.currency, done.difference)}</b>{done.notes ? ` · ${done.notes}` : ''}</p>
-                            : <><div className="grid grid-cols-2 gap-2"><input name="counted" type="number" step="0.001" min="0" className="field" placeholder="Counted" required aria-label="Counted cash" /><input name="notes" className="field" placeholder="Note (optional)" aria-label="Note" /></div>
-                                <button className="btn btn-dark w-full"><Icon name="check" />{`Close ${c.currency} for ${day(date)}`}</button></>}
-                    </form>;
-                })}</div><p className="sd-label mb-2">History</p>
+            return <>{toolbar(<><label className="text-xs font-bold text-gray-500" htmlFor="cashDate">Day</label><input id="cashDate" type="date" className="field !py-2 !w-40" defaultValue={date} max={iso(new Date())} onChange={e => setCache('cashDate', e.target.value)} /></>,
+                <><span className="text-[11px] font-bold text-gray-500 self-center">Cargo &amp; packing</span>
+                    {opts([['split', 'Separate'], ['combined', 'Combined']], 'data-split', cashSplit ? 'split' : 'combined', k => setCashSplit(k === 'split'))}
+                    <input type="tel" className="field !py-2 !w-52" placeholder="Report to — WhatsApp number" aria-label="WhatsApp number for the closing report" value={reportTo} onChange={e => setReportTo(e.target.value)} /></>)}
+                <div className="space-y-4 mb-6">{d.days.map((c: any) => <CashDay key={`${c.currency}-${date}`} c={c} date={date} done={closed(c.currency)} split={cashSplit}
+                    onClose={(cur, counted, notes, den) => closeCash(d, cur, counted, notes, den)} onReport={() => sendCashReport(d, c.currency, closed(c.currency))} />)}</div><p className="sd-label mb-2">History</p>
                 {table([['Date'], ['Currency'], ['Expected', 'right'], ['Counted', 'right'], ['Difference', 'right'], ['By']], d.closings.map((c: any, i: number) => (
                     <tr key={i}><td className="p-3 pl-4" data-label="Date">{day(c.close_date)}</td><td className="p-3" data-label="Currency">{c.currency}</td>
                         <td className="p-3 text-right money" data-label="Expected">{fmt(c.currency, c.expected)}</td><td className="p-3 text-right money" data-label="Counted">{fmt(c.currency, c.counted)}</td>

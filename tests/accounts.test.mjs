@@ -250,3 +250,64 @@ test('accounts: charge saved with cargo / destination / auto; doc slab needs its
     await accounts(req('POST', { body: { action: 'rate_save', branch_code: 'ALFSLL', method: 'doc_slab', slab: { base_kg: '', base_price: '' } } }), r);
     assert.match(r.body.error, /first slab/);
 });
+
+// ---------- Close today's cash: daybook, notes and coins, WhatsApp report ----------
+import { buildDaybook, countDenominations, invoiceSplit } from '../api/_lib/daybook.js';
+import { cashReport } from '../web/src/lib/cashReport.ts';
+
+const L = (a, dr, cr = 0) => ({ account_code: a, debit: dr, credit: cr });
+const DAY = { opening: 15, cash_in: 34.75, cash_out: 8.5, expected: 41.25, last_closed: '2026-11-30' };
+const ENTRIES = [
+    { source: 'payment', source_id: 1, created_at: '2026-12-01T05:10:00Z', journal_lines: [L('1000', 21.6), L('1100', 0, 21.6)] },
+    { source: 'payment', source_id: 2, created_at: '2026-12-01T06:40:00Z', journal_lines: [L('1010', 20), L('1100', 0, 20)] },
+    { source: 'expense', source_id: 7, created_at: '2026-12-01T08:05:00Z', memo: 'EXP-1', journal_lines: [L('5300', 8.5), L('1000', 0, 8.5)] },
+    { source: 'payment', source_id: 3, created_at: '2026-12-01T10:20:00Z', journal_lines: [L('1000', 13.15), L('1100', 0, 13.15)] }];
+const REFS = {
+    payments: { 1: { receipt_no: 'RCT-1', invoice_id: 98 }, 2: { receipt_no: 'RCT-2', invoice_id: 97 }, 3: { receipt_no: 'RCT-3', invoice_id: 101 } },
+    invoices: { 98: { lines: [{ kind: 'freight', amount: 18 }, { kind: 'material', amount: 3.6 }] }, 97: { lines: [{ kind: 'freight', amount: 48 }] }, 101: { lines: [{ kind: 'material', qty: 1, rate: 13.15 }] } },
+    expenses: { 7: { expense_no: 'EXP-1', account_name: 'Fuel', paid_to: 'Shell' } } };
+
+test('daybook: receipts split into cargo and packing, card apart from the drawer, cash out grouped', () => {
+    assert.deepEqual(invoiceSplit({ lines: [] }), { cargo: 1, materials: 0 });
+    const b = buildDaybook(DAY, ENTRIES, REFS);
+    assert.equal(b.receipts.length, 3);
+    assert.deepEqual(b.received.cash, { amount: 34.75, cargo: 18, materials: 16.75, count: 2 });
+    assert.equal(b.received.card.amount, 20);
+    assert.equal(b.cash_out_total, 8.5);
+    assert.deepEqual(b.cash_out_groups, { Expenses: 8.5 });
+    assert.equal(b.cash_out[0].detail, 'Fuel · Shell');
+    assert.equal(b.opening + b.received.cash.amount + b.other_in_total - b.cash_out_total, b.expected);
+});
+
+test('notes and coins: only known notes, whole counts, total to the baisa', () => {
+    assert.deepEqual(countDenominations('OMR', { 20: 2, 1: '1', '0.1': 2, 0.005: 1, 7: 3, 5: -1 }), { counts: { 20: 2, 1: 1, '0.1': 2, '0.005': 1 }, total: 41.205 });
+    assert.equal(countDenominations('OMR', {}), null);
+    assert.equal(countDenominations('XYZ', { 1: 1 }), null);
+});
+
+test('cash_close: the note / coin count is saved and its total is the counted cash', async () => {
+    let sent;
+    fake(MGR, { 'rpc/cash_close': (u, o, b) => { sent = b; return { id: 1, difference: 0 }; }, 'branches?': () => [{ branch_code: 'ALFSLL', currency: 'OMR' }] });
+    const r = res();
+    await accounts(req('POST', { body: { action: 'cash_close', branch: 'ALFSLL', currency: 'OMR', date: '2026-12-01', counted: '999', denominations: { 20: 2, 1: 1, 0.25: 1 } } }), r);
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+    assert.equal(sent.p_counted, 41);
+    assert.deepEqual(sent.p_denominations, { 20: 2, 1: 1 });
+});
+
+test('cash report: separate or combined cargo / packing, counted, difference, notes and coins', () => {
+    const daybook = buildDaybook(DAY, ENTRIES, REFS);
+    const closing = { counted: 41, difference: -0.25, notes: 'short coin', closed_by_name: 'Ali', denominations: { 20: 2, 1: 1 } };
+    const split = cashReport({ branch: 'Salalah HQ', date: '2026-12-01', currency: 'OMR', daybook, closing, split: true });
+    assert.match(split, /Opening balance: 15\.000/);
+    assert.match(split, /Cargo: 18\.000\n {2}Packing materials: 16\.750\n {2}Total: 34\.750/);
+    assert.match(split, /Expenses: 8\.500/);
+    assert.match(split, /\*Should be in the drawer: 41\.250\*/);
+    assert.match(split, /Difference: short 0\.250/);
+    assert.match(split, /Card: 20\.000/);
+    assert.match(split, /20 × 2 = 40\.000/);
+    assert.match(split, /Closed by Ali/);
+    const combined = cashReport({ branch: 'Salalah HQ', date: '2026-12-01', currency: 'OMR', daybook, closing, split: false });
+    assert.doesNotMatch(combined, /Packing materials/);
+    assert.match(combined, /Receipts: 34\.750/);
+});

@@ -1,6 +1,7 @@
 // Local preview: serves ALF-ERP static files + fake /api responses (sample data only). Run: node tests/mock/server.mjs  → http://localhost:5178
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildDaybook, DENOMINATIONS } from '../../api/_lib/daybook.js';
 // The sample data is dated relative to "now". The clock is frozen (same moment as tests/visual/capture.mjs) so
 // screenshots repeat exactly; run with MOCK_NOW=real for a live clock, or MOCK_NOW=<ISO time> for another moment.
 if (process.env.MOCK_NOW !== 'real') {
@@ -448,7 +449,22 @@ http.createServer((req, res) => {
     const cats = [['5000','Carrier / agent charges'],['5300','Fuel & local transport'],['5500','Office & packing supplies'],['5900','Other expenses']].map(([code,name])=>({code,name}));
     if (v === 'expenses') return send({ categories: cats, expenses: [{ id:1, expense_no:'EXP-ALFSLL-000011', expense_date:T(0).slice(0,10), account_code:'5300', accounts:{name:'Fuel & local transport'}, paid_to:'Shell', method:'cash', currency:'OMR', amount:8.5 }, { id:2, expense_no:'EXP-ALFSLL-000010', expense_date:T(2).slice(0,10), account_code:'5000', accounts:{name:'Carrier / agent charges'}, paid_to:'SMSA Express', notes:'MAWB 176-12345675', method:'bank', currency:'OMR', amount:212 }] });
     if (v === 'balances') return send({ customers: [{ customer_name:'Fathima S.', customer_phone:'+968 9555 1212', currency:'OMR', balance:28, overdue:0, invoices:[inv[1]] }, { customer_name:'Subash Tamang', customer_phone:'+968 9777 0001', currency:'OMR', balance:12.5, overdue:12.5, invoices:[inv[2]] }] });
-    if (v === 'cash') return send({ branch: u.searchParams.get('branch'), date: u.searchParams.get('date'), days: [{ currency:'OMR', opening:15, cash_in:34.75, cash_out:8.5, expected:41.25, last_closed:T(1).slice(0,10) }], closings: [{ close_date:T(1).slice(0,10), currency:'OMR', expected:15.2, counted:15, difference:-0.2, closed_by_name:'Ali' }] });
+    if (v === 'cash') {
+      const dt = u.searchParams.get('date'), at = (h, m) => `${dt}T${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:00Z`;
+      const day = { opening:15, cash_in:34.75, cash_out:8.5, expected:41.25, last_closed:T(1).slice(0,10) };
+      const L = (a, dr, cr = 0) => ({ account_code:a, debit:dr, credit:cr });
+      const entries = [
+        { source:'payment', source_id:1, created_at:at(5,10), created_by_name:'Ali', journal_lines:[L('1000',21.6), L('1100',0,21.6)] },
+        { source:'payment', source_id:2, created_at:at(6,40), created_by_name:'Ali', journal_lines:[L('1010',20), L('1100',0,20)] },
+        { source:'expense', source_id:7, created_at:at(8,5), created_by_name:'Ali', memo:'EXP-ALFSLL-000012', journal_lines:[L('5300',8.5), L('1000',0,8.5)] },
+        { source:'payment', source_id:3, created_at:at(10,20), created_by_name:'Ali', journal_lines:[L('1000',13.15), L('1100',0,13.15)] } ];
+      const daybook = buildDaybook(day, entries, {
+        payments: { 1:{ receipt_no:'RCT-ALFSLL-000088', customer_name:'Abdul Rahman', invoice_id:98 }, 2:{ receipt_no:'RCT-ALFSLL-000089', customer_name:'Fathima S.', invoice_id:97 }, 3:{ receipt_no:'RCT-ALFSLL-000090', customer_name:'Walk-in', invoice_id:101 } },
+        invoices: { 98:{ invoice_no:'INV-ALFSLL-000098', lines:[{ kind:'freight', amount:18 }, { kind:'material', amount:3.6 }] }, 97:{ invoice_no:'INV-ALFSLL-000097', lines:[{ kind:'freight', amount:48 }] }, 101:{ invoice_no:'INV-ALFSLL-000101', lines:[{ kind:'material', amount:13.15 }] } },
+        expenses: { 7:{ expense_no:'EXP-ALFSLL-000012', account_name:'Fuel & local transport', paid_to:'Shell', notes:'Van fuel' } } });
+      return send({ branch: u.searchParams.get('branch'), branch_name:'Salalah HQ', date: dt, days: [{ currency:'OMR', ...day, daybook, notes_coins: DENOMINATIONS.OMR }],
+        closings: [{ close_date:T(1).slice(0,10), currency:'OMR', expected:15.2, counted:15, difference:-0.2, closed_by_name:'Ali', denominations:{ '10':1, '5':1 } }] });
+    }
     if (v === 'rates') return send({ destinations:[{country_code:'IN',country_name:'India'},{country_code:'NP',country_name:'Nepal'}], cargo_types:[{code:'1',name:'Air'},{code:'2',name:'Sea'}],
       cards:[{ id:1, branch_code:'ALFSLL', dest_country_code:'IN', cargo_type_code:'1', method:'per_kg', currency:'OMR', rate:1.8, min_charge:5, bands:[], active:true },{ id:2, branch_code:'ALFSLL', dest_country_code:'IN', cargo_type_code:'2', method:'vol_band', currency:'OMR', rate:0, min_charge:0, bands:[{upto:25,price:18},{upto:50,price:30}], extra_per_kg:0.55, active:true },{ id:3, branch_code:'ALFSLL', dest_country_code:'*', cargo_type_code:'*', method:'per_box', currency:'OMR', rate:15, min_charge:0, bands:[], active:true }] });
     const acc = [['1000','Cash on hand','asset'],['1010','Card / POS clearing','asset'],['1020','Bank','asset'],['1100','Accounts receivable','asset'],['2100','Tax payable','liability'],['3000',"Owner's equity",'equity'],['3900','Cash over / short','equity'],['4000','Freight income','income'],['5000','Carrier / agent charges','expense'],['5300','Fuel & local transport','expense']].map(([code,name,type])=>({code,name,type,active:true}));
