@@ -71,7 +71,23 @@ export function placeOf(raw, towns = {}, branchOk = true) {
     if (t in towns) return branchOk ? towns[t] || null : null;
     if (/^[A-Z0-9]{3,10}$/.test(t) && /\d/.test(t)) return null;        // looks like a code, not a town
     if (t.length > 60) return null;
-    return t === t.toUpperCase() ? titleCase(t) : t;                     // "BUJUMBURA, BURUNDI" -> "Bujumbura, Burundi"
+    const c = tidyPlace(t);
+    if (!c) return null;
+    // "BUJUMBURA, Burundi" -> "Bujumbura, Burundi" (short codes like UAE stay)
+    if (c === c.toUpperCase()) return titleCase(c);
+    return c.split(/([\s,]+)/).map(w => /^[A-Z]{4,}$/.test(w) ? w[0] + w.slice(1).toLowerCase() : w).join('');
+}
+
+/** carrier scan places in plain words: "Muscat GW" -> "Muscat", "Muscat - OM" -> "Muscat", "Chiplun_Walope_D (Maharashtra)" -> "Chiplun" */
+export function tidyPlace(raw) {
+    let t = String(raw || '').trim();
+    if (t.includes('_')) t = t.split('_')[0];                                       // Delhivery facility codes
+    t = t.replace(/([a-z])([A-Z])/g, '$1 $2');                                     // "BathaBorder" -> "Batha Border"
+    t = t.replace(/\([^)]*\)/g, ' ')                                                // "(Maharashtra)"
+        .replace(/\s+-\s+[A-Z]{2,3}$/, '')                                          // "- OM" country code
+        .replace(/\b(GW|gateway|hub|st|station|facility|dc|sc|branch|depot|terminal|warehouse|airport|office)\b\.?/gi, ' ')
+        .replace(/\s+/g, ' ').replace(/\s*,\s*$/, '').replace(/^\s*,\s*/, '').trim();
+    return t.length >= 2 ? t : null;
 }
 
 /**

@@ -112,3 +112,14 @@ test('customer journey: each step carries its own updates in plain words, intern
     assert.equal(hold.place, null);                                             // our branch recorded it: no place
     assert.ok(!/ALFSLL|Global|PICKUP|Pickup/.test(JSON.stringify(j)));
 });
+
+test('carrier place names are cleaned for customers', () => {
+    assert.equal(placeOf('Muscat GW'), 'Muscat');
+    assert.equal(placeOf('Muscat - OM'), 'Muscat');
+    assert.equal(placeOf('Chiplun_Walope_D (Maharashtra)'), 'Chiplun');
+    assert.equal(placeOf('BathaBorder GW'), 'Batha Border');
+    assert.equal(placeOf('Kochi Hub'), 'Kochi');
+    assert.equal(placeOf('BUJUMBURA, Burundi'), 'Bujumbura, Burundi');
+    assert.equal(placeOf('Dubai, UAE'), 'Dubai, UAE');
+    assert.equal(placeOf('GW'), null);
+});
