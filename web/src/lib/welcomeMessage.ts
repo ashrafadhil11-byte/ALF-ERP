@@ -13,23 +13,24 @@ export function welcomeMessage(b: B) {
     const boxes = +(b.pieces || 0) || 1;
     const kg = +(b.chargeable_weight || 0) || +(b.weight || 0);
     return [
-        `🌟 *Welcome to Al-Farha Cargo, ${first}!* 🌟`,
+        `*Hello ${first}! You're in good hands.* 🧡`,
         '',
-        'Thank you for trusting us with your shipment 🙏',
-        'Your booking is *confirmed* ✅🎉',
+        "Welcome to *Al-Farha Cargo*! Your booking is confirmed, and we're ready to take it from here.",
         '',
-        `📦 *Tracking no:* ${b.awb}`,
-        b.consignee ? `👤 *Receiver:* ${b.consignee}` : null,
-        to ? `📍 *Destination:* ${to}` : null,
-        `🧳 *Boxes:* ${boxes}${kg ? `  ·  ⚖️ ${kg} kg` : ''}`,
+        '*📦 SHIPMENT SUMMARY*',
+        '────────────────',
+        `*Tracking:* ${b.awb}`,
+        b.consignee ? `*To:* ${b.consignee}` : null,
+        to ? `📍 ${to}` : null,
+        `*Cargo:* ${boxes} ${boxes === 1 ? 'Box' : 'Boxes'}${kg ? ` · ${kg} kg` : ''}`,
+        '────────────────',
         '',
-        `🔎 *Track it anytime:*`,
+        '*🔗 Track your shipment*',
         trackLink(b.awb),   // the customer tracking site, never the ERP
         '',
-        'We will keep you updated at every step of the journey ✈️🚚',
-        'Questions? Just reply to this message 💬',
+        "We'll keep you posted. Need us? Just reply!",
         '',
-        '_With care,_',
-        '*Al-Farha Cargo* 🧡'
+        '*Team Al-Farha Cargo*',
+        '_More than parcels. We deliver happiness._'
     ].filter(l => l !== null).join('\n');
 }
