@@ -61,6 +61,70 @@ const NOTICE = {
     CANCELLED:            { tone: 'stop', title: 'Cancelled', text: 'This booking was cancelled. Please contact us if this is unexpected.' }
 };
 
+// ---------------------------------------------------------------------
+//  CARRIER UPDATES IN OUR WORDS (SMSA, DHL, Aramex, Delhivery and the rest)
+//  The carrier's own text is never shown. First matching rule wins:
+//    [pattern, customer line, step hint, alert]   step hint: the earliest step this news can belong to
+//    [pattern, HIDE]                               internal (record created, SMS / calls sent, weights ...)
+//  A carrier update that matches nothing falls back to its status code, or stays hidden.
+// ---------------------------------------------------------------------
+const HIDE = null;
+export const CARRIER_SAY = [
+    // ERP-only: the carrier's first record, notifications, contact attempts, address chatter
+    [/record created|information received|not received yet|manifest|weight captured|pickup attempt/i, HIDE],
+    [/sms sent|whatsapp|notification sent|email|call attempt|delivery method set|customer contacted - delivery address updated/i, HIDE],
+    [/\b(sent to|received by) the delivery partner|third party service/i, 'With our local delivery team', 'lastmile'],
+    // delivered / returned
+    [/must collect|awaiting collection|ready for (pick ?up|collection)|available for (pick ?up|collection)/i, 'Ready for collection at the local branch', 'lastmile'],
+    [/return(ed|ing)? to (shipper|sender)/i, 'Being returned to the sender', null, true],
+    [/not delivered|undeliver/i, 'Delivery attempted, we will try again', 'lastmile', true],
+    [/\bdelivered\b/i, 'Delivered', 'delivered'],
+    // problems at the door (before "out for delivery": SMSA writes "Attempted Delivery - ...")
+    [/refused/i, 'Delivery attempted, the parcel was not accepted', 'lastmile', true],
+    [/address is incorrect|incorrect address|address validation/i, 'Delivery on hold while the address is confirmed', 'lastmile', true],
+    [/next business day/i, 'Delivery attempted, we will try again next working day', 'lastmile', true],
+    [/could not be attempted/i, 'Delivery delayed, we will try again', 'lastmile', true],
+    [/attempting to contact/i, 'On hold while we contact the receiver', 'lastmile', true],
+    [/changed delivery address|rescheduled delivery|delivery rescheduled|rescheduled/i, 'Delivery rescheduled at the receiver\'s request', 'lastmile'],
+    [/rerouted|new address/i, 'On its way to the updated delivery address', 'lastmile'],
+    [/mobile off|no response|no answer|unable to contact|permanently closed/i, 'Delivery attempted, we could not reach the receiver', 'lastmile', true],
+    [/attempt/i, 'Delivery attempted, we will try again', 'lastmile', true],
+    [/out (for|with courier for) delivery|trip planned/i, 'Out for delivery', 'lastmile'],
+    [/scheduled for delivery/i, 'Scheduled for delivery', 'lastmile'],
+    [/under return process|departed .*origin facility/i, 'Moving between local delivery hubs', 'lastmile'],
+    [/champion has contacted|customer responded/i, 'Receiver contacted to arrange delivery', 'lastmile'],
+    // customs and duties
+    [/awaiting for payment|payment of .*fees/i, 'On hold until import duties are paid', 'transit', true],
+    [/payment is received/i, 'Import duties paid', 'transit'],
+    [/missing (paperwork|documents)/i, 'On hold for documents, our team will contact you', null, true],
+    [/inspection by customs|held (by|at) customs|customs hold/i, 'Held for a routine customs check', 'transit', true],
+    [/customs released|cleared from customs|clearance (processing )?complete|import customs cleared/i, 'Cleared customs', 'transit'],
+    [/arrived at destination country|under clearance/i, 'Arrived in the destination country', 'transit'],
+    [/customs|clearance/i, 'In customs clearance', 'transit'],
+    // delays and holds
+    [/delay/i, 'A short delay, it will move again soon', null, true],
+    [/on hold/i, 'Briefly on hold, our team is on it', null, true],
+    // moving through the network
+    [/arrived (at )?(the )?delivery facility|arrived at .*delivery facility|forwarded to delivery office/i, 'Arrived at the delivery hub', 'lastmile'],
+    [/remote area/i, 'Forwarded to the local sorting hub', 'transit'],
+    [/departed at the border/i, 'Crossed the border, heading to the destination', 'transit'],
+    [/departed origin country/i, 'Departed on its international journey', 'transit'],
+    [/transit hub/i, 'Arrived at a transit hub', 'transit'],
+    [/next planned movement/i, 'Booked on the next departure', 'transit'],
+    [/collected by|picked up|first seen|arrived at sorting hub|received at .*(sorting|origin)|origin sorting/i, 'Arrived at sorting hub', 'transit'],
+    [/depart|left for next/i, 'Departed the hub', 'transit'],
+    [/processed|processing/i, 'Processed at a sorting hub', 'transit'],
+    [/arrived|received at|bag received/i, 'Arrived at a sorting hub', 'transit'],
+    [/in transit/i, 'In transit', 'transit']
+];
+/** a carrier's text -> { say, hint, alert } in our words; HIDE when it is internal; undefined when no rule knows it */
+export function carrierSay(text) {
+    const t = String(text || '').replace(/\s+/g, ' ');
+    const r = CARRIER_SAY.find(([re]) => re.test(t));
+    if (!r) return undefined;
+    return r[1] === HIDE ? HIDE : { say: r[1], hint: r[2] || null, alert: r[3] || undefined };
+}
+
 const titleCase = (s) => String(s).toLowerCase().replace(/(^|[\s,(/-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
 
 /**
@@ -112,14 +176,18 @@ export function customerJourney(b, events = [], towns = {}) {
     const updates = Object.fromEntries(keys.map(k => [k, []]));
     let at = 'booked';                                  // the step the parcel is in, as the events go by
     for (const e of asc) {
-        const k = OF[e.status_code];
+        // a carrier's update the sync kept without a code: our own words for its text (coded ones use SAY below)
+        const c = e.source === 'carrier_api' && !e.status_code ? carrierSay(e.status) : undefined;
+        if (c === HIDE) continue;
+        let k = OF[e.status_code];
+        if (!k && c?.hint && !c.alert) k = keys.indexOf(c.hint) > keys.indexOf(at) ? c.hint : at;
         if (k && keys.indexOf(k) >= keys.indexOf(at)) at = k;
-        const step = k || (EXCEPTION.has(e.status_code) ? at : null);
+        const step = k || (EXCEPTION.has(e.status_code) || c ? at : null);
         if (!step) continue;
         let place = placeOf(e.location, towns, step === 'booked' || step === 'origin');
         if (place && namesAgent(place, agents)) place = null;
         if (k && !first[k]) first[k] = { at: e.event_at, place };
-        let say = SAY[e.status_code];
+        let say = c?.say || SAY[e.status_code];
         if (e.status_code === 'OUTBOUND_HUB') {
             const town = (String(e.remark || '').match(/^\s*To:\s*([A-Za-z][A-Za-z .'-]{1,30})\s*$/i) || [])[1];
             const t = town && placeOf(town, towns, true);
@@ -128,7 +196,7 @@ export function customerJourney(b, events = [], towns = {}) {
         if (!say) continue;
         const list = updates[step], prev = list[list.length - 1];
         if (prev && prev.title === say) { if (!prev.place && place) prev.place = place; continue; }   // same news twice: once
-        list.push({ title: say, at: e.event_at, place, alert: EXCEPTION.has(e.status_code) || undefined });
+        list.push({ title: say, at: e.event_at, place, alert: EXCEPTION.has(e.status_code) || c?.alert || undefined });
     }
     let reached = Math.max(-1, ...Object.keys(first).map(k => keys.indexOf(k)));
     const fromStatus = OF[b?.current_status_code] || BY_STAGE[b?.current_stage];

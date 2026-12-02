@@ -213,3 +213,37 @@ test('customer emails never name the forwarding or delivery agent, or show inter
     }
     assert.equal(wording('ASSIGNED_TO_AGENT', b)[0], 'Your shipment has moved on');
 });
+
+test('carrier updates reach customers in our own words; internal ones and carrier text never show', async () => {
+    const { carrierSay } = await import('../api/_lib/customerJourney.js');
+    const b = { awb: 'X1', current_status_code: 'OUT_FOR_DELIVERY', current_stage: 7, booked_at: '2026-11-01T08:00:00Z', fwd_agent: 'DHL EXPRESS', dest_city: 'London' };
+    const C = (status, location, event_at, status_code = null) => ({ source: 'carrier_api', status, location, event_at, status_code });
+    const ev = [
+        { status_code: 'BOOKED', status: 'Shipment Booked', source: 'system', event_at: '2026-11-01T08:00:00Z' },
+        { status_code: 'HANDED_TO_AGENT', status: 'Handed to Forwarding Agent', source: 'scan', event_at: '2026-11-02T08:00:00Z' },
+        C('Record Created with DHL', 'SALALAH - OMAN', '2026-11-02T09:00:00Z'),
+        C('Collected by DHL', 'SALALAH - OMAN', '2026-11-02T10:00:00Z', 'CARRIER_COLLECTED'),
+        C('Shipment has departed from a DHL facility SALALAH - OMAN', 'SALALAH - OMAN', '2026-11-02T19:00:00Z'),
+        C('Processed at DUBAI - UNITED ARAB EMIRATES', 'DUBAI - UNITED ARAB EMIRATES', '2026-11-03T01:00:00Z'),
+        C('Clearance Event', 'LONDON - UK', '2026-11-04T01:00:00Z'),
+        C('Clearance Event', 'LONDON - UK', '2026-11-04T02:00:00Z'),
+        C('Customer Contacted - Delivery Address Updated', 'SMSA Network', '2026-11-04T03:00:00Z'),
+        C('Clearance processing complete at LONDON - UK', 'LONDON - UK', '2026-11-04T05:00:00Z'),
+        C('Arrived at DHL Delivery Facility  EAST HAM - UK', 'EAST HAM - UK', '2026-11-04T09:00:00Z'),
+        C('Shipment is out with courier for delivery', 'EAST HAM - UK', '2026-11-04T10:00:00Z', 'OUT_FOR_DELIVERY')
+    ];
+    const j = customerJourney(b, ev);
+    const by = Object.fromEntries(j.milestones.map(m => [m.key, m.updates.map(u => u.title)]));
+    assert.deepEqual(by.transit, ['Handed over for the flight', 'Arrived at sorting hub', 'Departed the hub', 'Processed at a sorting hub', 'In customs clearance', 'Cleared customs']);
+    assert.deepEqual(by.lastmile, ['Arrived at the delivery hub', 'Out for delivery']);
+    const text = JSON.stringify(j);
+    for (const bad of ['DHL', 'Record Created', 'Clearance Event', 'Customer Contacted', 'SMSA']) assert.ok(!text.includes(bad), bad);
+    // a few carrier texts from the field
+    assert.equal(carrierSay('Shipment Is Not Received Yet From Shipper - When Shipment Received'), null);
+    assert.equal(carrierSay('Sent to the delivery partner (EAGLE FREIGHT EXPRESS MCT)').say, 'With our local delivery team');
+    assert.equal(carrierSay('Shipment Arrived  SMSA Branch  X   -  Customer Must Collect it Within 5 Days Before Returning To Shipper').say, 'Ready for collection at the local branch');
+    assert.equal(carrierSay('Attempted Delivery - Consignee Mobile Off').alert, true);
+    assert.equal(carrierSay('On hold awaiting for payment of shipment related fees').say, 'On hold until import duties are paid');
+    assert.equal(carrierSay('Under processing at operations facility').say, 'Processed at a sorting hub');
+    assert.equal(carrierSay('Shipment Departed Origin Country').say, 'Departed on its international journey');
+});

@@ -23,7 +23,7 @@ export default async function handler(req, res) {
             const b = (r.ok ? await r.json() : [])[0];
             if (!b) return res.status(404).json({ error: 'No shipment found with that tracking number.' });
 
-            const er = await fetch(`${rest}/tracking_events?booking_id=eq.${b.id}&select=status_code,location,remark,event_at&order=event_at.desc&limit=200`, { headers: serviceHeaders() });
+            const er = await fetch(`${rest}/tracking_events?booking_id=eq.${b.id}&select=status_code,status,source,location,remark,event_at&order=event_at.desc&limit=200`, { headers: serviceHeaders() });
             const raw = er.ok ? await er.json() : [];
             // branch codes ("ALFSLL") become the branch's town
             const codes = [...new Set(raw.map(e => String(e.location || '').trim()).filter(l => /^[A-Z0-9]{3,10}$/.test(l)))];

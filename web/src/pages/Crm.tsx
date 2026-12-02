@@ -15,7 +15,15 @@ type Customer = { id: number; name?: string; whatsapp?: string; phone?: string; 
 const track = (a?: string) => trackLink(a);   // the customer tracking site, never the ERP
 export const TPL: Record<string, [label: string, make: (c: string, a?: string) => string, needsAwb?: boolean]> = {
     hello: ['Hello', (c) => `Hello ${c},\n\nThis is Al-Farha Cargo. How can we help you today?`],
-    booked: ['Booking confirmed', (c, a) => `Hello ${c},\n\nYour booking with *Al-Farha Cargo* is confirmed.\n📦 *Tracking ID:* ${a || '—'}\n\nTrack anytime: ${track(a)}\n\nThank you for choosing Al-Farha Cargo.`, true],
+    // same words as the booking welcome message (lib/welcomeMessage.ts); the CRM knows only the name and the AWB
+    booked: ['Booking confirmed', (c, a) => [
+        `*Hello ${String(c).trim().split(/\s+/)[0] || 'there'}! You're in good hands.* 🧡`, '',
+        "Welcome to *Al-Farha Cargo*! Your booking is confirmed, and we're ready to take it from here.", '',
+        '*📦 SHIPMENT SUMMARY*', '────────────────', `*Tracking:* ${a || '—'}`, '────────────────', '',
+        '*🔗 Track your shipment*', track(a), '',
+        "We'll keep you posted. Need us? Just reply!", '',
+        '*Team Al-Farha Cargo*', '_More than parcels. We deliver happiness._'
+    ].join('\n'), true],
     transit: ['In transit', (c, a) => `Hello ${c},\n\nGood news — your shipment *${a || ''}* is on its way.\nTrack it here: ${track(a)}`, true],
     delivery: ['Out for delivery', (c, a) => `Hello ${c},\n\nYour shipment *${a || ''}* is out for delivery today. Please keep your phone reachable.`, true],
     payment: ['Payment reminder', (c) => `Hello ${c},\n\nA friendly reminder that a payment is due on your account with Al-Farha Cargo. Please contact us or visit the branch. Thank you.`],
