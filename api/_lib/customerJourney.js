@@ -117,6 +117,37 @@ export const CARRIER_SAY = [
     [/arrived|received at|bag received/i, 'Arrived at a sorting hub', 'transit'],
     [/in transit/i, 'In transit', 'transit']
 ];
+// ---------------------------------------------------------------------
+//  WHICH COUNTRY A SCAN HAPPENED IN: so a hub arrival reads "sorting hub" (origin country), "transit hub"
+//  (a country on the way) or "destination hub" (the receiver's country). Unknown country = the plain words.
+// ---------------------------------------------------------------------
+const COUNTRY_WORDS = [
+    ['oman', /\b(oman|muscat|salalah|sohar|duqm|nizwa|sur|ibri|barka|seeb|thumrait)\b/],
+    ['united arab emirates', /\b(united arab emirates|u\.?a\.?e|dubai|jafza|jebel ali|abu dhabi|sharjah|ajman|al ain|fujairah|ras al khaimah)\b/],
+    ['saudi arabia', /\b(saudi|ksa|riyadh|jeddah|dammam|makkah|mecca|madinah|medina|buraidah|khubar|khobar|dhahran|yanbu|taif|tabuk|abha|hail|jubail|batha ?border|qassim)\b/],
+    ['qatar', /\b(qatar|doha)\b/], ['kuwait', /\bkuwait\b/], ['bahrain', /\b(bahrain|manama)\b/],
+    ['india', /\b(india|delhi|mumbai|bombay|bangalore|bengaluru|chennai|hyderabad|kolkata|cochin|kochi|ahmedabad|patna|gurgaon|lucknow|karnataka|kerala|tamil nadu|haryana|uttar pradesh|maharashtra|gujarat|bihar|odisha|punjab|rajasthan|telangana|andhra pradesh|west bengal|madhya pradesh|uttarakhand|jharkhand|assam|goa)\b/],
+    ['pakistan', /\b(pakistan|lahore|karachi|islamabad)\b/], ['bangladesh', /\b(bangladesh|dhaka|chittagong)\b/],
+    ['nepal', /\b(nepal|kathmandu)\b/], ['sri lanka', /\b(sri lanka|colombo)\b/], ['burundi', /\b(burundi|bujumbura)\b/],
+    ['united kingdom', /\b(united kingdom|uk|london|heathrow|east midlands|stansted)\b/], ['germany', /\b(germany|leipzig)\b/],
+    ['hungary', /\b(hungary|budapest)\b/], ['romania', /\b(romania|timisoara)\b/], ['hong kong', /\bhong kong\b/],
+    ['united states', /\b(usa|united states|cincinnati)\b/], ['canada', /\bcanada\b/], ['ireland', /\bireland\b/], ['armenia', /\b(armenia|yerevan)\b/]
+];
+export const countryOf = (raw) => {
+    const t = String(raw || '').toLowerCase().replace(/([a-z])(?=border)/, '$1 ');
+    return t ? (COUNTRY_WORDS.find(([, re]) => re.test(t)) || [])[0] || null : null;
+};
+const ARRIVED = new Set(['Arrived at sorting hub', 'Arrived at a sorting hub', 'Arrived at a transit hub']);
+/** a hub arrival or departure, worded by the country it happened in */
+function byCountry(say, location, b) {
+    const here = countryOf(location), from = countryOf(b?.origin_country), to = countryOf(b?.dest_country);
+    if (!here) return say;
+    // only call it a transit hub when both ends are known and this is neither
+    if (ARRIVED.has(say)) return here === from ? 'Arrived at sorting hub' : here === to ? 'Arrived at destination hub' : from && to ? 'Arrived at transit hub' : say;
+    if (say === 'Departed on its international journey' && from && here !== from) return here === to ? 'Departed the destination hub' : to ? 'Departed the transit hub' : say;
+    return say;
+}
+
 /** a carrier's text -> { say, hint, alert } in our words; HIDE when it is internal; undefined when no rule knows it */
 export function carrierSay(text) {
     const t = String(text || '').replace(/\s+/g, ' ');
@@ -188,6 +219,7 @@ export function customerJourney(b, events = [], towns = {}) {
         if (place && namesAgent(place, agents)) place = null;
         if (k && !first[k]) first[k] = { at: e.event_at, place };
         let say = c?.say || SAY[e.status_code];
+        if (say && (c || e.status_code === 'CARRIER_COLLECTED')) say = byCountry(say, e.location, b);
         if (e.status_code === 'OUTBOUND_HUB') {
             const town = (String(e.remark || '').match(/^\s*To:\s*([A-Za-z][A-Za-z .'-]{1,30})\s*$/i) || [])[1];
             const t = town && placeOf(town, towns, true);
@@ -195,7 +227,10 @@ export function customerJourney(b, events = [], towns = {}) {
         }
         if (!say) continue;
         const list = updates[step], prev = list[list.length - 1];
-        if (prev && prev.title === say) { if (!prev.place && place) prev.place = place; continue; }   // same news twice: once
+        // same news twice in the same place: once (a new town is new news: Dubai, then Leipzig)
+        if (prev && prev.title === say && (!prev.place || !place || prev.place === place)) { if (!prev.place && place) prev.place = place; continue; }
+        // the same hub arrival in the same town twice in a step (carrier pick-up scan + its sorting scan): once
+        if (say.startsWith('Arrived at') && list.some(u => u.title === say && (u.place || null) === (place || null))) continue;
         list.push({ title: say, at: e.event_at, place, alert: EXCEPTION.has(e.status_code) || c?.alert || undefined });
     }
     let reached = Math.max(-1, ...Object.keys(first).map(k => keys.indexOf(k)));

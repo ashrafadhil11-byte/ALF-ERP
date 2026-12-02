@@ -247,3 +247,24 @@ test('carrier updates reach customers in our own words; internal ones and carrie
     assert.equal(carrierSay('Under processing at operations facility').say, 'Processed at a sorting hub');
     assert.equal(carrierSay('Shipment Departed Origin Country').say, 'Departed on its international journey');
 });
+
+test('hub arrivals say sorting / transit / destination hub by country, and the same arrival shows once', async () => {
+    const { countryOf } = await import('../api/_lib/customerJourney.js');
+    const b = { current_status_code: 'IMPORT_CLEARED', current_stage: 6, origin_country: 'Oman', dest_country: 'Saudi Arabia', fwd_agent: 'SMSA' };
+    const C = (status, location, event_at) => ({ source: 'carrier_api', status, location, event_at, status_code: null });
+    const j = customerJourney(b, [
+        { status_code: 'HANDED_TO_AGENT', status: 'Handed to Forwarding Agent', source: 'scan', location: 'Muscat - OM', event_at: '2026-11-18T09:29:00Z' },
+        C('Shipment Picked up from the shipper', 'Muscat St', '2026-11-18T10:00:00Z'),
+        C('Shipment Received at SMSA Sorting Facility', 'Muscat GW', '2026-11-18T14:23:00Z'),
+        C('Shipment Departed Origin Country', 'Muscat GW', '2026-11-18T14:24:00Z'),
+        C('Shipment Received at SMSA Sorting Facility', 'Jafza Hub', '2026-11-19T11:38:00Z'),
+        C('Shipment Departed Origin Country', 'Dubai', '2026-11-19T20:24:00Z'),
+        C('Shipment Received at SMSA Sorting Facility', 'Riyadh', '2026-11-22T04:01:00Z')
+    ]);
+    assert.deepEqual(j.milestones[2].updates.map(u => u.title), ['Handed over for the flight', 'Arrived at sorting hub', 'Departed on its international journey',
+        'Arrived at transit hub', 'Departed the transit hub', 'Arrived at destination hub']);
+    assert.equal(countryOf('BathaBorder GW'), 'saudi arabia');
+    assert.equal(countryOf('Gurgaon Tauru GW (Haryana)'), 'india');
+    assert.equal(countryOf('DUBAI - UNITED ARAB EMIRATES'), 'united arab emirates');
+    assert.equal(countryOf('Somewhere'), null);
+});
