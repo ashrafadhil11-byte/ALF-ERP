@@ -19,11 +19,11 @@ export default async function handler(req, res) {
         if (req.method === 'GET') {
             const awb = cleanOrderNo(req.query?.awb);
             if (!awb || awb.length > 30) return res.status(400).json({ error: 'Enter your tracking number.' });
-            const r = await fetch(`${rest}/bookings?awb=eq.${enc(awb)}&archived=is.false&select=id,awb,booked_at,order_date:raw->>order_date,origin_city,origin_country,dest_city,dest_country,pieces,current_status_code,current_stage,delivered_at,review_token,reviewed_at,review_rating`, { headers: serviceHeaders() });
+            const r = await fetch(`${rest}/bookings?awb=eq.${enc(awb)}&archived=is.false&select=id,awb,booked_at,order_date:raw->>order_date,origin_city,origin_country,dest_city,dest_country,pieces,current_status_code,current_stage,delivered_at,fwd_agent,delivery_agent,review_token,reviewed_at,review_rating`, { headers: serviceHeaders() });
             const b = (r.ok ? await r.json() : [])[0];
             if (!b) return res.status(404).json({ error: 'No shipment found with that tracking number.' });
 
-            const er = await fetch(`${rest}/tracking_events?booking_id=eq.${b.id}&select=status_code,location,event_at&order=event_at.desc&limit=200`, { headers: serviceHeaders() });
+            const er = await fetch(`${rest}/tracking_events?booking_id=eq.${b.id}&select=status_code,location,remark,event_at&order=event_at.desc&limit=200`, { headers: serviceHeaders() });
             const raw = er.ok ? await er.json() : [];
             // branch codes ("ALFSLL") become the branch's town
             const codes = [...new Set(raw.map(e => String(e.location || '').trim()).filter(l => /^[A-Z0-9]{3,10}$/.test(l)))];

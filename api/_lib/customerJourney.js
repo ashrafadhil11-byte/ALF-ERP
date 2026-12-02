@@ -2,6 +2,7 @@
 // hand-overs, carrier scans, remarks); customers see only five clear steps:
 //   Booked > Origin > In transit > Last mile > Delivered
 // each once, with a friendly line, the town and the time. Never the raw records, codes, branch codes, agents or notes.
+// Never the forwarding agent, the delivery agent, carriers or their docket numbers either.
 
 export const MILESTONES = [
     { key: 'booked',    title: 'Booked',     note: 'Your booking is confirmed. We have your shipment details.' },
@@ -14,9 +15,9 @@ export const MILESTONES = [
 // status code -> step. Codes not listed (pickup assigned, reviews) are internal and never shown.
 const OF = {
     BOOKED: 'booked',
-    PICKED_UP: 'origin', RECEIVED_BRANCH: 'origin', ARRIVED_ORIGIN_HUB: 'origin',
+    PICKED_UP: 'origin', RECEIVED_BRANCH: 'origin', ARRIVED_ORIGIN_HUB: 'origin', OUTBOUND_HUB: 'origin',
     SORTING: 'origin', CONSOLIDATED: 'origin', ASSIGNED_TO_AGENT: 'origin', EXPORT_CUSTOMS: 'origin', EXPORT_CLEARED: 'origin',
-    HANDED_TO_AGENT: 'transit', DEPARTED_ORIGIN: 'transit', IN_TRANSIT: 'transit', ARRIVED_TRANSIT_HUB: 'transit',
+    HANDED_TO_AGENT: 'transit', CARRIER_COLLECTED: 'transit', DEPARTED_ORIGIN: 'transit', IN_TRANSIT: 'transit', ARRIVED_TRANSIT_HUB: 'transit',
     ARRIVED_DEST_PORT: 'transit', IMPORT_CUSTOMS: 'transit', IMPORT_CLEARED: 'transit',
     ARRIVED_DEST_HUB: 'lastmile', ASSIGNED_DELIVERY_AGENT: 'lastmile', OUT_FOR_DELIVERY: 'lastmile', READY_FOR_COLLECTION: 'lastmile',
     DELIVERED: 'delivered', REVIEW_REQUESTED: 'delivered', REVIEWED: 'delivered'
@@ -26,9 +27,10 @@ const OF = {
 const SAY = {
     BOOKED: 'Booking confirmed',
     PICKED_UP: 'Picked up from you', RECEIVED_BRANCH: 'Received at our branch', ARRIVED_ORIGIN_HUB: 'Arrived at our hub',
-    SORTING: 'Packed and prepared for shipping', CONSOLIDATED: 'Packed and prepared for shipping', ASSIGNED_TO_AGENT: 'Packed and prepared for shipping',
+    OUTBOUND_HUB: 'On its way to our hub',
+    SORTING: 'Packed and prepared for shipping', CONSOLIDATED: 'Packed and prepared for shipping', ASSIGNED_TO_AGENT: 'Prepared for departure',
     EXPORT_CUSTOMS: 'Export customs check', EXPORT_CLEARED: 'Cleared export customs',
-    HANDED_TO_AGENT: 'Handed over for the flight', DEPARTED_ORIGIN: 'Departed', IN_TRANSIT: 'In transit', ARRIVED_TRANSIT_HUB: 'Arrived at a transit hub',
+    HANDED_TO_AGENT: 'Handed over for the flight', CARRIER_COLLECTED: 'Arrived at sorting hub', DEPARTED_ORIGIN: 'Departed', IN_TRANSIT: 'In transit', ARRIVED_TRANSIT_HUB: 'Arrived at a transit hub',
     ARRIVED_DEST_PORT: 'Arrived in the destination country', IMPORT_CUSTOMS: 'In customs clearance', IMPORT_CLEARED: 'Cleared customs',
     ARRIVED_DEST_HUB: 'Arrived at the delivery hub', ASSIGNED_DELIVERY_AGENT: 'With our local delivery team',
     OUT_FOR_DELIVERY: 'Out for delivery', READY_FOR_COLLECTION: 'Ready for collection',
@@ -78,6 +80,11 @@ export function placeOf(raw, towns = {}, branchOk = true) {
     return c.split(/([\s,]+)/).map(w => /^[A-Z]{4,}$/.test(w) ? w[0] + w.slice(1).toLowerCase() : w).join('');
 }
 
+// carriers and forwarding / delivery partners: their names are internal
+const CARRIERS = /\b(smsa(\s+express)?|dhl(\s+express)?|aramex|delhivery|al[- ]?jazeera(\s+cargo)?|cargo\s*track|17\s*track|fedex|ups|naqel|zajil|eagle\s+freight(\s+express)?|blue\s*dart|dtdc)\b/gi;
+/** a place that names one of this shipment's agents is not shown at all */
+const namesAgent = (place, agents) => agents.some(a => { const w = String(a || '').toLowerCase().split(/\W+/).filter(x => x.length >= 4); return w.length && w.some(x => place.toLowerCase().includes(x)); });
+
 /** carrier scan places in plain words: "Muscat GW" -> "Muscat", "Muscat - OM" -> "Muscat", "Chiplun_Walope_D (Maharashtra)" -> "Chiplun" */
 export function tidyPlace(raw) {
     let t = String(raw || '').trim();
@@ -85,7 +92,9 @@ export function tidyPlace(raw) {
     t = t.replace(/([a-z])([A-Z])/g, '$1 $2');                                     // "BathaBorder" -> "Batha Border"
     t = t.replace(/\([^)]*\)/g, ' ')                                                // "(Maharashtra)"
         .replace(/\s+-\s+[A-Z]{2,3}$/, '')                                          // "- OM" country code
-        .replace(/\b(GW|gateway|hub|st|station|facility|dc|sc|branch|depot|terminal|warehouse|airport|office)\b\.?/gi, ' ')
+        .replace(/,\s*[A-Z]{2}$/, '')                                               // ", OM" country code
+        .replace(CARRIERS, ' ')                                                     // carrier names never reach customers
+        .replace(/\b(GW|gateway|hub|st|station|facility|dc|sc|branch|depot|terminal|warehouse|airport|office|sort(ing)?|cent(er|re)|processing)\b\.?/gi, ' ')
         .replace(/\s+/g, ' ').replace(/\s*,\s*$/, '').replace(/^\s*,\s*/, '').trim();
     return t.length >= 2 ? t : null;
 }
@@ -96,6 +105,7 @@ export function tidyPlace(raw) {
  * @returns { stage 1-5, current step, headline, milestones[5], notice }
  */
 export function customerJourney(b, events = [], towns = {}) {
+    const agents = [b?.fwd_agent, b?.delivery_agent].filter(Boolean);
     const asc = [...events].filter(e => e && e.event_at).sort((x, y) => String(x.event_at).localeCompare(String(y.event_at)));
     const keys = MILESTONES.map(m => m.key);
     const first = {};                                   // each step once: when it was first reached
@@ -106,9 +116,15 @@ export function customerJourney(b, events = [], towns = {}) {
         if (k && keys.indexOf(k) >= keys.indexOf(at)) at = k;
         const step = k || (EXCEPTION.has(e.status_code) ? at : null);
         if (!step) continue;
-        const place = placeOf(e.location, towns, step === 'booked' || step === 'origin');
+        let place = placeOf(e.location, towns, step === 'booked' || step === 'origin');
+        if (place && namesAgent(place, agents)) place = null;
         if (k && !first[k]) first[k] = { at: e.event_at, place };
-        const say = SAY[e.status_code];
+        let say = SAY[e.status_code];
+        if (e.status_code === 'OUTBOUND_HUB') {
+            const town = (String(e.remark || '').match(/^\s*To:\s*([A-Za-z][A-Za-z .'-]{1,30})\s*$/i) || [])[1];
+            const t = town && placeOf(town, towns, true);
+            if (t && !namesAgent(t, agents)) say = `On its way to our ${t} hub`;
+        }
         if (!say) continue;
         const list = updates[step], prev = list[list.length - 1];
         if (prev && prev.title === say) { if (!prev.place && place) prev.place = place; continue; }   // same news twice: once

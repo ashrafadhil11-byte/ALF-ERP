@@ -2,7 +2,7 @@
 // Which shipments: not archived, not closed, with a forwarding docket ("Assigned Forwarding Agent") or a delivery docket
 // ("Assigned Delivery Agent"). The delivery agent's docket wins once set (the last-mile leg, e.g. Delhivery in India).
 // Which carrier: carrierForAgent(agent) in connectors.js.
-import CONNECTORS, { carrierForAgent } from './integrations/connectors.js';
+import CONNECTORS, { carrierForAgent, tidyCarrierEvents } from './integrations/connectors.js';
 import { callApi } from './integrations/http.js';
 import { serviceHeaders } from './auth.js';
 import { customerUpdates } from './customerEmail.js';
@@ -45,7 +45,9 @@ export async function runCarrierSync({ awb, branch, limit = 40 } = {}) {
         summary.checked++;
         try {
             const call = (endpoint, params) => callApi(carrier, endpoint, params, row);
-            const events = await conn.fetchEvents({ call }, String(docket).trim());
+            // the carrier's first updates in our words: "Record Created with ...", "Collected by ..." (forwarding leg only)
+            const name = String(conn.label || carrier).replace(/\s*\(.*$/, '').replace(/\s+B2B$/i, '');
+            const events = tidyCarrierEvents(await conn.fetchEvents({ call }, String(docket).trim()), name, !lastMile);
             const r = await fetch(`${rest}/rpc/apply_carrier_events`, {
                 method: 'POST',
                 headers: serviceHeaders(),

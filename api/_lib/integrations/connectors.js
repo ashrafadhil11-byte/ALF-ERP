@@ -67,6 +67,32 @@ export const CARRIER_STATUS_RULES = [
     [/on hold|shipment hold/i, 'ON_HOLD']
 ];
 
+// ---------------------------------------------------------------------
+//  THE CARRIER'S FIRST UPDATES, IN OUR WORDS (applied by the carrier sync before saving)
+//  - "booked / manifested / info received / not received yet ..."  -> "Record Created with <carrier>" (ERP only:
+//    no status code, so customers never see it)
+//  - the first "picked up / collected / first seen / received at facility" of the forwarding carrier
+//    -> CARRIER_COLLECTED: "Collected by Carrier" in the ERP, "Arrived at sorting hub" for customers
+// ---------------------------------------------------------------------
+export const RECORD_CREATED = /\b(booked|manifest(ed)?|label (created|printed)|(shipment )?(information|info|data|details) received|not received yet|pre-?alert|(order|shipment|awb|consignment) (created|placed|registered)|awaiting (pick ?up|collection) from|pending pick ?up|electronic(ally)? (submitted|transmitted))\b/i;
+export const COLLECTED = /\b(first seen|collected|picked ?up|pick ?up (done|completed|successful)|shipment received|received at .*(facility|hub|origin|station|branch)|bag received|accepted at)\b/i;
+export function tidyCarrierEvents(events, carrierName, forwardLeg = true) {
+    const name = clean(carrierName) || 'Carrier';
+    let collected = false;
+    return [...(Array.isArray(events) ? events : [])]
+        .sort((x, y) => String(x?.at || '').localeCompare(String(y?.at || '')))
+        .map(e => {
+            const t = clean(e?.description);
+            if (!e?.code && RECORD_CREATED.test(t) && !/\bnot (delivered|collected|picked)/i.test(t) && !COLLECTED.test(t.replace(/not received yet/i, '')))
+                return { ...e, description: `Record Created with ${name}`, code: null };
+            if (forwardLeg && !collected && (!e?.code || e.code === 'IN_TRANSIT') && COLLECTED.test(t) && !/\bnot (received|collected|picked)/i.test(t)) {
+                collected = true;
+                return { ...e, description: `Collected by ${name}`, code: 'CARRIER_COLLECTED' };
+            }
+            return e;
+        });
+}
+
 export function carrierTextToStatus(text) {
     const t = String(text || '');
     if (/not received yet from shipper/i.test(t)) return null;
@@ -284,7 +310,7 @@ export default {
             const IST = '+05:30';
             const where = (v) => clean(v).replace(/_/g, ' ') || null;
             const out = [];
-            if (d.manifested_date) out.push({ at: zonedIso(d.manifested_date, IST), description: 'Booked with Delhivery (manifested)', location: where(d.origin_branch) || clean(d.origin_city) || null, remark: d.mwbn ? `Waybill ${clean(d.mwbn)}` : null, code: null });
+            if (d.manifested_date) out.push({ at: zonedIso(d.manifested_date, IST), description: 'Record Created with Delhivery', location: where(d.origin_branch) || clean(d.origin_city) || null, remark: d.mwbn ? `Waybill ${clean(d.mwbn)}` : null, code: null });
             if (d.pickup_date) out.push({ at: zonedIso(d.pickup_date, IST), description: 'Picked up by Delhivery', location: where(d.origin_branch) || clean(d.origin_city) || null, remark: null, code: null });
             const latest = zonedIso(d.delivered_date || d.timestamp, IST);
             if (latest) out.push({ at: latest, description: clean(d.scan_remark) || clean(d.status), location: where(d.location), remark: d.estimated_date && !d.delivered_date ? `Expected ${String(d.estimated_date).slice(0, 10)}` : null, code: this.statusCode(d.status, d.scan_remark) });
@@ -319,7 +345,7 @@ export default {
             const where = clean(r.destination) ? `${clean(r.destination)}${clean(r.destination_country) ? ', ' + clean(r.destination_country) : ''}` : null;
             const ref = [r.tracking_number && `Tracking ${clean(r.tracking_number)}`, r.live_tracking_link && clean(r.live_tracking_link)].filter(Boolean).join(' · ') || null;
             const out = [];
-            if (r.booking_date) out.push({ at: utc(`${String(r.booking_date).slice(0, 10)}T08:00:00`), description: 'Booked with Al-Jazeera Cargo', location: clean(r.origin) || null, remark: null, code: null });
+            if (r.booking_date) out.push({ at: utc(`${String(r.booking_date).slice(0, 10)}T08:00:00`), description: 'Record Created with Al-Jazeera Cargo', location: clean(r.origin) || null, remark: null, code: null });
             for (const h of Array.isArray(r.status_history) ? r.status_history : []) {
                 if (h?.status && h.at) out.push({ at: utc(h.at), description: clean(h.status), location: null, remark: null, code: carrierTextToStatus(h.status) });
             }

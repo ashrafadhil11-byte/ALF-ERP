@@ -21,7 +21,7 @@ test('Al-Jazeera: booking, history and the current status, in UTC', async () => 
         status: 'Out for Delivery', updated_date: '2026-11-30T10:00:00', tracking_number: 'T1',
         status_history: [{ status: 'Departed in Transit', at: '2026-11-24T04:00:00' }] }]) }, 'MBL-01357');
     assert.equal(ev.length, 3);
-    assert.equal(ev[0].description, 'Booked with Al-Jazeera Cargo');
+    assert.equal(ev[0].description, 'Record Created with Al-Jazeera Cargo');
     assert.equal(ev[1].at, '2026-11-24T04:00:00.000Z');
     assert.equal(ev[2].code, 'OUT_FOR_DELIVERY');
     assert.equal(ev[2].location, 'BUJUMBURA, Burundi');
@@ -155,4 +155,61 @@ test('tracking shows the Al-Farha Online order date, not the day the order reach
     assert.equal(out.milestones[0].updates[0].at, '2026-08-23');
     assert.equal(out.milestones[1].at, '2026-10-02T00:32:00Z');                                      // other steps untouched
     assert.equal(withOrderDate(j, { booked_at: '2026-12-02T06:59:07Z' }), j);
+});
+
+test('customer journey: In Transit to Hub shows with our hub town; agents, carriers and notes never show', async () => {
+    const { customerJourney, tidyPlace } = await import('../api/_lib/customerJourney.js');
+    const b = { current_status_code: 'CARRIER_COLLECTED', current_stage: 4, origin_city: 'Duqm', dest_city: 'Rabigh', fwd_agent: 'SMSA', delivery_agent: 'Eagle Freight Express MCT' };
+    const j = customerJourney(b, [
+        { status_code: 'RECEIVED_BRANCH', location: 'Duqm, OM', event_at: '2026-11-30T08:48:00Z' },
+        { status_code: 'OUTBOUND_HUB', location: 'Duqm, OM', remark: 'To: Muscat', event_at: '2026-12-02T02:00:00Z' },
+        { status_code: 'ASSIGNED_TO_AGENT', location: 'Oman', remark: 'Agent: SMSA / 291755885323', event_at: '2026-12-02T08:54:00Z' },
+        { status_code: 'CARRIER_COLLECTED', location: 'SMSA Sorting Facility Muscat', remark: 'Collected by SMSA Express • SMSA', event_at: '2026-12-02T12:00:00Z' },
+        { status_code: null, location: 'Muscat', remark: 'Record Created with SMSA Express', event_at: '2026-12-02T11:00:00Z' }
+    ]);
+    const origin = j.milestones[1], transit = j.milestones[2];
+    assert.deepEqual(origin.updates.map(u => u.title), ['Received at our branch', 'On its way to our Muscat hub', 'Prepared for departure']);
+    assert.equal(origin.updates[0].place, 'Duqm');                                  // "Duqm, OM" cleaned
+    assert.deepEqual(transit.updates.map(u => u.title), ['Arrived at sorting hub']);
+    assert.equal(transit.updates[0].place, 'Muscat');                              // carrier name taken out of the place
+    assert.equal(j.stage, 3);
+    const all = JSON.stringify(j);
+    for (const bad of ['SMSA', 'Eagle', '291755885323', 'Agent', 'Record Created', 'Collected by']) assert.ok(!all.includes(bad), bad);
+    assert.equal(tidyPlace('Duqm, OM'), 'Duqm');
+    // a place naming this shipment's agent is dropped
+    const k = customerJourney(b, [{ status_code: 'ARRIVED_DEST_HUB', location: 'Eagle Freight Hub', event_at: '2026-12-05T00:00:00Z' }]);
+    assert.ok(!JSON.stringify(k).includes('Eagle'));
+    // "To:" notes with anything but a town are ignored
+    const m = customerJourney(b, [{ status_code: 'OUTBOUND_HUB', location: 'Duqm', remark: 'To: Muscat via SMSA 12345', event_at: '2026-12-02T02:00:00Z' }]);
+    assert.equal(m.milestones[1].updates[0].title, 'On its way to our hub');
+});
+
+test('carrier updates: first records are "Record Created with", the first pick-up scan is "Collected by" (forwarding leg only)', async () => {
+    const { tidyCarrierEvents } = await import('../api/_lib/integrations/connectors.js');
+    const ev = [
+        { at: '2026-12-01T01:00:00Z', description: 'Shipment information received', code: null },
+        { at: '2026-12-01T02:00:00Z', description: 'Not received yet from shipper', code: null },
+        { at: '2026-12-01T03:00:00Z', description: 'Shipment Received at SMSA Sorting Facility', location: 'Muscat', code: null },
+        { at: '2026-12-01T04:00:00Z', description: 'Shipment Received at SMSA Sorting Facility', code: null },
+        { at: '2026-12-01T05:00:00Z', description: 'Delivered', code: 'DELIVERED' }
+    ];
+    const out = tidyCarrierEvents(ev, 'SMSA Express', true).map(e => [e.description, e.code]);
+    assert.deepEqual(out, [
+        ['Record Created with SMSA Express', null], ['Record Created with SMSA Express', null],
+        ['Collected by SMSA Express', 'CARRIER_COLLECTED'], ['Shipment Received at SMSA Sorting Facility', null], ['Delivered', 'DELIVERED']]);
+    const last = tidyCarrierEvents(ev, 'Cargo Track', false);                       // last-mile partner: no "collected" step
+    assert.ok(!last.some(e => e.code === 'CARRIER_COLLECTED'));
+    assert.equal(last[0].description, 'Record Created with Cargo Track');
+});
+
+test('customer emails never name the forwarding or delivery agent, or show internal status names', async () => {
+    const { buildEmail, wording } = await import('../api/_lib/customerEmail.js');
+    const b = { awb: '0650105', shipper: 'Sajidali', consignee: 'Sakthivel', dest_city: 'Rabigh', dest_country: 'Saudi Arabia', pieces: 1, weight: 28.4,
+        delivery_agent: 'Eagle Freight Express MCT', delivery_docket: 'LR998877', fwd_agent: 'SMSA', fwd_docket: '291755885323', status_label: 'Assigned Forwarding Agent' };
+    for (const code of ['ASSIGNED_DELIVERY_AGENT', 'OUT_FOR_DELIVERY', 'HANDED_TO_AGENT', 'CARRIER_COLLECTED', 'ASSIGNED_TO_AGENT']) {
+        const m = buildEmail(b, code);
+        const text = JSON.stringify(m);
+        for (const bad of ['Eagle', 'LR998877', 'SMSA', '291755885323', 'Forwarding Agent']) assert.ok(!text.includes(bad), `${code}: ${bad}`);
+    }
+    assert.equal(wording('ASSIGNED_TO_AGENT', b)[0], 'Your shipment has moved on');
 });

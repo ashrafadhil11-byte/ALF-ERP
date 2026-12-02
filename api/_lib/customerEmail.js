@@ -32,12 +32,13 @@ export function wording(code, b) {
         DEPARTED_ORIGIN: ['Your shipment is on its way ✈️', `Your shipment has left Oman and is on its way to ${to}.`],
         IMPORT_CUSTOMS: ['Your shipment is in customs', `Your shipment has arrived in ${b.dest_country || 'the destination country'} and is now being cleared by customs. This usually takes a few days — we will tell you when it is out for delivery.`],
         CUSTOMS_HOLD: ['Your shipment is held at customs', `Customs in ${b.dest_country || 'the destination country'} has held your shipment for checks. Our team is on it — we may contact you if documents are needed.`],
-        ASSIGNED_DELIVERY_AGENT: ['With our delivery partner', `Your shipment is with our delivery partner${b.delivery_agent ? ` ${b.delivery_agent}` : ''} for the last mile to ${to}.`],
+        ASSIGNED_DELIVERY_AGENT: ['With our delivery team', `Your shipment is with our delivery team for the last mile to ${to}.`],
         OUT_FOR_DELIVERY: ['Out for delivery today 🚚', `Good news — your shipment is out for delivery to ${b.consignee || 'the receiver'} in ${to}. Please make sure someone is available to receive it.`],
         READY_FOR_COLLECTION: ['Ready for collection', `Your shipment is ready to be collected in ${to}.`],
         DELIVERED: ['Delivered 🎉', `Your shipment was delivered to ${b.consignee || 'the receiver'} in ${to}. Thank you for choosing Al-Farha Cargo!`]
     };
-    return W[code] || [b.status_label || 'Shipment update', `Your shipment's status is now: ${b.status_label || code}.`];
+    // any other update: friendly words only (the ERP's own status names can name agents or internal steps)
+    return W[code] || ['Your shipment has moved on', 'There is a new update on your shipment. Track it below to see every step.'];
 }
 
 /** the email: subject, a beautiful HTML version and a plain-text version */
@@ -52,7 +53,6 @@ export function buildEmail(b, code, opts = {}) {
         ['From', esc([b.origin_city, 'Oman'].filter(Boolean).join(', '))],
         ['To', esc([b.consignee, [b.dest_city, b.dest_country].filter(Boolean).join(', ')].filter(Boolean).join(' — '))],
         ['Boxes · weight', esc(`${b.pieces || 1} box${(b.pieces || 1) > 1 ? 'es' : ''} · ${+b.chargeable_weight || +b.weight || 0} kg`)],
-        (code === 'OUT_FOR_DELIVERY' || code === 'ASSIGNED_DELIVERY_AGENT') && b.delivery_docket ? ['Delivery partner', esc(`${b.delivery_agent || ''} · ${b.delivery_docket}`)] : null,
         ['Booked on', esc(day(b.booked_at))]
     ].filter(Boolean);
     const steps = STEPS.map(([label, s], i) => {
