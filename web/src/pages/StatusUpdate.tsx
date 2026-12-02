@@ -13,7 +13,7 @@ import { pickBoxes } from '../lib/pickBoxes';
 import { beep, toast } from '../lib/toast';
 
 const STAGES = ['', 'Booking', 'Pickup', 'Origin', 'Export', 'Transit', 'Destination', 'Last Mile', 'Delivered', 'Review'];
-const CARRIERS = ['SMSA', 'Aramex', 'DHL', 'Delhivery', 'FedEx', 'UPS', 'India Post', 'Nepal Post'];
+const CARRIERS = ['Al-Jazeera Cargo', 'Cargo Track', 'SMSA', 'Aramex', 'DHL', 'Delhivery', 'FedEx', 'UPS', 'India Post', 'Nepal Post'];
 type Extra = { id: string; label: string; kind: 'agent' | 'docket' | 'text' };
 const EXTRA: Record<string, Extra[]> = {
     agent_docket: [{ id: 'fwd_agent', label: 'Forwarding agent', kind: 'agent' }, { id: 'fwd_docket', label: 'Agent docket no.', kind: 'docket' }],

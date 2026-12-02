@@ -6,6 +6,7 @@
 import { serviceHeaders } from './auth.js';
 import { callApi } from './integrations/http.js';
 
+export const TRACK_SITE = 'https://track-alf.vercel.app';
 export const DEFAULT_SEND_ON = ['BOOKED', 'IMPORT_CUSTOMS', 'OUT_FOR_DELIVERY', 'DELIVERED'];
 const rest = () => `${process.env.SUPABASE_URL}/rest/v1`;
 const enc = encodeURIComponent;
@@ -42,8 +43,8 @@ export function wording(code, b) {
 /** the email: subject, a beautiful HTML version and a plain-text version */
 export function buildEmail(b, code, opts = {}) {
     const [head, line] = wording(code, b);
-    const site = String(opts.site_url || 'https://alf-erp.vercel.app').replace(/\/$/, '');
-    const track = `${site}/app/track?awb=${enc(b.awb)}`;
+    // the customer tracking site (its own address; customers never get the ERP's)
+    const track = `${String(opts.track_url || TRACK_SITE).replace(/\/$/, '')}/t/${enc(b.awb)}`;
     const stage = STAGE[code] || 1;
     const name = String(b.shipper || '').trim().split(/\s+/)[0] || 'there';
     const rows = [
@@ -124,7 +125,7 @@ export async function customerUpdates(awbs) {
         const branches = await get(`branches?branch_code=in.(${enc([...new Set(mine.map(x => `"${x.b.branch_code}"`))].join(','))})&select=branch_code,branch_name,phone_number`);
         const messages = mine.map(x => {
             const br = branches.find(y => y.branch_code === x.b.branch_code) || {};
-            const m = buildEmail({ ...x.b, status_label: x.b.current_status }, x.code, { site_url: row.config?.site_url, branch_phone: br.phone_number, branch_name: br.branch_name });
+            const m = buildEmail({ ...x.b, status_label: x.b.current_status }, x.code, { track_url: row.config?.track_url, branch_phone: br.phone_number, branch_name: br.branch_name });
             return { to: x.to, ...m };
         });
         let results = [];

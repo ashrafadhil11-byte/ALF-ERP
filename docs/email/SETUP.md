@@ -20,7 +20,7 @@ Limits: about 100 emails a day on a free Gmail account, 1,500 a day on Google Wo
 Super admin → Settings → **Integrations** → **Add** → type **Customer emails (Google Apps Script)**:
 - **Base URL**: the `/exec` URL · **secret**: the same `ERP_SECRET` text
 - **send_on**: tick the updates to email · **reply_to**: where customer replies should go (optional)
-- **site_url**: the ERP address used for the "Track your shipment" button
+- **track_url**: the customer tracking site used for the "Track your shipment" button (default https://track-alf.vercel.app)
 Save, switch it **on**, then **Test** with your own email address — a sample "Out for delivery" email arrives.
 
 ## How it works

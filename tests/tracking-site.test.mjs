@@ -1,0 +1,93 @@
+// Run: node --test tests/
+// Al-Jazeera Cargo + Cargo Track carriers, and the five customer steps the tracking site shows.
+import test from 'node:test';
+import assert from 'node:assert';
+import CONNECTORS, { carrierForAgent } from '../api/_lib/integrations/connectors.js';
+import { customerJourney, placeOf } from '../api/_lib/customerJourney.js';
+import { buildEmail } from '../api/_lib/customerEmail.js';
+
+const callWith = (reply) => async () => reply;
+
+test('carriers are picked by agent name', () => {
+    assert.equal(carrierForAgent('AL JAZEERA CARGO'), 'aljazeera');
+    assert.equal(carrierForAgent('Al-Jazira Cargo LLC'), 'aljazeera');
+    assert.equal(carrierForAgent('Cargo Track'), 'cargotrack');
+    assert.equal(carrierForAgent('Eagle Freight'), 'cargotrack');
+});
+
+test('Al-Jazeera: booking, history and the current status, in UTC', async () => {
+    const ev = await CONNECTORS.aljazeera.fetchEvents({ call: callWith([{
+        invoice_number: 'MBL-01357', booking_date: '2026-11-20', origin: 'Salalah', destination: 'BUJUMBURA', destination_country: 'Burundi',
+        status: 'Out for Delivery', updated_date: '2026-11-30T10:00:00', tracking_number: 'T1',
+        status_history: [{ status: 'Departed in Transit', at: '2026-11-24T04:00:00' }] }]) }, 'MBL-01357');
+    assert.equal(ev.length, 3);
+    assert.equal(ev[0].description, 'Booked with Al-Jazeera Cargo');
+    assert.equal(ev[1].at, '2026-11-24T04:00:00.000Z');
+    assert.equal(ev[2].code, 'OUT_FOR_DELIVERY');
+    assert.equal(ev[2].location, 'BUJUMBURA, Burundi');
+    await assert.rejects(CONNECTORS.aljazeera.fetchEvents({ call: callWith([]) }, 'X'), /does not know invoice/);
+});
+
+test('Cargo Track: India time, delivered kept after out-for-delivery, no address as a place', async () => {
+    const ev = await CONNECTORS.cargotrack.fetchEvents({ call: callWith({ status: true, current_status: {
+        lr_no: 'CT18479', company: 'Eagle Freight', sending_date: '11/20/2026', received_date: '2026-11-22 09:30:00',
+        out_for_delivery: '2026-11-23 10:00:00', delivered: '2026-11-23 09:00:00', receiver_address: '12 Main Road, Kannur' } }) }, 'CT18479');
+    assert.deepEqual(ev.map(e => e.code), [null, 'ARRIVED_DEST_HUB', 'OUT_FOR_DELIVERY', 'DELIVERED']);
+    assert.equal(ev[1].at, '2026-11-22T04:00:00.000Z');                          // 09:30 IST
+    assert.ok(ev[3].at > ev[2].at);
+    assert.equal(ev[3].location, null);
+    assert.match(ev[3].remark, /Kannur/);
+});
+
+test('customer journey: five steps, each once, internal steps hidden', () => {
+    const j = customerJourney(
+        { current_status_code: 'IN_TRANSIT', current_stage: 5, booked_at: '2026-11-20T08:00:00Z', origin_city: 'Salalah', dest_city: 'Bujumbura' },
+        [{ status_code: 'BOOKED', location: 'ALFSLL', event_at: '2026-11-20T08:00:00Z' },
+         { status_code: 'RECEIVED_BRANCH', location: 'ALFSLL', event_at: '2026-11-20T09:00:00Z' },
+         { status_code: 'SORTING', location: 'Global', event_at: '2026-11-21T09:00:00Z' },
+         { status_code: 'CONSOLIDATED', location: 'ALFSLL', event_at: '2026-11-21T10:00:00Z' },
+         { status_code: 'IN_TRANSIT', location: 'DUBAI', event_at: '2026-11-24T04:00:00Z' },
+         { status_code: 'DEPARTED_ORIGIN', location: 'MUSCAT', event_at: '2026-11-23T22:00:00Z' }],
+        { ALFSLL: 'Salalah' });
+    assert.deepEqual(j.milestones.map(m => m.title), ['Booked', 'Origin', 'In transit', 'Last mile', 'Delivered']);
+    assert.equal(j.stage, 3);
+    assert.deepEqual(j.milestones.map(m => m.done), [true, true, true, false, false]);
+    assert.equal(j.milestones[0].place, 'Salalah');                             // branch code -> town
+    assert.equal(j.milestones[2].place, 'Muscat');                              // first time in transit, title case
+    assert.equal(j.milestones[2].at, '2026-11-23T22:00:00Z');
+    assert.equal(j.milestones[3].at, null);
+    const text = JSON.stringify(j);
+    assert.ok(!/ALFSLL|SORTING|CONSOLIDATED|Global/.test(text));
+});
+
+test('customer journey: a scan recorded by our branch never places a later step in that branch', () => {
+    const j = customerJourney({ current_status_code: 'ARRIVED_DEST_HUB', current_stage: 6, origin_city: 'Salalah', dest_city: 'Bujumbura' },
+        [{ status_code: 'ARRIVED_DEST_HUB', location: 'ALFSLL', event_at: '2026-12-01T05:41:00Z' }], { ALFSLL: 'Salalah' });
+    assert.equal(j.current.key, 'lastmile');
+    assert.equal(j.milestones[3].place, 'Bujumbura');
+});
+
+test('customer journey: problems show as one calm notice; out for delivery gets its own line', () => {
+    const hold = customerJourney({ current_status_code: 'CUSTOMS_HOLD', current_stage: null }, [{ status_code: 'IMPORT_CUSTOMS', event_at: '2026-11-29T08:00:00Z' }]);
+    assert.equal(hold.notice.title, 'With customs');
+    assert.equal(hold.current.key, 'transit');
+    const ofd = customerJourney({ current_status_code: 'OUT_FOR_DELIVERY', current_stage: 7 }, []);
+    assert.match(ofd.headline, /on its way to your door/);
+    const done = customerJourney({ current_status_code: 'REVIEWED', current_stage: 9, delivered_at: '2026-11-18T12:30:00Z' }, []);
+    assert.equal(done.stage, 5);
+    assert.equal(done.milestones[4].at, '2026-11-18T12:30:00Z');
+});
+
+test('placeOf: codes and "Global" vanish, real places stay', () => {
+    assert.equal(placeOf('Global'), null);
+    assert.equal(placeOf('ALF123'), null);
+    assert.equal(placeOf('Kochi'), 'Kochi');
+    assert.equal(placeOf('BUJUMBURA, BURUNDI'), 'Bujumbura, Burundi');
+    assert.equal(placeOf('ALFSLL', { ALFSLL: 'Salalah' }, false), null);
+});
+
+test('customer emails link to the tracking site, never the ERP', () => {
+    const m = buildEmail({ awb: '311000045', shipper: 'Ali' }, 'BOOKED');
+    assert.match(m.html, /https:\/\/track-alf\.vercel\.app\/t\/311000045/);
+    assert.ok(!m.html.includes('alf-erp'));
+});

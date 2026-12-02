@@ -81,6 +81,8 @@ export function carrierForAgent(agent) {
     if (a.includes('DELHIVERY')) return 'delhivery';
     if (a.includes('ARAMEX')) return 'aramex';
     if (a.includes('DHL')) return 'dhl';
+    if (a.includes('JAZEERA') || a.includes('JAZIRA')) return 'aljazeera';                       // Al-Jazeera Cargo (forwarding)
+    if (/CARGO\s*TRACK|EAGLE\s*FREIGHT/.test(a)) return 'cargotrack';                           // Cargo Track (delivery, India)
     return '17track'; // FedEx, UPS, India Post, etc. — 17Track covers most carriers
 }
 
@@ -293,6 +295,92 @@ export default {
             const events = await this.fetchEvents({ call }, input.value);
             const last = events[events.length - 1];
             return { ok: true, message: `${last?.description || 'No status'}${last?.location ? ' · ' + last.location : ''}`, sample: last };
+        }
+    },
+
+    // -----------------------------------------------------------------
+    //  Al-Jazeera Cargo (forwarding agent) — their invoice record (no key). Docket = their invoice no., e.g. MBL-01357.
+    // -----------------------------------------------------------------
+    aljazeera: {
+        label: 'Al-Jazeera Cargo (forwarding, invoice no., no key)',
+        kinds: ['carrier'],
+        baseUrl: 'https://jazeera-cargo-link.base44.app',
+        secrets: {},
+        noKey: true,
+        endpoints: {
+            invoice: { method: 'GET', path: '/api/apps/6a2e2a80f22654c79c5c32a8/entities/Invoice',
+                query: ({ params }) => ({ q: JSON.stringify({ invoice_number: clean(params.no).toUpperCase() }) }) }
+        },
+        async fetchEvents({ call }, no) {
+            const d = await call('invoice', { no });
+            const r = (Array.isArray(d) ? d : []).find(x => x && !x.is_deleted);
+            if (!r) throw new Error(`Al-Jazeera Cargo does not know invoice ${clean(no)} (check the number)`);
+            const utc = (v) => zonedIso(v, '+00:00');
+            const where = clean(r.destination) ? `${clean(r.destination)}${clean(r.destination_country) ? ', ' + clean(r.destination_country) : ''}` : null;
+            const ref = [r.tracking_number && `Tracking ${clean(r.tracking_number)}`, r.live_tracking_link && clean(r.live_tracking_link)].filter(Boolean).join(' · ') || null;
+            const out = [];
+            if (r.booking_date) out.push({ at: utc(`${String(r.booking_date).slice(0, 10)}T08:00:00`), description: 'Booked with Al-Jazeera Cargo', location: clean(r.origin) || null, remark: null, code: null });
+            for (const h of Array.isArray(r.status_history) ? r.status_history : []) {
+                if (h?.status && h.at) out.push({ at: utc(h.at), description: clean(h.status), location: null, remark: null, code: carrierTextToStatus(h.status) });
+            }
+            // the current status (their history does not always hold the latest one)
+            const last = out[out.length - 1];
+            if (clean(r.status) && (!last || last.description !== clean(r.status))) {
+                out.push({ at: utc(r.updated_date) || new Date().toISOString(), description: clean(r.status), location: where, remark: ref, code: carrierTextToStatus(r.status) });
+            } else if (last && ref) last.remark = ref;
+            return out.filter(e => e.at);
+        },
+        testInput: 'Invoice no. (e.g. MBL-01357)',
+        async test({ call, input }) {
+            const events = await this.fetchEvents({ call }, input.value);
+            const last = events[events.length - 1];
+            return { ok: true, message: `${last?.description || 'No status'}${last?.location ? ' · ' + last.location : ''}`, sample: last };
+        }
+    },
+
+    // -----------------------------------------------------------------
+    //  Cargo Track (delivery agent, India — e.g. Eagle Freight) — LR number (no key), e.g. CT18479. Times are India time.
+    // -----------------------------------------------------------------
+    cargotrack: {
+        label: 'Cargo Track (delivery, LR number, no key)',
+        kinds: ['carrier'],
+        baseUrl: 'https://cargotrack.co.in',
+        secrets: {},
+        noKey: true,
+        endpoints: {
+            lr: { method: 'GET', path: '/api_proxy.php', query: ({ params }) => ({ endpoint: 'lr', search: clean(params.lr).toUpperCase() }),
+                isOk: (d, res) => res.ok && d && d.status === true }
+        },
+        async fetchEvents({ call }, lr) {
+            let d;
+            try { d = await call('lr', { lr }); }
+            catch (e) { throw new Error(`Cargo Track does not know LR ${clean(lr)} (check the LR number)`); }
+            const c = d.current_status || (Array.isArray(d.data) ? d.data[0] : null);
+            if (!c) throw new Error(`Cargo Track has no status for LR ${clean(lr)}`);
+            const IST = '+05:30';
+            const day = (v) => { const m = String(v || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); return m ? `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}T12:00:00` : v; };   // m/d/yyyy
+            const at = (v) => v ? zonedIso(String(day(v)).replace(' ', 'T'), IST) : null;
+            const who = clean(c.company) || 'Cargo Track';
+            const out = [];
+            if (c.sending_date) out.push({ at: at(c.sending_date), description: `Sent to the delivery partner (${who})`, location: null, remark: `LR ${clean(c.lr_no)}`, code: null });
+            if (c.received_date) out.push({ at: at(c.received_date), description: 'Received by the delivery partner', location: null, remark: null, code: 'ARRIVED_DEST_HUB' });
+            if (c.out_for_delivery) out.push({ at: at(c.out_for_delivery), description: 'Out for delivery', location: null, remark: null, code: 'OUT_FOR_DELIVERY' });
+            if (c.not_delivered) out.push({ at: at(c.not_delivered), description: 'Delivery attempt failed', location: null, remark: clean(c.reason) || null, code: 'DELIVERY_FAILED' });
+            if (c.delivered) {
+                // their "delivered" time is sometimes a little before "out for delivery": keep delivered last
+                const ofd = out.find(e => e.code === 'OUT_FOR_DELIVERY')?.at;
+                let t = at(c.delivered);
+                if (ofd && t && t <= ofd) t = new Date(Date.parse(ofd) + 60e3).toISOString();
+                // the receiver's address is for staff only (remark), never a "place" customers could see
+                out.push({ at: t, description: 'Delivered', location: null, remark: [clean(c.reason), clean(c.receiver_address)].filter(Boolean).join(' · ') || null, code: 'DELIVERED' });
+            }
+            return out.filter(e => e.at).sort((a, b) => a.at.localeCompare(b.at));
+        },
+        testInput: 'LR number (e.g. CT18479)',
+        async test({ call, input }) {
+            const events = await this.fetchEvents({ call }, input.value);
+            const last = events[events.length - 1];
+            return { ok: true, message: `${last?.description || 'No status'}${last?.remark ? ' · ' + last.remark : ''}`, sample: last };
         }
     },
 
@@ -613,7 +701,7 @@ export default {
         kinds: ['notification'],
         secrets: { secret: 'EMAIL_GAS_SECRET' },
         requiredSecrets: ['secret'],
-        config: { from_name: 'Al-Farha Cargo', reply_to: '', site_url: 'https://alf-erp.vercel.app', send_on: 'BOOKED,IMPORT_CUSTOMS,OUT_FOR_DELIVERY,DELIVERED' },
+        config: { from_name: 'Al-Farha Cargo', reply_to: '', track_url: 'https://track-alf.vercel.app', send_on: 'BOOKED,IMPORT_CUSTOMS,OUT_FOR_DELIVERY,DELIVERED' },
         testInput: 'email address',
         endpoints: {
             send: { method: 'POST', path: '', timeoutMs: 25000,
@@ -624,7 +712,7 @@ export default {
             const { buildEmail } = await import('../customerEmail.js');
             const to = String(input.value || '').trim();
             const m = buildEmail({ awb: '311000045', shipper: 'Test Customer', consignee: 'Fathima S.', origin_city: 'Salalah', dest_city: 'Kochi', dest_country: 'India',
-                pieces: 3, chargeable_weight: 42.5, booked_at: new Date().toISOString() }, 'OUT_FOR_DELIVERY', { site_url: row?.config?.site_url });
+                pieces: 3, chargeable_weight: 42.5, booked_at: new Date().toISOString() }, 'OUT_FOR_DELIVERY', { track_url: row?.config?.track_url });
             const d = await call('send', { messages: [{ to, ...m, subject: '[Test] ' + m.subject }] });
             const r = d.results?.[0];
             if (r && !r.ok) return { ok: false, message: r.error || 'Not sent.' };

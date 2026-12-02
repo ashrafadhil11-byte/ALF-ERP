@@ -26,12 +26,12 @@ test('only chosen updates, with a good address, not sent before', () => {
 });
 
 test('the email: subject, greeting, details, tracking link, no raw HTML from data', () => {
-    const m = buildEmail({ ...b, consignee: '<script>x</script>' }, 'OUT_FOR_DELIVERY', { site_url: 'https://erp.example.com/', branch_phone: '+968 2321 0000' });
+    const m = buildEmail({ ...b, consignee: '<script>x</script>' }, 'OUT_FOR_DELIVERY', { track_url: 'https://track.example.com/', branch_phone: '+968 2321 0000' });
     assert.match(m.subject, /Out for delivery today — 311000045/);
     assert.match(m.html, /Hello Ali,/);
-    assert.match(m.html, /https:\/\/erp\.example\.com\/app\/track\?awb=311000045/);
+    assert.match(m.html, /https:\/\/track\.example\.com\/t\/311000045/);
     assert.match(m.html, /\+968 2321 0000/);
     assert.ok(!m.html.includes('<script>x'));
-    assert.match(m.text, /Track: https:\/\/erp\.example\.com\/app\/track\?awb=311000045/);
+    assert.match(m.text, /Track: https:\/\/track\.example\.com\/t\/311000045/);
     assert.match(buildEmail(b, 'IMPORT_CUSTOMS').html, /cleared by customs/);
 });

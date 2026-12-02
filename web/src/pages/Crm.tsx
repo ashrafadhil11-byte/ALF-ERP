@@ -8,10 +8,11 @@ import { api } from '../lib/api';
 import { toast } from '../lib/toast';
 import { whatsapp, whatsappOpen } from '../lib/whatsapp';
 import './crm.css';
+import { trackLink } from '../lib/trackLink';
 
 type Customer = { id: number; name?: string; whatsapp?: string; phone?: string; customer_no?: string; civil_id?: string; stats?: { shipments?: number } };
 
-const track = (a?: string) => `${location.origin}/track.html?awb=${encodeURIComponent(a || '')}`;
+const track = (a?: string) => trackLink(a);   // the customer tracking site, never the ERP
 export const TPL: Record<string, [label: string, make: (c: string, a?: string) => string, needsAwb?: boolean]> = {
     hello: ['Hello', (c) => `Hello ${c},\n\nThis is Al-Farha Cargo. How can we help you today?`],
     booked: ['Booking confirmed', (c, a) => `Hello ${c},\n\nYour booking with *Al-Farha Cargo* is confirmed.\n📦 *Tracking ID:* ${a || '—'}\n\nTrack anytime: ${track(a)}\n\nThank you for choosing Al-Farha Cargo.`, true],

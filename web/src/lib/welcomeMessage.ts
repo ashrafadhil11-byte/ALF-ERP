@@ -1,3 +1,4 @@
+import { trackLink } from './trackLink';
 // The WhatsApp welcome + "booking confirmed" message to the customer (sender). WhatsApp formatting: *bold*, _italic_.
 // Used after an Al-Farha Online order is added, by the shipment card's WhatsApp button and the booking done screen.
 type B = { awb: string; shipper?: string | null; consignee?: string | null; dest_city?: string | null; dest_country?: string | null;
@@ -6,7 +7,7 @@ type B = { awb: string; shipper?: string | null; consignee?: string | null; dest
 /** Omani local numbers (8 digits) get +968 */
 export const customerPhone = (p?: string | null) => { const d = String(p || '').replace(/\D/g, '').replace(/^00/, ''); return d.length === 8 ? '968' + d : d; };
 
-export function welcomeMessage(b: B, site = typeof location !== 'undefined' ? location.origin : 'https://alf-erp.vercel.app') {
+export function welcomeMessage(b: B) {
     const first = String(b.shipper || '').trim().split(/\s+/)[0] || 'there';
     const to = [b.dest_city, b.dest_country].filter(Boolean).join(', ');
     const boxes = +(b.pieces || 0) || 1;
@@ -23,7 +24,7 @@ export function welcomeMessage(b: B, site = typeof location !== 'undefined' ? lo
         `🧳 *Boxes:* ${boxes}${kg ? `  ·  ⚖️ ${kg} kg` : ''}`,
         '',
         `🔎 *Track it anytime:*`,
-        `${site.replace(/\/$/, '')}/app/track?awb=${encodeURIComponent(b.awb)}`,
+        trackLink(b.awb),   // the customer tracking site, never the ERP
         '',
         'We will keep you updated at every step of the journey ✈️🚚',
         'Questions? Just reply to this message 💬',

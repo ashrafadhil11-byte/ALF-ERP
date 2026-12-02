@@ -224,3 +224,9 @@
 ## Needs setting once
 - **CRON_SECRET** in Vercel → Settings → Environment Variables (Production): any long random text. Vercel then signs its
   scheduled calls; without it the 8 pm summary save and the nightly backup do not run (the pages still work).
+
+## Customer tracking site (track-alf) and two new carriers (Dec 2026)
+- **Al-Jazeera Cargo** (forwarding agent, by invoice no. e.g. MBL-01357) and **Cargo Track** (delivery agent, by LR no. e.g. CT18479) sync automatically; no keys needed. Pick them as the carrier in Status update.
+- Customers now track on **track-alf.vercel.app** (its own GitHub repo and Vercel project). WhatsApp messages, emails and review links all point there; old ERP tracking links forward there.
+- Customers see five steps only: **Booked > Origin > In transit > Last mile > Delivered**, each once, with time and town. Internal steps (sorting, consolidation, agent hand-overs), branch codes, remarks, names and addresses are never sent to the site. Holds and failed deliveries show as one calm notice.
+- The page is a shipment "ticket" with the route, a 5-step progress bar, a scannable barcode, the journey and the delivery review. Icons only, no emojis.

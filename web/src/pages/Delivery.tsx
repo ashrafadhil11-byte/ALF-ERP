@@ -14,6 +14,7 @@ import { clean } from '../lib/format';
 import { beep, toast } from '../lib/toast';
 import './delivery.css';
 import { whatsapp } from '../lib/whatsapp';
+import { trackLink } from '../lib/trackLink';
 
 const AGENTS = ['Aramex', 'SMSA Express', 'DHL Express', 'FedEx', 'UPS', 'India Post', 'Blue Dart', 'DTDC', 'Delhivery', 'Professional Couriers', 'Pakistan Post', 'TCS', 'Leopards', 'Sundarban Courier', 'Nepal Post', 'Naqel', 'Oman Post'];
 type Tab = 'mine' | 'ready' | 'out' | 'done';
@@ -165,7 +166,7 @@ export function Delivery() {
     const [rOpen, setROpen] = useState(false);
     const [rv, setRv] = useState<{ awb: string; link: string; msg: string; n: string; name?: string } | null>(null);
     function openReview(awb: string, token: string, phone?: string, name?: string) {
-        const link = `${location.origin}/track.html?awb=${encodeURIComponent(awb)}&r=${token}`;
+        const link = trackLink(awb, token);   // the customer tracking site, never the ERP
         const msg = `Hello${name ? ' ' + name : ''}, your Al-Farha Cargo shipment ${awb} has been delivered. We'd love your feedback — please rate us here: ${link}`;
         setRv({ awb, link, msg, n: waNum(phone), name }); setROpen(true);
     }
