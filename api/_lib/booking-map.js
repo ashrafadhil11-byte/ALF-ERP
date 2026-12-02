@@ -13,6 +13,7 @@ export const EDITABLE_FIELDS = {
     weight: 'number', pieces: 'int', declared_value: 'number', amount: 'number', intake_mode: 'intake',
     // full booking form (Phase A)
     dest_country_code: 'iso2', cargo_type_code: 'cargo', receiver_whatsapp: 'text', shipper_id_no: 'text',
+    shipper_whatsapp: 'text', receiver_state: 'text', receiver_district: 'text', receiver_id_no: 'text',
     contents: 'text', notes: 'text', payment_method: 'text', chargeable_weight: 'number', boxes: 'boxes'
 };
 const properCase = (s) => s.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());

@@ -6,6 +6,7 @@ import { Modal } from './Modal';
 import { Icon } from './Icon';
 import { api } from '../lib/api';
 import { toast } from '../lib/toast';
+import { MODES, KINDS, numberLabel, numberHint, type Mode, type Kind } from '../lib/loadModes';
 
 type Cand = { awb: string; consignee?: string; dest_city?: string; booked_at: string; at_branches: string[]; boxes: number[]; boxes_total: number; weight: number; reason?: string };
 type Plan = { dest: string; max_kg: number; total_kg: number; free_kg: number; shipments: number; boxes: number; picked: Cand[]; waiting: Cand[]; too_heavy: Cand[]; split: Cand[] };
@@ -21,7 +22,9 @@ export function LoadPlanner({ open, onClose, onCreated }: { open: boolean; onClo
     const [plan, setPlan] = useState<Plan | null>(null);
     const [drop, setDrop] = useState<Set<string>>(new Set());
     const [busy, setBusy] = useState(false);
-    const [kind, setKind] = useState<'mawb' | 'bag' | 'container'>('mawb');
+    const [mode, setMode] = useState<Mode>('air');
+    const [kind, setKind] = useState<Kind>('mawb');
+    const pickMode = (m: Mode) => { setMode(m); setKind(KINDS[m][0][0]); };
     const [no, setNo] = useState('');
     const [boxStart, setBoxStart] = useState('');
 
@@ -47,10 +50,10 @@ export function LoadPlanner({ open, onClose, onCreated }: { open: boolean; onClo
 
     async function create() {
         if (!chosen.length) return toast(false, 'Nothing chosen to load.');
-        if (!no.trim()) return toast(false, `Enter the ${kind === 'mawb' ? 'MAWB' : kind} number.`);
+        if (!no.trim()) return toast(false, `Enter the ${numberLabel(kind).toLowerCase().replace('mawb', 'MAWB')}.`);
         setBusy(true);
         try {
-            const r = await api<{ consolidation: { id: number; mawb: string } }>('/api/consolidation', { method: 'POST', body: { action: 'create', kind, mawb: no, dest_country: plan!.dest, box_start: boxStart || undefined } });
+            const r = await api<{ consolidation: { id: number; mawb: string } }>('/api/consolidation', { method: 'POST', body: { action: 'create', mode, kind, mawb: no, dest_country: plan!.dest, box_start: boxStart || undefined } });
             const add = await api<{ added: number; numbered?: number }>('/api/consolidation', { method: 'POST', body: { action: 'add', id: r.consolidation.id, awbs: chosen.map(p => p.awb), pieces: Object.fromEntries(chosen.map(p => [p.awb, p.boxes])) } });
             toast(true, `${r.consolidation.mawb}: ${add.added} shipments loaded${add.numbered ? `, boxes numbered from ${boxStart.toUpperCase()}` : ''}.`);
             onClose(); onCreated(r.consolidation.id);
@@ -100,12 +103,18 @@ export function LoadPlanner({ open, onClose, onCreated }: { open: boolean; onClo
                     {!plan.picked.length && <tr><td colSpan={7} className="p-6 text-center text-gray-400">Nothing fits this load.</td></tr>}</tbody></table></div>
             {rest.length > 0 && <details className="text-xs"><summary className="cursor-pointer font-bold text-gray-500">{`Left for the next load · ${rest.length}`}</summary>
                 <ul className="mt-2 space-y-1">{rest.map(p => <li key={p.awb} className="flex flex-wrap gap-x-3"><b className="font-mono">{p.awb}</b><span>{`${p.weight} kg · ${p.boxes.length} box${p.boxes.length > 1 ? 'es' : ''} · ${day(p.booked_at)}`}</span><span className="text-gray-400">{p.reason}</span></li>)}</ul></details>}
-            {chosen.length > 0 && <div className="grid grid-cols-1 sm:grid-cols-[150px_1fr_140px_auto] gap-3 items-end border-t border-gray-100 pt-4">
-                <div><label className="ui-label" htmlFor="lpKind">Load type</label><select id="lpKind" className="field" value={kind} onChange={e => setKind(e.target.value as typeof kind)}><option value="mawb">MAWB (air)</option><option value="bag">Bag / sack</option><option value="container">Container (sea)</option></select></div>
-                <div><label className="ui-label" htmlFor="lpNo">{kind === 'bag' ? 'Bag number' : kind === 'container' ? 'Container number' : 'MAWB number'}</label><input id="lpNo" className="field font-mono uppercase" value={no} onChange={e => setNo(e.target.value)} placeholder={kind === 'mawb' ? 'e.g. 176-12345675' : 'e.g. BAG-SLL-0012'} /></div>
+            {chosen.length > 0 && <div className="border-t border-gray-100 pt-4 space-y-3">
+                <div><p className="ui-label">Shipping by</p>
+                    <div id="lpMode" role="radiogroup" aria-label="Shipping by" className="grid grid-cols-3 gap-1.5 bg-[#F8F8FA] p-1.5 rounded-full max-w-sm">
+                        {MODES.map(m => <button key={m.key} type="button" role="radio" aria-checked={mode === m.key} data-mode={m.key} onClick={() => pickMode(m.key)}
+                            className={`py-2 rounded-full text-xs font-extrabold inline-flex items-center justify-center gap-1.5 ${mode === m.key ? 'bg-[#111827] text-white' : 'text-gray-500'}`}><Icon name={m.icon} cls="w-4 h-4" />{m.label}</button>)}
+                    </div></div>
+                <div className="grid grid-cols-1 sm:grid-cols-[150px_1fr_140px_auto] gap-3 items-end">
+                <div><label className="ui-label" htmlFor="lpKind">Load type</label><select id="lpKind" className="field" value={kind} onChange={e => setKind(e.target.value as Kind)}>{KINDS[mode].map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>
+                <div><label className="ui-label" htmlFor="lpNo">{numberLabel(kind)}</label><input id="lpNo" className="field font-mono uppercase" value={no} onChange={e => setNo(e.target.value)} placeholder={numberHint(kind)} /></div>
                 <div><label className="ui-label" htmlFor="lpStart">Box numbers from</label><input id="lpStart" className="field font-mono uppercase" value={boxStart} maxLength={12} onChange={e => setBoxStart(e.target.value)} placeholder="401 or D1" /></div>
                 <button type="button" id="lpCreate" className="btn btn-dark" disabled={busy} onClick={create}><Icon name="check" />Create &amp; load</button>
-            </div>}
+            </div></div>}
         </div>}
         </div>
     </Modal>;

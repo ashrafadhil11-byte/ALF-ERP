@@ -7,7 +7,7 @@ const parts = (r: Row) => (r.receiver_parts && typeof r.receiver_parts === 'obje
 const day = (v?: string) => v ? new Date(v).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
 const shortDay = (v?: string) => v ? new Date(v).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).replace(' ', '-') : '';   // 15-Oct
 const MODE: Record<string, string> = { '1': 'AIR', '2': 'SEA', '3': 'ROAD', air: 'AIR', sea: 'SEA', road: 'ROAD' };
-const LOAD_MODE: Record<string, string> = { mawb: 'AIR', container: 'SEA' };
+const LOAD_MODE: Record<string, string> = { mawb: 'AIR', container: 'SEA', truck: 'ROAD' };
 /** the boxes of this shipment in this load (all when not split), with their weights */
 const boxWeights = (r: Row): number[] => {
     const inLoad: number[] | null = Array.isArray(r.boxes_in) && r.boxes_in.length ? r.boxes_in : null;
@@ -28,13 +28,16 @@ export const COLUMNS: Column[] = [
     { key: 'awb', label: 'AWB', get: r => r.awb },
     { key: 'shipper', label: 'Shipper name', get: r => r.shipper },
     { key: 'shipper_phone', label: 'Shipper phone', get: r => r.shipper_phone },
+    { key: 'shipper_whatsapp', label: 'Shipper WhatsApp', get: r => r.shipper_whatsapp },
     { key: 'shipper_id', label: 'Shipper ID no.', get: r => r.shipper_id_no },
     { key: 'consignee', label: 'Receiver name', get: r => r.consignee },
     { key: 'consignee_phone', label: 'Receiver phone', get: r => r.consignee_phone },
     { key: 'whatsapp', label: 'Receiver WhatsApp', get: r => r.receiver_whatsapp },
+    { key: 'receiver_id', label: 'Receiver ID no.', get: r => r.receiver_id_no || parts(r).id_no },
     { key: 'address', label: 'Receiver address', get: r => r.consignee_address || [parts(r).house, parts(r).street, parts(r).landmark].filter(Boolean).join(', ') },
     { key: 'city', label: 'City', get: r => r.dest_city },
-    { key: 'state', label: 'State', get: r => parts(r).state },
+    { key: 'district', label: 'District', get: r => r.receiver_district || parts(r).district || parts(r).city || r.dest_city },
+    { key: 'state', label: 'State', get: r => r.receiver_state || parts(r).state },
     { key: 'pin', label: 'PIN / postal code', get: r => parts(r).pin },
     { key: 'country', label: 'Country', get: r => r.dest_country },
     { key: 'origin', label: 'Origin city', get: r => r.origin_city },
@@ -52,7 +55,7 @@ export const COLUMNS: Column[] = [
     { key: 'barcode', label: 'Barcode (AWB)', get: r => r.awb ? `*${r.awb}*` : '' },
     { key: 'goods', label: 'Description of goods (+ box weights)', get: goodsOf },
     { key: 'date_short', label: 'Date (15-Oct)', get: r => shortDay(r.booked_at) },
-    { key: 'mode', label: 'Air / Sea', get: r => MODE[String(r.cargo_type_code || r.service || '').toLowerCase()] || LOAD_MODE[r.load_kind] || '' }
+    { key: 'mode', label: 'Air / Sea / Road', get: r => MODE[String(r.cargo_type_code || r.service || '').toLowerCase()] || MODE[r.load_mode] || LOAD_MODE[r.load_kind] || '' }
 ];
 const BY = Object.fromEntries(COLUMNS.map(c => [c.key, c]));
 
@@ -62,6 +65,9 @@ export const SEPARATORS: [string, string][] = [[', ', 'Comma'], [' - ', 'Dash'],
 export const BUILT_IN_COMBOS: Combo[] = [
     { key: 'c:shipper_id', label: 'Shipper name & ID', parts: ['shipper', 'shipper_id'], sep: ' - ' },
     { key: 'c:receiver_contact', label: 'Receiver name & phone', parts: ['consignee', 'consignee_phone'], sep: ' - ' },
+    { key: 'c:receiver_id', label: 'Receiver name & ID', parts: ['consignee', 'receiver_id'], sep: ' - ' },
+    { key: 'c:shipper_phones', label: 'Shipper phone & WhatsApp', parts: ['shipper_phone', 'shipper_whatsapp'], sep: ' / ' },
+    { key: 'c:receiver_phones', label: 'Receiver phone & WhatsApp', parts: ['consignee_phone', 'whatsapp'], sep: ' / ' },
     { key: 'c:full_address', label: 'Receiver full address', parts: ['address', 'city', 'state', 'pin'], sep: ', ' },
     { key: 'c:consignee_full', label: 'Receiver name, address & phones', parts: ['consignee', 'address', 'city', 'pin', 'state', 'consignee_phone', 'whatsapp'], sep: ', ' }
 ];
@@ -82,8 +88,8 @@ export const PRESETS: [string, string[], Record<string, string>?][] = [
         { box_no: 'Box. No.', awb: 'Invoice', barcode: 'BARCODE', pieces: 'No. of Pkgs', 'c:consignee_full': 'Consignee Name & Address', goods: 'Description of Goods',
           weight: 'Kgs', value: 'Invoice value $', shipper: 'Shipper', date_short: 'Date', mode: 'Dest Port' }],
     ['Standard', ['awb', 'shipper', 'shipper_phone', 'consignee', 'consignee_phone', 'city', 'state', 'country', 'pieces', 'weight']],
-    ['Delivery', ['awb', 'consignee', 'consignee_phone', 'whatsapp', 'address', 'city', 'state', 'pin', 'pieces']],
-    ['Customs', ['awb', 'shipper', 'shipper_id', 'consignee', 'address', 'country', 'pieces', 'weight', 'contents', 'packing', 'value']]
+    ['Delivery', ['awb', 'consignee', 'consignee_phone', 'whatsapp', 'address', 'district', 'state', 'pin', 'pieces']],
+    ['Customs', ['awb', 'shipper', 'shipper_id', 'consignee', 'receiver_id', 'address', 'country', 'pieces', 'weight', 'contents', 'packing', 'value']]
 ];
 
 const KEY = 'alf_manifest_columns';

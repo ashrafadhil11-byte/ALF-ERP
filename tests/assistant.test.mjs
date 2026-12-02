@@ -131,3 +131,22 @@ test('rate limit: reads how long the AI service asks us to wait', () => {
     assert.equal(waitSeconds(new Error('Please try again in 450ms.')), 0.45);
     assert.equal(waitSeconds(new Error('Too many requests')), null);
 });
+
+test('assistant: Groq "Tool call validation failed" is asked again; "functions/name" runs the real tool', async () => {
+    const groq = { id: 3, name: 'Groq', adapter: 'openai_compat', base_url: 'https://api.groq.com/openai/v1', config: { model: 'm' }, secret: { api_key: 'k' } };
+    let tries = 0;
+    fake(STAFF, {
+        'integrations?kind=eq.ai': () => [groq],
+        'api.groq.com/openai/v1/chat/completions': (u, o, b) => b.messages.at(-1).role === 'tool'
+            ? { choices: [{ message: { role: 'assistant', content: 'Found them.' } }] }
+            : { choices: [{ message: { role: 'assistant', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'functions/find_shipments', arguments: '{}' } }] } }] }
+    });
+    const real = globalThis.fetch;
+    globalThis.fetch = async (u, o) => String(u).includes('chat/completions') && tries++ === 0
+        ? { ok: false, status: 400, text: async () => JSON.stringify({ error: { message: "Tool call validation failed: attempted to call tool 'functions/find_shipments' which was not in request.tools", code: 'tool_use_failed' } }) }
+        : real(u, o);
+    const out = await ask('find shipments', [], SESSION, 'Bearer t');
+    assert.equal(out.answer, 'Found them.');
+    assert.deepEqual(out.tools, ['functions/find_shipments']);
+    assert.ok(tries >= 2);
+});

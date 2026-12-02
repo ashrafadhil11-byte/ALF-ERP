@@ -1,15 +1,20 @@
 // File: api/_routes/track.js — PUBLIC customer tracking + review (no sign-in).
 //   GET  ?awb=X[&r=<review token>]   five customer steps (_lib/customerJourney.js): no names, phones, codes or remarks
 //   POST { token, rating 1-5, comment? }   one review per delivered shipment
+import { timingSafeEqual } from 'node:crypto';
 import { serviceHeaders } from '../_lib/auth.js';
 import { cleanOrderNo } from '../_lib/booking-map.js';
 import { customerJourney } from '../_lib/customerJourney.js';
 
 const enc = encodeURIComponent;
+const safeEqual = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 
 export default async function handler(req, res) {
     const rest = `${process.env.SUPABASE_URL}/rest/v1`;
     res.setHeader('Cache-Control', 'no-store');
+    // with TRACK_KEY set, only the tracking site (track-alf, same key) is answered; anyone else is told it does not exist
+    const key = process.env.TRACK_KEY;
+    if (key && !safeEqual(String(req.headers?.['x-track-key'] || ''), key)) return res.status(404).json({ error: 'Not found' });
     try {
         if (req.method === 'GET') {
             const awb = cleanOrderNo(req.query?.awb);
@@ -38,8 +43,6 @@ export default async function handler(req, res) {
                 origin: [b.origin_city, b.origin_country].filter(Boolean).join(', '),
                 destination: [b.dest_city, b.dest_country].filter(Boolean).join(', '),
                 pieces: b.pieces,
-                // the reached milestones, newest first (for older pages)
-                events: j.milestones.filter(m => m.done).reverse().map(m => ({ status: m.title, location: m.place, at: m.at })),
                 review: {
                     done: Boolean(b.reviewed_at),
                     rating: b.reviewed_at ? b.review_rating : null,

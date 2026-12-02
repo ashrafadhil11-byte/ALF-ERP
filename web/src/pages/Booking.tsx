@@ -43,14 +43,14 @@ export function Booking() {
     const [intake, setIntake] = useState('drop_off');
     const [, bump] = useState(0);
     const rerender = () => bump(n => n + 1);
-    const [v, setV] = useState({ packageType: 'Parcel', senderName: '', senderId: '', senderEmail: '', rcvName: '', house: '', street: '', landmark: '', pin: '', po: '', contents: '', declared: '', payment: 'cash', payStatus: 'unpaid', paidAmount: '', notes: '' });
+    const [v, setV] = useState({ packageType: 'Parcel', senderName: '', senderId: '', senderEmail: '', rcvName: '', rcvId: '', house: '', street: '', landmark: '', pin: '', po: '', contents: '', declared: '', payment: 'cash', payStatus: 'unpaid', paidAmount: '', notes: '' });
     const set = (k: keyof typeof v) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setV(x => ({ ...x, [k]: e.target.value }));
     const boxKey = useRef(1);
     const [boxes, setBoxes] = useState<Box[]>([{ k: 0, commodity: 'GEN', weight: '', l: '', w: '', h: '' }]);
     const destBox = useRef<ComboboxHandle>(null), stateBox = useRef<ComboboxHandle>(null), cityBox = useRef<ComboboxHandle>(null);
     const rcvState = useRef<Item | null>(null);
     const [stateOn, setStateOn] = useState(false), [statePh, setStatePh] = useState('Select destination first');
-    const senderPh = useRef<PhoneHandle>(null), rcvPh = useRef<PhoneHandle>(null), waPh = useRef<PhoneHandle>(null);
+    const senderPh = useRef<PhoneHandle>(null), rcvPh = useRef<PhoneHandle>(null), waPh = useRef<PhoneHandle>(null), senderWa = useRef<PhoneHandle>(null);
     // opened from a pickup (Pickups → Make booking): fill the sender, link the booking back when saved
     const pickupId = useRef<string | null>(new URLSearchParams(location.search).get('pickup'));
     useEffect(() => {
@@ -166,7 +166,7 @@ export function Booking() {
         const c = dest(), b = branch();
         if (c) { rcvPh.current?.setCountry(c.c, { soft: true }); waPh.current?.setCountry(c.c, { soft: true }); }
         const bc = countries().find(x => x.n === b.country);
-        if (bc) senderPh.current?.setCountry(bc.c, { soft: true });
+        if (bc) { senderPh.current?.setCountry(bc.c, { soft: true }); senderWa.current?.setCountry(bc.c, { soft: true }); }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [refreshKey]);
 
@@ -234,7 +234,7 @@ export function Booking() {
     }
     const pickReceiver = async (r: any) => {
         const parts = r.parts || {};
-        setV(x => ({ ...x, rcvName: r.name || '' }));
+        setV(x => ({ ...x, rcvName: r.name || '', rcvId: parts.id_no || '' }));
         if (r.phone) rcvPh.current?.setValue(r.phone);
         waPh.current?.reset(); if (r.whatsapp && r.whatsapp !== r.phone) waPh.current?.setValue(r.whatsapp);
         if (r.country_code) {
@@ -265,7 +265,7 @@ export function Booking() {
             [!v.senderName.trim(), 'senderName', 'Sender name is required.'], [!v.rcvName.trim(), 'rcvName', 'Receiver name is required.'],
             [!(document.getElementById('rcvPhone') as HTMLInputElement).value.trim(), 'rcvPhone', 'Receiver mobile is required.'],
             [!senderPh.current?.valid, 'senderPhone', 'Sender mobile looks wrong — check the country code and number.'], [!rcvPh.current?.valid, 'rcvPhone', 'Receiver mobile looks wrong — check the country code and number.'],
-            [!waPh.current?.valid, 'rcvWhatsapp', 'WhatsApp number looks wrong.'], [!city, 'rcvCity', 'Receiver district / city is required.'],
+            [!waPh.current?.valid, 'rcvWhatsapp', 'WhatsApp number looks wrong.'], [!senderWa.current?.valid, 'senderWhatsapp', 'Sender WhatsApp number looks wrong.'], [!city, 'rcvCity', 'Receiver district / city is required.'],
             [!bx.some(x => x.weight > 0), 'boxRows', 'Enter the weight of at least one box.']
         ] as [boolean, string, string][]).find(([bad]) => bad);
         if (need) { toast(false, need[2]); document.getElementById(need[1])?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
@@ -273,6 +273,8 @@ export function Booking() {
         const amount = charges.current.length ? total().toFixed(3) : '';
         const fields = {
             shipper: v.senderName, shipper_phone: senderPh.current!.value, shipper_id_no: v.senderId, shipper_email: v.senderEmail.trim() || undefined,
+            shipper_whatsapp: senderWa.current!.value || senderPh.current!.value, receiver_id_no: v.rcvId.trim(),
+            receiver_state: (stateBox.current?.text || '').trim(), receiver_district: city,
             consignee: v.rcvName, consignee_phone: rcvPh.current!.value, receiver_whatsapp: waPh.current!.value || rcvPh.current!.value,
             consignee_address: address, dest_city: city, dest_country: c!.n, dest_country_code: c!.c,
             origin_city: b.location || '', origin_country: b.country || '',
@@ -294,7 +296,7 @@ export function Booking() {
         try {
             const out = await api('/api/bookings', { method: 'POST', body: { action: 'create', auto_ref: true, branch: b.branch_code, fields,
                 pay_status: v.payStatus === 'full' ? 'full' : v.payStatus === 'partial' ? 'partial' : 'unpaid', paid_amount: v.payStatus === 'partial' ? v.paidAmount : undefined,
-                receiver_parts: { house: v.house.trim(), street: v.street.trim(), landmark: v.landmark.trim(), pin: v.pin.trim(), po: v.po.trim(), state: (stateBox.current?.text || '').trim(), city },
+                receiver_parts: { house: v.house.trim(), street: v.street.trim(), landmark: v.landmark.trim(), pin: v.pin.trim(), po: v.po.trim(), state: (stateBox.current?.text || '').trim(), city, district: city, id_no: v.rcvId.trim() },
                 charge_lines: charges.current.map(({ kind, description, qty, rate, product_id }) => ({ kind, description, qty, rate, product_id })) } });
             if (!out.awb) throw new Error('The booking was saved but no reference came back. Check Shipments before booking again.');
             if (pickupId.current) {
@@ -421,6 +423,7 @@ export function Booking() {
                                     <PhoneField ref={senderPh} country="OM" inputProps={{ id: 'senderPhone', className: 'field', placeholder: 'Mobile number', onBlur: () => lookupCustomer('phone'), onKeyDown: (e) => { if (e.key === 'Enter') { e.preventDefault(); lookupCustomer('phone'); } } }} />
                                 </div>
                                 <div><label className="ui-label" htmlFor="senderName">Full name <span className="req">*</span></label><input id="senderName" className="field" placeholder="As on ID" value={v.senderName} onChange={set('senderName')} /></div>
+                                <div><label className="ui-label" htmlFor="senderWhatsapp">WhatsApp</label><PhoneField ref={senderWa} country="OM" inputProps={{ id: 'senderWhatsapp', className: 'field', placeholder: 'Same as mobile' }} /></div>
                                 <div><label className="ui-label" htmlFor="senderId">Civil ID / passport</label><input id="senderId" className="field" placeholder="Optional" value={v.senderId} onChange={set('senderId')} onBlur={() => lookupCustomer('civil')} /></div>
                                 <div><label className="ui-label" htmlFor="senderEmail">Email <span className="text-gray-400 font-medium normal-case">— for shipment update emails</span></label><input id="senderEmail" type="email" inputMode="email" autoComplete="off" className="field" placeholder="Optional, e.g. name@gmail.com" value={v.senderEmail} onChange={set('senderEmail')} /></div>
                             </div>
@@ -451,6 +454,7 @@ export function Booking() {
                                 <div className="sm:col-span-2"><label className="ui-label" htmlFor="rcvName">Full name <span className="req">*</span></label><input id="rcvName" className="field" value={v.rcvName} onChange={set('rcvName')} /></div>
                                 <div><label className="ui-label" htmlFor="rcvPhone">Mobile <span className="req">*</span></label><PhoneField ref={rcvPh} country="IN" inputProps={{ id: 'rcvPhone', className: 'field', placeholder: 'Mobile number' }} /></div>
                                 <div><label className="ui-label" htmlFor="rcvWhatsapp">WhatsApp</label><PhoneField ref={waPh} country="IN" inputProps={{ id: 'rcvWhatsapp', className: 'field', placeholder: 'Same as mobile' }} /></div>
+                                <div className="sm:col-span-2"><label className="ui-label" htmlFor="rcvId">ID number <span className="text-gray-400 font-medium normal-case">— Aadhaar / civil ID / passport, if customs needs it</span></label><input id="rcvId" className="field" placeholder="Optional" value={v.rcvId} onChange={set('rcvId')} /></div>
                                 <div><label className="ui-label" htmlFor="rcvHouse">House / building</label><input id="rcvHouse" className="field" value={v.house} onChange={set('house')} /></div>
                                 <div><label className="ui-label" htmlFor="rcvStreet">Street</label><input id="rcvStreet" className="field" value={v.street} onChange={set('street')} /></div>
                                 <div><label className="ui-label" htmlFor="rcvLandmark">Landmark</label><input id="rcvLandmark" className="field" value={v.landmark} onChange={set('landmark')} /></div>

@@ -123,3 +123,19 @@ test('carrier place names are cleaned for customers', () => {
     assert.equal(placeOf('Dubai, UAE'), 'Dubai, UAE');
     assert.equal(placeOf('GW'), null);
 });
+
+test('ERP tracking API: with TRACK_KEY set, only the tracking site (same key) gets an answer', async () => {
+    const { default: track } = await import('../api/_routes/track.js');
+    const out = () => { const r = { code: 0, body: null, headers: {} }; r.status = (c) => { r.code = c; return r; }; r.json = (b) => { r.body = b; return r; }; r.setHeader = (k, v) => { r.headers[k] = v; }; return r; };
+    process.env.TRACK_KEY = 'k'.repeat(40);
+    try {
+        let r = out(); await track({ method: 'GET', query: { awb: '1' }, headers: {} }, r);
+        assert.equal(r.code, 404);
+        r = out(); await track({ method: 'GET', query: { awb: '1' }, headers: { 'x-track-key': 'wrong' } }, r);
+        assert.equal(r.code, 404);
+        globalThis.fetch = async () => ({ ok: true, json: async () => [] });
+        r = out(); await track({ method: 'GET', query: { awb: '1' }, headers: { 'x-track-key': 'k'.repeat(40) } }, r);
+        assert.equal(r.code, 404);
+        assert.match(r.body.error, /No shipment found/);                          // got through to the lookup
+    } finally { delete process.env.TRACK_KEY; }
+});

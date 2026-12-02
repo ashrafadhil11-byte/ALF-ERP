@@ -22,6 +22,18 @@ describe('manifest export', () => {
         expect(cell(ROWS[0], 'pin')).toBe('682001');
         expect(cell(ROWS[1], 'state')).toBe('');
     });
+    it('has each contact detail in its own column', () => {
+        const r = { shipper_phone: '+96891234567', shipper_whatsapp: '+96899887766', consignee: 'Anu', consignee_phone: '+919876543210', receiver_whatsapp: '+919876500000',
+            receiver_state: 'Kerala', receiver_district: 'Ernakulam', receiver_id_no: '1234 5678 9012', dest_city: 'Kochi', receiver_parts: { state: 'KL' } };
+        expect(cell(r, 'shipper_whatsapp')).toBe('+96899887766');
+        expect(cell(r, 'state')).toBe('Kerala');                            // the saved column wins over the address parts
+        expect(cell(r, 'district')).toBe('Ernakulam');
+        expect(cell(r, 'receiver_id')).toBe('1234 5678 9012');
+        expect(cell(r, 'c:receiver_phones')).toBe('+919876543210 / +919876500000');
+        expect(cell({ receiver_parts: { district: 'Thrissur', id_no: 'P123' } }, 'district')).toBe('Thrissur');   // before the columns are filled
+        expect(cell({ receiver_parts: { id_no: 'P123' } }, 'receiver_id')).toBe('P123');
+        expect(cell({ load_mode: 'road' }, 'mode')).toBe('ROAD');
+    });
 });
 
 describe('packing quick entry', () => {

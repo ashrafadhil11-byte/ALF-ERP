@@ -1,7 +1,7 @@
 // File: api/_routes/consolidation.js — MAWB / bag consolidation.
 //   GET                     consolidations (open first, last 90 days) with piece / weight totals
 //   GET ?id=N  or  ?mawb=X  one consolidation with its shipments
-//   POST { action:'create', mawb, kind:'mawb'|'bag'|'container', carrier?, flight_no?, departure_date?, dest_country?, notes?,
+//   POST { action:'create', mawb, mode:'air'|'sea'|'road', kind:'mawb'|'bag'|'container'|'truck', carrier?, flight_no?, departure_date?, dest_country?, notes?,
 //          container_size?, seal_no?, vessel?, voyage?, bl_no?, eta? }   (container: mawb = container no.)
 //   POST { action:'add', id, awbs, pieces?: { AWB: [1,2] } }
 //   POST { action:'add', id, awbs }      POST { action:'remove', id, awb }
@@ -82,7 +82,7 @@ export default async function handler(req, res) {
             if (q.id) {
                 const c = await load(q.id);
                 const [items, costs, alloc, shares, names] = await Promise.all([
-                    get(`consolidation_items?consolidation_id=eq.${enc(q.id)}&select=added_at,pieces,bookings(id,awb,shipper,consignee,dest_city,dest_country,pieces,weight,chargeable_weight,current_status,current_status_code,branch_code,shipper_phone,shipper_id_no,consignee_phone,receiver_whatsapp,consignee_address,receiver_parts,origin_city,package_type,contents,declared_value,booked_at,cargo_type_code,booking_pieces(piece_no,weight,l,w,h,status))&order=added_at.asc`),
+                    get(`consolidation_items?consolidation_id=eq.${enc(q.id)}&select=added_at,pieces,bookings(id,awb,shipper,consignee,dest_city,dest_country,pieces,weight,chargeable_weight,current_status,current_status_code,branch_code,shipper_phone,shipper_id_no,shipper_whatsapp,consignee_phone,receiver_whatsapp,receiver_state,receiver_district,receiver_id_no,consignee_address,receiver_parts,origin_city,package_type,contents,declared_value,booked_at,cargo_type_code,booking_pieces(piece_no,weight,l,w,h,status))&order=added_at.asc`),
                     get(`cost_bills?consolidation_id=eq.${enc(q.id)}&status=neq.void&select=id,bill_no,branch_code,cost_type,description,currency,amount,paid,status,bill_ref,bill_date,split,suppliers(name),cost_bill_shares(branch_code,amount)&order=id`),
                     fetch(`${rest}/rpc/consolidation_allocation`, { method: 'POST', headers: serviceHeaders(), body: JSON.stringify({ p_id: Number(q.id) }) }).then(r => r.ok ? r.json() : []),
                     // how a bill on this consolidation is shared between the branches that booked its shipments
@@ -132,7 +132,11 @@ export default async function handler(req, res) {
         if (b.action === 'create') {
             const mawb = String(b.mawb || '').trim().toUpperCase().replace(/\s+/g, '');
             if (!/^[A-Z0-9-]{3,30}$/.test(mawb)) throw new UserError('Enter the MAWB / bag number (letters, numbers, dashes).');
-            const kind = ['bag', 'container'].includes(b.kind) ? b.kind : 'mawb';
+            const kind = ['bag', 'container', 'truck'].includes(b.kind) ? b.kind : 'mawb';
+            // how it travels; each way allows its own load type (a bag goes any way)
+            const mode = ['air', 'sea', 'road'].includes(b.mode) ? b.mode : kind === 'container' ? 'sea' : kind === 'truck' ? 'road' : 'air';
+            const fits = { air: ['mawb', 'bag'], sea: ['container', 'bag'], road: ['truck', 'bag'] }[mode];
+            if (!fits.includes(kind)) throw new UserError(`A ${kind === 'mawb' ? 'MAWB' : kind} cannot go by ${mode}.`);
             if (kind === 'mawb' && /^\d{3}-?\d{8}$/.test(mawb)) {
                 // IATA check digit: last digit = first 7 digits of the serial mod 7
                 const serial = mawb.replace('-', '').slice(3);
@@ -141,7 +145,7 @@ export default async function handler(req, res) {
             const r = await fetch(`${rest}/consolidations`, {
                 method: 'POST', headers: { ...serviceHeaders(), Prefer: 'return=representation' },
                 body: JSON.stringify({
-                    mawb, kind, origin_branch: branch, carrier: b.carrier || null, flight_no: b.flight_no || null,
+                    mawb, kind, mode, origin_branch: branch, carrier: b.carrier || null, flight_no: b.flight_no || null,
                     departure_date: b.departure_date || null, dest_country: b.dest_country || null, notes: b.notes || null,
                     container_size: kind === 'container' ? String(b.container_size || '').slice(0, 10) || null : null,
                     seal_no: b.seal_no || null, vessel: b.vessel || null, voyage: b.voyage || null, bl_no: b.bl_no || null, eta: b.eta || null,

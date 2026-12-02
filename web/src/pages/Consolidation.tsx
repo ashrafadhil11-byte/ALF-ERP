@@ -23,10 +23,10 @@ import { session } from '../lib/session';
 import { beep, toast } from '../lib/toast';
 import './consolidation.css';
 import { OpsUnlock } from '../components/OpsUnlock';
+import { MODES, KINDS, KIND_NAME, MODE_NAME, modeOf, numberLabel, numberHint, carrierLabel, carrierHint, tripLabel, tripHint, type Mode, type Kind } from '../lib/loadModes';
 
 type Tab = 'outbound' | 'inbound' | 'mawb';
 const fmt = (v?: string) => v ? new Date(v).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
-const KIND_NAME: Record<string, string> = { mawb: 'MAWB', bag: 'Bag', container: 'Container' };
 const RESULT: Record<string, [boolean, string]> = {
     received: [true, 'Received'], received_short: [true, 'Received — boxes missing'], no_boxes: [false, 'No boxes ticked'], already_here: [false, 'Already at this branch'], not_found: [false, 'AWB not found'],
     not_expected: [false, 'Not on any manifest to this branch'], wrong_branch: [false, 'Going to another branch']
@@ -159,7 +159,9 @@ export function Consolidation() {
 
     // ---------- new consolidation ----------
     const [cOpen, setCOpen] = useState(false);
-    const [kind, setKind] = useState('mawb');
+    const [mode, setMode] = useState<Mode>('air');
+    const [kind, setKind] = useState<Kind>('mawb');
+    const pickMode = (m: Mode) => { setMode(m); setKind(KINDS[m][0][0]); };
     const blankC = { no: '', carrier: '', flight: '', size: '20GP', seal: '', voy: '', bl: '', eta: '', date: '', notes: '', boxStart: '' };
     const [opsOn, setOpsOn] = useState(false);   // Operations staff unlocked with their PIN: loads for all branches
     const isHO = ['super_admin', 'head_office'].includes(session.role()) || opsOn;
@@ -170,7 +172,7 @@ export function Consolidation() {
     const createCons = async (e: React.FormEvent) => {
         e.preventDefault();
         try {
-            const r = await api('/api/consolidation', { method: 'POST', body: { action: 'create', kind, mawb: cf.no, box_start: cf.boxStart || undefined, carrier: cf.carrier, flight_no: cf.flight, departure_date: cf.date || null, dest_country: cDest.current?.text || '', notes: cf.notes,
+            const r = await api('/api/consolidation', { method: 'POST', body: { action: 'create', mode, kind, mawb: cf.no, box_start: cf.boxStart || undefined, carrier: cf.carrier, flight_no: cf.flight, departure_date: cf.date || null, dest_country: cDest.current?.text || '', notes: cf.notes,
                 ...(kind === 'container' ? { container_size: cf.size, seal_no: cf.seal, vessel: cf.flight, voyage: cf.voy, bl_no: cf.bl, eta: cf.eta || null } : {}) } });
             setCOpen(false); toast(true, `${r.consolidation.mawb} created — scan shipments into it.`);
             await loadCons(); openDetail(r.consolidation.id);
@@ -241,7 +243,7 @@ export function Consolidation() {
     const printDetail = () => {
         const c = detail.consolidation;
         printManifest(`${KIND_NAME[c.kind] || 'MAWB'} manifest — ${c.mawb}`,
-            [['Carrier', c.carrier], [c.kind === 'container' ? 'Vessel' : 'Flight', c.flight_no || c.vessel], ['Voyage', c.voyage], ['B/L', c.bl_no], ['Size', c.container_size], ['Seal', c.seal_no], ['Departure', c.departure_date], ['ETA', c.eta], ['Destination', c.dest_country], ['Origin branch', c.origin_branch], ['Status', c.closed ? 'Closed' : 'Open']],
+            [['Shipping by', MODE_NAME[modeOf(c)]], ['Carrier', c.carrier], [tripLabel(modeOf(c)).replace(' no.', ''), c.flight_no || c.vessel], ['Voyage', c.voyage], ['B/L', c.bl_no], ['Size', c.container_size], ['Seal', c.seal_no], ['Departure', c.departure_date], ['ETA', c.eta], ['Destination', c.dest_country], ['Origin branch', c.origin_branch], ['Status', c.closed ? 'Closed' : 'Open']],
             detail.items.map((i: any) => ({ ...i, pieces: i.boxes_in ? `${i.in_pieces} of ${i.boxes_total}` : i.in_pieces, weight: i.in_weight || i.weight })));
     };
     // ---------- export with chosen columns (components/ManifestExport.tsx) ----------
@@ -249,8 +251,8 @@ export function Consolidation() {
     const exportDetail = () => {
         const c = detail.consolidation;
         setExp({ title: `${KIND_NAME[c.kind] || 'MAWB'} manifest — ${c.mawb}`, fileName: `manifest-${String(c.mawb).replace(/[^A-Za-z0-9-]+/g, '_')}`,
-            meta: [['Carrier', c.carrier], [c.kind === 'container' ? 'Vessel' : 'Flight', c.flight_no || c.vessel], ['Departure', c.departure_date], ['Destination', c.dest_country], ['Origin branch', c.origin_branch]],
-            rows: detail.items.map((i: any) => ({ ...i, load_kind: c.kind, pieces: i.boxes_in ? i.in_pieces : i.pieces, weight: i.in_weight || i.weight })) });
+            meta: [['Shipping by', MODE_NAME[modeOf(c)]], ['Carrier', c.carrier], [tripLabel(modeOf(c)).replace(' no.', ''), c.flight_no || c.vessel], ['Departure', c.departure_date], ['Destination', c.dest_country], ['Origin branch', c.origin_branch]],
+            rows: detail.items.map((i: any) => ({ ...i, load_kind: c.kind, load_mode: c.mode, pieces: i.boxes_in ? i.in_pieces : i.pieces, weight: i.in_weight || i.weight })) });
     };
     async function exportTransfer(id: number | string) {
         try {
@@ -323,18 +325,24 @@ export function Consolidation() {
     const popups = <>
         <Modal id="consModal" open={cOpen} onClose={() => setCOpen(false)} panelClassName="max-w-lg" form={{ id: 'consForm', onSubmit: createCons }}>
             <div className="flex justify-between items-start pb-4 border-b border-gray-100 gap-4">
-                <div><h3 className="text-lg font-extrabold">New MAWB / bag</h3><p className="text-xs text-gray-400 mt-0.5">Group shipments under one master airway bill or bag.</p></div>
+                <div><h3 className="text-lg font-extrabold">New load</h3><p className="text-xs text-gray-400 mt-0.5">Group shipments under one MAWB, container, truck or bag.</p></div>
                 <CloseX />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 my-5 overflow-y-auto custom-scrollbar">
-                <div className="sm:col-span-2 grid grid-cols-3 gap-1.5 bg-[#F8F8FA] p-1.5 rounded-full">
-                    {([['mawb', 'MAWB (air)'], ['container', 'Container (sea)'], ['bag', 'Bag / sack']] as const).map(([k, l]) => <button key={k} type="button" className="opt py-2 rounded-full text-xs font-extrabold" data-kind={k} aria-pressed={kind === k} onClick={() => setKind(k)}>{l}</button>)}
-                </div>
-                <div className="sm:col-span-2"><label className="ui-label" htmlFor="cNo" id="cNoLabel">{kind === 'bag' ? 'Bag number' : kind === 'container' ? 'Container number' : 'MAWB number'} <span className="req">*</span></label>
-                    <input id="cNo" className="field font-mono uppercase" placeholder={kind === 'bag' ? 'e.g. BAG-SLL-0012' : kind === 'container' ? 'e.g. MSKU1234567' : 'e.g. 176-12345675'} required value={cf.no} onChange={setC('no')} /></div>
+                <div className="sm:col-span-2"><p className="ui-label">Shipping by</p>
+                    <div id="cMode" role="radiogroup" aria-label="Shipping by" className="grid grid-cols-3 gap-1.5 bg-[#F8F8FA] p-1.5 rounded-full">
+                        {MODES.map(m => <button key={m.key} type="button" role="radio" aria-checked={mode === m.key} data-mode={m.key} onClick={() => pickMode(m.key)}
+                            className={`py-2 rounded-full text-xs font-extrabold inline-flex items-center justify-center gap-1.5 ${mode === m.key ? 'bg-[#111827] text-white' : 'text-gray-500'}`}><Icon name={m.icon} cls="w-4 h-4" />{m.label}</button>)}
+                    </div></div>
+                <div className="sm:col-span-2"><p className="ui-label">Load type</p>
+                    <div className="grid grid-cols-2 gap-1.5 bg-[#F8F8FA] p-1.5 rounded-full">
+                        {KINDS[mode].map(([k, l]) => <button key={k} type="button" className="opt py-2 rounded-full text-xs font-extrabold" data-kind={k} aria-pressed={kind === k} onClick={() => setKind(k)}>{l}</button>)}
+                    </div></div>
+                <div className="sm:col-span-2"><label className="ui-label" htmlFor="cNo" id="cNoLabel">{numberLabel(kind)} <span className="req">*</span></label>
+                    <input id="cNo" className="field font-mono uppercase" placeholder={numberHint(kind)} required value={cf.no} onChange={setC('no')} /></div>
                 <div><label className="ui-label" htmlFor="cBoxStart">Box numbers start at</label><input id="cBoxStart" className="field font-mono uppercase" placeholder="e.g. 401 or D1 (optional)" maxLength={12} value={cf.boxStart} onChange={setC('boxStart')} /></div>
-                <div><label className="ui-label" htmlFor="cCarrier" id="cCarrierLabel">{isSea ? 'Shipping line / agent' : 'Airline / agent'}</label><input id="cCarrier" className="field" placeholder="e.g. Emirates SkyCargo" value={cf.carrier} onChange={setC('carrier')} /></div>
-                <div><label className="ui-label" htmlFor="cFlight" id="cFlightLabel">{isSea ? 'Vessel' : 'Flight no.'}</label><input id="cFlight" className="field" placeholder="e.g. EK 0861" value={cf.flight} onChange={setC('flight')} /></div>
+                <div><label className="ui-label" htmlFor="cCarrier" id="cCarrierLabel">{carrierLabel(mode)}</label><input id="cCarrier" className="field" placeholder={carrierHint(mode)} value={cf.carrier} onChange={setC('carrier')} /></div>
+                <div><label className="ui-label" htmlFor="cFlight" id="cFlightLabel">{tripLabel(mode)}</label><input id="cFlight" className="field" placeholder={tripHint(mode)} value={cf.flight} onChange={setC('flight')} /></div>
                 <div data-sea="" className={isSea ? '' : 'hidden'}><label className="ui-label" htmlFor="cSize">Container size</label><select id="cSize" className="field" value={cf.size} onChange={setC('size')}><option>20GP</option><option>40GP</option><option>40HC</option><option>45HC</option><option>LCL</option></select></div>
                 <div data-sea="" className={isSea ? '' : 'hidden'}><label className="ui-label" htmlFor="cSeal">Seal no.</label><input id="cSeal" className="field" value={cf.seal} onChange={setC('seal')} /></div>
                 <div data-sea="" className={isSea ? '' : 'hidden'}><label className="ui-label" htmlFor="cVoy">Voyage</label><input id="cVoy" className="field" value={cf.voy} onChange={setC('voy')} /></div>
@@ -352,7 +360,7 @@ export function Consolidation() {
 
         <Modal id="detailModal" open={dOpen} onClose={() => setDOpen(false)} panelClassName="max-w-3xl">
             <div className="flex justify-between items-start pb-4 border-b border-gray-100 gap-4">
-                <div className="min-w-0"><p id="dKind" className="sd-label">{c ? (c.kind === 'bag' ? 'Bag' : c.kind === 'container' ? `Container${c.container_size ? ' · ' + c.container_size : ''}` : 'Master airway bill') : ''}</p>
+                <div className="min-w-0"><p id="dKind" className="sd-label">{c ? `${MODE_NAME[modeOf(c)]} · ${c.kind === 'bag' ? 'Bag' : c.kind === 'container' ? `Container${c.container_size ? ' · ' + c.container_size : ''}` : c.kind === 'truck' ? 'Truck' : 'Master airway bill'}` : ''}</p>
                     <h3 id="dNo" className="text-xl font-extrabold font-mono truncate">{c?.mawb}</h3>
                     {c && <p id="dBoxes" className="text-xs mt-0.5"><span className="font-bold text-gray-600">{c.box_range ? `Box nos. ${c.box_range}` : c.box_start ? `Box numbers from ${c.box_start}` : 'No box numbers'}</span>
                         {!c.closed && <button type="button" id="dBoxBtn" className="ml-2 font-extrabold text-[#E86D58] hover:underline" onClick={setBoxNumbers}>{c.box_start ? 'Change' : 'Set box numbers'}</button>}</p>}
@@ -605,14 +613,14 @@ export function Consolidation() {
                         </div>
                         <span className="flex flex-wrap gap-2">
                             {isHO && <button id="planLoad" type="button" className="btn btn-dark" onClick={() => setPlanOpen(true)}><Icon name="sparkles" />Plan a load</button>}
-                            <button id="newCons" type="button" className="btn btn-coral" onClick={() => { setCf(blankC); setKind(kind); cDest.current?.clear(); setCOpen(true); }}><Icon name="plus" />New MAWB / container / bag</button>
+                            <button id="newCons" type="button" className="btn btn-coral" onClick={() => { setCf(blankC); setKind(kind); cDest.current?.clear(); setCOpen(true); }}><Icon name="plus" />New load</button>
                         </span>
                     </div>
                     <div id="consList" className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
                         {cons && (consList.length ? consList.map(x => (
                             <button key={x.id} type="button" data-cons={x.id} onClick={() => openDetail(x.id)} className="ui-lift text-left bg-[#F8F8FA] rounded-[2rem] p-5 border border-transparent hover:border-gray-200">
                                 <div className="flex items-start justify-between gap-2">
-                                    <div className="min-w-0"><p className="sd-label">{(KIND_NAME[x.kind] || 'MAWB') + (x.container_size ? ' · ' + x.container_size : '')}</p><p className="font-extrabold font-mono text-base truncate">{x.mawb}</p></div>
+                                    <div className="min-w-0"><p className="sd-label">{`${MODE_NAME[modeOf(x)]} · ${KIND_NAME[x.kind] || 'MAWB'}${x.container_size ? ' · ' + x.container_size : ''}`}</p><p className="font-extrabold font-mono text-base truncate">{x.mawb}</p></div>
                                     <span className={`pill-tag ${x.closed ? 'pill-gray' : 'pill-coral'}`}>{x.closed ? 'Closed' : 'Open'}</span>
                                 </div>
                                 <p className="text-[11px] text-gray-500 mt-1 truncate">{[x.carrier, x.flight_no || x.vessel, x.dest_country].filter(Boolean).join(' · ') || 'No carrier details'}</p>

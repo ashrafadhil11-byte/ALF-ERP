@@ -98,6 +98,7 @@ function shrink(v, depth = 0) {
 /** runs one tool for this user; returns plain JSON for the AI */
 export async function runTool(name, args = {}, session, ctx = {}) {
     args = args || {};
+    name = toolName(name);
     const rest = `${process.env.SUPABASE_URL}/rest/v1`;
     const get = async (path) => { const r = await fetch(`${rest}/${path}`, { headers: serviceHeaders() }); return r.ok ? r.json() : []; };
     const isAdmin = ADMIN_ROLES.includes(session.role);
@@ -202,7 +203,7 @@ const system = (session, opts = {}) => {
         `You are Farah, a friendly AI colleague in Al-Farha Cargo ERP (cargo company, Oman), chatting with ${session.employee?.full_name || 'a staff member'} (${session.role}${session.branch ? `, branch ${session.branch}` : ', head office'}). Today ${omanDay()}.`,
         `Short, warm chat messages; call them ${first || 'by first name'}; emoji now and then; reply in their language; no tables or headings; **bold** key numbers; OMR has 3 decimals; under 120 words unless a list is asked.`,
         opts.firstToday ? 'First message today: begin with a short greeting for the time of day.' : 'Do not greet again.',
-        'Use tools for live data; never invent numbers or names. Write references exactly as in the data, with plain "-". Page links as /app/<page>?… (tappable).',
+        'Call tools by their exact name (e.g. find_shipments, never functions/find_shipments). Use tools for live data; never invent numbers or names. Write references exactly as in the data, with plain "-". Page links as /app/<page>?… (tappable).',
         'Be a personal assistant: mention pending things briefly and ask what they want ("Leave from Ali — look first, or shall I approve?"). Ask one short question when unclear; offer the next step. Help with their to-dos.',
         'A shared list (a message starting with 📄, or pasted rows): find the AWB in each row (our AWBs are the shipment numbers, e.g. 7 digits like 3131908 or 9 digits), '
         + 'check them all with check_awbs, then read each row\'s carrier (e.g. DELHIVERY) and docket / LR number (a long number near the carrier). If a carrier or docket is missing, unclear or rows disagree, ask first. '
@@ -225,6 +226,12 @@ const OPENAI = { all: TOOLS.map(toOpenAI), read: TOOLS.filter(t => !t.jobs).map(
 const CLAUDE = (list) => list.map(t => ({ name: t.name, description: t.description, input_schema: t.schema }));
 const CLAUDE_TOOLS = { all: CLAUDE(TOOLS), read: CLAUDE(TOOLS.filter(t => !t.jobs)) };
 
+/** gpt-oss sometimes writes "functions/find_shipments" or "functions.find_shipments": the tool is "find_shipments" */
+export const toolName = (n) => String(n || '').trim().replace(/^(functions|function|tools)[./:]/i, '');
+
+/** Groq refuses a reply whose tool name the model wrote wrongly ("Tool call validation failed"): asking again fixes it */
+export const badToolCall = (e) => e?.status === 400 && /tool call validation failed|not in request\.tools|failed to call a function/i.test(String(e?.message || ''));
+
 /** "Please try again in 7.48s" / retry-after → seconds to wait (null when not said) */
 export function waitSeconds(e) {
     const m = String(e?.message || '').match(/try again in\s+(?:(\d+)m)?\s*([\d.]+)\s*s/i) || String(e?.message || '').match(/try again in\s+(\d+)ms/i);
@@ -235,14 +242,21 @@ export function waitSeconds(e) {
 /** the free plan's per-minute limit (429): wait once when it is short, else answer with the lighter model
  *  (on Groq it has its own limit). Only then does the user see "a bit swamped". */
 export async function callAi(adapter, endpoint, params, row, sleep = (ms) => new Promise(r => setTimeout(r, ms))) {
-    try { return await callApi(adapter, endpoint, params, row); }
+    try { return await callOnce(adapter, endpoint, params, row); }
     catch (e) {
         if (e?.status !== 429) throw e;
         const wait = waitSeconds(e);
-        if (wait != null && wait <= 12) { await sleep(Math.ceil((wait + 0.5) * 1000)); return callApi(adapter, endpoint, params, row); }
+        if (wait != null && wait <= 12) { await sleep(Math.ceil((wait + 0.5) * 1000)); return callOnce(adapter, endpoint, params, row); }
         const fallback = row?.config?.fallback_model || (/groq\.com/i.test(String(row?.base_url || '')) && String(row?.config?.model || '') !== 'openai/gpt-oss-20b' ? 'openai/gpt-oss-20b' : null);
-        if (adapter === 'openai_compat' && fallback) return callApi(adapter, endpoint, params, { ...row, config: { ...(row.config || {}), model: fallback } });
+        if (adapter === 'openai_compat' && fallback) return callOnce(adapter, endpoint, params, { ...row, config: { ...(row.config || {}), model: fallback } });
         throw e;
+    }
+}
+/** one call; a reply with a wrongly written tool name is asked for again (up to 2 more times) */
+async function callOnce(adapter, endpoint, params, row) {
+    for (let i = 0; ; i++) {
+        try { return await callApi(adapter, endpoint, params, row); }
+        catch (e) { if (!badToolCall(e) || i >= 2) throw e; }
     }
 }
 
