@@ -437,6 +437,7 @@ http.createServer((req, res) => {
       send({ success:true }); }); return; }
     const branches = [{branch_code:'ALFSLL',branch_name:'Salalah HQ',currency:'OMR'},{branch_code:'ALFSNY',branch_name:'Sannayya',currency:'OMR'},{branch_code:'ALFKNR',branch_name:'Kannur',currency:'INR'}];
     const full = role === 'super_admin' || role === 'head_office';
+    if (v === 'pay_accounts') return send({ accounts: [{ account_code:'1021', name:'BANK MUSCAT - AKOORTH', bank_name:'BANK MUSCAT', pos:false, main_office:true }, { account_code:'1022', name:'NBO - AKOORTH', bank_name:'NATIONAL BANK OF OMAN (NBO)', pos:true, main_office:true }] });
     if (v === 'quote') return send({ quote: { amount: +(Math.max(5, (+u.searchParams.get('kg')||0) * 1.8)).toFixed(3), currency:'OMR', detail: `${u.searchParams.get('kg')} kg × 1.8` } });
     if (v === 'overview') return send({ full, role, my_branch: full ? null : 'ALFSLL', branch: null, from: T(15).slice(0,10), to: T(0).slice(0,10), branches,
       currencies: [ { currency:'OMR', invoiced:1842.5, collected:1590.25, cash:920.5, card:480.75, bank:189, expenses:412.3, receivable:252.25, overdue:48, income:1842.5, cost:412.3, profit:1430.2 },
@@ -455,11 +456,11 @@ http.createServer((req, res) => {
       const L = (a, dr, cr = 0) => ({ account_code:a, debit:dr, credit:cr });
       const entries = [
         { source:'payment', source_id:1, created_at:at(5,10), created_by_name:'Ali', journal_lines:[L('1000',21.6), L('1100',0,21.6)] },
-        { source:'payment', source_id:2, created_at:at(6,40), created_by_name:'Ali', journal_lines:[L('1010',20), L('1100',0,20)] },
+        { source:'payment', source_id:2, created_at:at(6,40), created_by_name:'Ali', journal_lines:[L('2060',20), L('1100',0,20)] },
         { source:'expense', source_id:7, created_at:at(8,5), created_by_name:'Ali', memo:'EXP-ALFSLL-000012', journal_lines:[L('5300',8.5), L('1000',0,8.5)] },
         { source:'payment', source_id:3, created_at:at(10,20), created_by_name:'Ali', journal_lines:[L('1000',13.15), L('1100',0,13.15)] } ];
       const daybook = buildDaybook(day, entries, {
-        payments: { 1:{ receipt_no:'RCT-ALFSLL-000088', customer_name:'Abdul Rahman', invoice_id:98 }, 2:{ receipt_no:'RCT-ALFSLL-000089', customer_name:'Fathima S.', invoice_id:97 }, 3:{ receipt_no:'RCT-ALFSLL-000090', customer_name:'Walk-in', invoice_id:101 } },
+        payments: { 1:{ receipt_no:'RCT-ALFSLL-000088', customer_name:'Abdul Rahman', invoice_id:98 }, 2:{ receipt_no:'RCT-ALFSLL-000089', customer_name:'Fathima S.', invoice_id:97, method:'card', bank:'NBO - AKOORTH' }, 3:{ receipt_no:'RCT-ALFSLL-000090', customer_name:'Walk-in', invoice_id:101 } },
         invoices: { 98:{ invoice_no:'INV-ALFSLL-000098', lines:[{ kind:'freight', amount:18 }, { kind:'material', amount:3.6 }] }, 97:{ invoice_no:'INV-ALFSLL-000097', lines:[{ kind:'freight', amount:48 }] }, 101:{ invoice_no:'INV-ALFSLL-000101', lines:[{ kind:'material', amount:13.15 }] } },
         expenses: { 7:{ expense_no:'EXP-ALFSLL-000012', account_name:'Fuel & local transport', paid_to:'Shell', notes:'Van fuel' } } });
       return send({ branch: u.searchParams.get('branch'), branch_name:'Salalah HQ', date: dt, days: [{ currency:'OMR', ...day, daybook, notes_coins: DENOMINATIONS.OMR }],

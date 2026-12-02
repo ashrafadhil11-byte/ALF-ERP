@@ -1,10 +1,11 @@
-// The cash closing report sent on WhatsApp after a day is closed (Accounts → Close today's cash).
-// Plain text with WhatsApp *bold*; cargo and packing materials shown separately or combined.
+// The cash closing report (Accounts → Close today's cash): sent on WhatsApp (plain text, *bold*) or printed (HTML).
+// Cargo and packing materials shown separately or combined. Card and transfer receipts listed by the bank they went into.
 
 const THREE = ['OMR', 'BHD', 'KWD', 'JOD', 'TND', 'LYD', 'IQD'];
 export const amt = (cur: string, v: unknown) =>
     (Number(v) || 0).toLocaleString('en', { minimumFractionDigits: THREE.includes(cur) ? 3 : 2, maximumFractionDigits: THREE.includes(cur) ? 3 : 2 });
 const dmy = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+const METHOD: Record<string, string> = { card: 'Card', bank: 'Bank transfer' };
 
 export type ReportInput = {
     branch: string; date: string; currency: string; daybook: any;
@@ -33,8 +34,13 @@ export function cashReport({ branch, date, currency: c, daybook: b, closing, spl
         const d = Number(closing.difference) || 0;
         L.push(`Difference: ${d ? (d > 0 ? 'over ' : 'short ') + amt(c, Math.abs(d)) : 'none'}`);
     }
-    if (+r.card?.amount || +r.bank?.amount) {
-        L.push('', '*Not in the drawer*');
+    // card and transfers: by the bank the money went into
+    const byBank: any[] = b.by_bank || [];
+    if (byBank.length) {
+        L.push('', '*Card & bank (not in the drawer)*');
+        for (const x of byBank) line(`  ${METHOD[x.method] || x.method}${x.bank ? ' · ' + x.bank : ''}`, x.amount);
+    } else if (+r.card?.amount || +r.bank?.amount) {
+        L.push('', '*Card & bank (not in the drawer)*');
         if (+r.card?.amount) line('  Card', r.card.amount);
         if (+r.bank?.amount) line('  Bank transfer', r.bank.amount);
     }
@@ -47,4 +53,27 @@ export function cashReport({ branch, date, currency: c, daybook: b, closing, spl
     if (closing?.notes) L.push('', `Note: ${closing.notes}`);
     if (closing?.closed_by_name) L.push('', `Closed by ${closing.closed_by_name}`);
     return L.join('\n');
+}
+
+const esc = (v: string) => v.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]!));
+
+/** the same report as a printable page: headings, label · amount rows, totals in bold */
+export function cashReportHtml(input: ReportInput) {
+    const rows = cashReport(input).split('\n').map((raw, i) => {
+        if (!raw.trim()) return '<div class="gap"></div>';
+        const bold = /^\*.*\*$/.test(raw.trim()), t = raw.replace(/\*/g, '');
+        if (i === 0) return `<h1>${esc(t)}</h1>`;
+        if (i === 1) return `<p class="sub">${esc(t)}</p>`;
+        const m = t.match(/^(\s*)([^:]+?): (.+)$/);
+        if (m && /\d/.test(m[3])) return `<div class="row${m[1] ? ' in' : ''}${bold || /Total|drawer/.test(m[2]) ? ' b' : ''}"><span>${esc(m[2])}</span><span class="n">${esc(m[3])}</span></div>`;
+        return bold ? `<h2>${esc(t)}</h2>` : `<p class="${t.startsWith('  ') ? 'in' : ''}">${esc(t.trim())}</p>`;
+    }).join('');
+    return `<!doctype html><html><head><meta charset="utf-8"><title>Cash closing ${esc(input.branch)} ${esc(input.date)}</title><style>
+        body{font-family:Arial,sans-serif;color:#111;margin:32px auto;max-width:420px;font-size:13px}
+        h1{font-size:18px;margin:0}h2{font-size:13px;margin:0 0 4px;padding-top:4px;border-top:1px solid #ddd;text-transform:uppercase;letter-spacing:.04em}
+        .sub{color:#555;margin:4px 0 0}.row{display:flex;justify-content:space-between;padding:3px 0}.in{padding-left:14px}.b{font-weight:bold}
+        .n{font-variant-numeric:tabular-nums}.gap{height:10px}p{margin:3px 0}
+        .sign{margin-top:40px;display:flex;justify-content:space-between;color:#555}.sign span{border-top:1px solid #999;padding-top:4px;width:45%;text-align:center}
+        @media print{body{margin:12mm auto}}</style></head><body>${rows}
+        <div class="sign"><span>Closed by</span><span>Checked by</span></div></body></html>`;
 }

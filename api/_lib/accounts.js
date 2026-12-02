@@ -156,7 +156,7 @@ export async function autoInvoice({ awb, branch, fields, userName, lines }) {
                 p_customer_name: fields.shipper || null, p_customer_phone: fields.shipper_phone || null,
                 p_currency: branch.currency || 'OMR', p_lines: items, p_tax_rate: +branch.tax_rate || 0,
                 p_pay_method: PAY_MAP[fields.payment_method] || 'credit',
-                p_due_days: 30, p_notes: null, p_user_name: userName
+                p_due_days: 30, p_notes: null, p_user_name: userName, p_pay_account: fields.pay_account || null
             })
         });
         const out = await r.json().catch(() => ({}));
@@ -189,7 +189,27 @@ export async function bookingMoney(awb) {
  * Records money received for a shipment (cash / card / bank transfer; full or part). A shipment without an invoice
  * (e.g. an Al-Farha Online order) first gets one for `charge`. Returns { money, receipt }.
  */
-export async function bookingPayment({ booking, branch, userName, amount, method, reference, charge }) {
+/** The company banks a branch can take card / transfer payments into: its own and Main Office's (receive_accounts). */
+export async function receiveAccounts(branchCode) {
+    try { return (await rpcCall('receive_accounts', { p_branch: branchCode })) || []; } catch { return []; }
+}
+
+/**
+ * The bank a card / transfer receipt goes into. Card: only banks with a card machine (pos). Staff must choose one when
+ * any is set up (required); with none set up, or for automatic receipts (Al-Farha Online), null = the old card / bank lines.
+ */
+export function pickPayAccount(list, method, account, required = true) {
+    const m = PAY_MAP[method] || method;
+    if (m !== 'card' && m !== 'bank') return null;
+    const ok = (list || []).filter(a => m === 'bank' || a.pos);
+    const a = ok.find(x => x.account_code === String(account || ''));
+    if (a) return a.account_code;
+    if (account && (list || []).some(x => x.account_code === String(account))) throw Object.assign(new Error('That bank has no card machine — choose the bank whose machine was used.'), { status: 400 });
+    if (!ok.length || !required) return null;
+    throw Object.assign(new Error(m === 'card' ? 'Choose which card machine (bank) was used.' : 'Choose which bank account the transfer came into.'), { status: 400 });
+}
+
+export async function bookingPayment({ booking, branch, userName, amount, method, reference, charge, account, required = true }) {
     let money = await bookingMoney(booking.awb);
     if (!money.invoice) {
         const c = r3(charge);
@@ -206,7 +226,8 @@ export async function bookingPayment({ booking, branch, userName, amount, method
         if (amt > money.invoice.balance + 0.0005) throw Object.assign(new Error(`That is more than the balance (${money.invoice.currency} ${money.invoice.balance.toFixed(3)}).`), { status: 400 });
         const m = PAY_MAP[method];
         if (!['cash', 'card', 'bank'].includes(m)) throw Object.assign(new Error('Choose cash, card or bank transfer.'), { status: 400 });
-        receipt = await rpcCall('payment_record', { p_invoice_id: money.invoice.id, p_amount: amt, p_method: m, p_reference: String(reference || '').trim().slice(0, 80) || null, p_user_name: userName });
+        const acct = pickPayAccount(m === 'cash' ? [] : await receiveAccounts(branch.branch_code), m, account, required);
+        receipt = await rpcCall('payment_record', { p_invoice_id: money.invoice.id, p_amount: amt, p_method: m, p_reference: String(reference || '').trim().slice(0, 80) || null, p_user_name: userName, p_account: acct });
         money = await bookingMoney(booking.awb);
     }
     return { money, receipt };

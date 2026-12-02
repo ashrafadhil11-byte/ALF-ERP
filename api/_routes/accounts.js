@@ -11,7 +11,7 @@
 // POST { action: invoice | payment | invoice_void | payment_void | expense | expense_void | cash_close
 //                | rate_save | rate_delete | account_save | journal, ... }
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
-import { pickCard, priceFor, quoteShipment, cleanLines, PAY_MAP } from '../_lib/accounts.js';
+import { pickCard, priceFor, quoteShipment, cleanLines, PAY_MAP, pickPayAccount } from '../_lib/accounts.js';
 import { buildDaybook, countDenominations, DENOMINATIONS } from '../_lib/daybook.js';
 
 const enc = encodeURIComponent;
@@ -74,6 +74,12 @@ export default async function handler(req, res) {
         return doc;
     };
     const bf = (b) => (b ? `&branch_code=eq.${enc(b)}` : '');
+    // card / transfer receipts: the company bank chosen (required once banks are set up)
+    const bankFor = async (branchCode, method, account) => {
+        const m = PAY_MAP[method] || method;
+        if (m !== 'card' && m !== 'bank') return null;
+        try { return pickPayAccount(await rpc('receive_accounts', { p_branch: branchCode }), m, account); } catch (e) { throw new UserError(e.message); }
+    };
     // Main Office money is handled only on the Main Office page (cashiers, PIN): nothing here writes to its books
     const mainOffice = async () => (await get('branches?branch_type=eq.main_office&select=branch_code,branch_name,currency'))[0] || null;
 
@@ -115,6 +121,13 @@ export default async function handler(req, res) {
                     packages, charges, commodities,
                     materials: materials.map(m => ({ product_id: m.product_id, name: m.products.name, unit: m.products.unit, price: m.sell_price, qty: m.products.track_stock ? m.qty : null }))
                 });
+            }
+
+            // the company banks a card / transfer receipt can go into (every screen that takes a payment)
+            if (view === 'pay_accounts') {
+                const branch = String((full ? q.branch : session.branch) || '').toUpperCase();
+                if (!branch) throw new UserError('Choose the branch.');
+                return res.status(200).json({ accounts: (await rpc('receive_accounts', { p_branch: branch })) || [] });
             }
 
             need(OPS);
@@ -214,14 +227,18 @@ export default async function handler(req, res) {
                 const ids = (src) => [...new Set(entries.filter(e => e.source === src && e.source_id).map(e => e.source_id))];
                 const inList = (a) => a.map(enc).join(',');
                 const pIds = ids('payment'), xIds = ids('expense');
-                const pays = pIds.length ? await get(`payments?id=in.(${inList(pIds)})&select=id,receipt_no,method,customer_name,invoice_id`) : [];
+                const [pays, banks] = await Promise.all([
+                    pIds.length ? get(`payments?id=in.(${inList(pIds)})&select=id,receipt_no,method,customer_name,invoice_id,bank_account`) : [],
+                    get('money_accounts?select=account_code,name')
+                ]);
+                const bankName = Object.fromEntries(banks.map(m => [m.account_code, m.name]));
                 const iIds = [...new Set(pays.map(p => p.invoice_id).filter(Boolean))];
                 const [invs, exps] = await Promise.all([
                     iIds.length ? get(`invoices?id=in.(${inList(iIds)})&select=id,invoice_no,lines`) : [],
                     xIds.length ? get(`expenses?id=in.(${inList(xIds)})&select=id,expense_no,paid_to,notes,accounts(name)`) : []
                 ]);
                 const byId = (rows, f = r => r) => Object.fromEntries(rows.map(r => [r.id, f(r)]));
-                const refs = { payments: byId(pays), invoices: byId(invs), expenses: byId(exps, x => ({ ...x, account_name: x.accounts?.name || null })) };
+                const refs = { payments: byId(pays, p => ({ ...p, bank: p.bank_account ? bankName[p.bank_account] || p.bank_account : null })), invoices: byId(invs), expenses: byId(exps, x => ({ ...x, account_name: x.accounts?.name || null })) };
                 for (const d of days) { d.daybook = buildDaybook(d, entries.filter(e => e.currency === d.currency), refs); d.notes_coins = DENOMINATIONS[String(d.currency).toUpperCase()] || null; }
                 return res.status(200).json({ branch: b, branch_name: br.branch_name || b, date, days, closings });
             }
@@ -337,16 +354,18 @@ export default async function handler(req, res) {
                 const br = await branchRow(writeBranch(b.branch));
                 const lines = cleanLines(b.lines);
                 if (!lines.length) throw new UserError('Add at least one line with an amount.');
+                const payAccount = await bankFor(br.branch_code, b.pay_method, b.pay_account);
                 const out = await rpc('invoice_create', {
                     p_branch: br.branch_code, p_booking_id: null, p_awb: b.awb || null, p_customer_name: b.customer_name || null, p_customer_phone: b.customer_phone || null,
                     p_currency: br.currency || 'OMR', p_lines: lines, p_tax_rate: +br.tax_rate || 0,
-                    p_pay_method: PAY_MAP[b.pay_method] || 'credit', p_due_days: num(b.due_days) || 30, p_notes: b.notes || null, p_user_name: userName
+                    p_pay_method: PAY_MAP[b.pay_method] || 'credit', p_due_days: num(b.due_days) || 30, p_notes: b.notes || null, p_user_name: userName, p_pay_account: payAccount
                 });
                 return res.status(200).json({ success: true, ...out });
             }
             case 'payment': {
                 const inv = own((await get(`invoices?id=eq.${enc(b.invoice_id)}&select=id,branch_code`))[0]);
-                const out = await rpc('payment_record', { p_invoice_id: inv.id, p_amount: num(b.amount), p_method: PAY_MAP[b.method] || b.method, p_reference: b.reference || null, p_user_name: userName });
+                const out = await rpc('payment_record', { p_invoice_id: inv.id, p_amount: num(b.amount), p_method: PAY_MAP[b.method] || b.method, p_reference: b.reference || null, p_user_name: userName,
+                    p_account: await bankFor(inv.branch_code, b.method, b.pay_account) });
                 return res.status(200).json({ success: true, ...out });
             }
             case 'loyalty_redeem': {

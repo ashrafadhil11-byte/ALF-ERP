@@ -6,6 +6,7 @@ import { Modal } from './Modal';
 import { Icon } from './Icon';
 import { api } from '../lib/api';
 import { toast } from '../lib/toast';
+import { BankPick } from './fields/BankPick';
 
 export type Money = { status: 'paid' | 'partial' | 'unpaid' | 'none'; invoice: { id: number; invoice_no: string; currency: string; total: number; paid: number; balance: number } | null };
 const METHODS: [string, string][] = [['cash', 'Cash'], ['card', 'Card'], ['bank_transfer', 'Bank transfer']];
@@ -38,11 +39,13 @@ export function PaymentDialog({ awb, onClose }: { awb: string; onClose: () => vo
     const [amount, setAmount] = useState('');
     const [method, setMethod] = useState('cash');
     const [reference, setReference] = useState('');
+    const [bank, setBank] = useState('');
+    const [branch, setBranch] = useState('');
     const [busy, setBusy] = useState(false);
 
     useEffect(() => {
         api<{ money: Money | null }>(`/api/bookings?awb=${encodeURIComponent(awb)}`)
-            .then(r => { const m = r.money || { status: 'none', invoice: null }; setMoney(m); if (m.invoice) setAmount(m.invoice.balance.toFixed(3)); })
+            .then((r: any) => { const m = r.money || { status: 'none', invoice: null }; setMoney(m); setBranch(r.booking?.branch_code || r.branch_code || ''); if (m.invoice) setAmount(m.invoice.balance.toFixed(3)); })
             .catch(e => setErr((e as Error).message));
     }, [awb]);
 
@@ -53,7 +56,7 @@ export function PaymentDialog({ awb, onClose }: { awb: string; onClose: () => vo
         if (!inv && !(+charge > 0)) return toast(false, 'Enter the charge for this shipment.');
         setBusy(true);
         try {
-            const r = await api<{ money: Money; receipt: { receipt_no: string } | null }>('/api/bookings', { method: 'POST', body: { action: 'payment', awb, amount: amount || 0, method, reference, charge: inv ? undefined : charge } });
+            const r = await api<{ money: Money; receipt: { receipt_no: string } | null }>('/api/bookings', { method: 'POST', body: { action: 'payment', awb, amount: amount || 0, method, reference, pay_account: method === 'cash' ? undefined : bank, charge: inv ? undefined : charge } });
             toast(true, r.receipt ? `Received ${cur} ${(+amount).toFixed(3)} — receipt ${r.receipt.receipt_no}${r.money.status === 'paid' ? ' · paid in full' : ''}` : 'Invoice created — not paid yet.');
             onClose();
         } catch (e2) { toast(false, (e2 as Error).message); }
@@ -84,6 +87,7 @@ export function PaymentDialog({ awb, onClose }: { awb: string; onClose: () => vo
                     <div className="grid grid-cols-3 gap-2" role="radiogroup">{METHODS.map(([k, label]) =>
                         <button key={k} type="button" role="radio" aria-checked={method === k} data-method={k} onClick={() => setMethod(k)}
                             className={`rounded-xl border px-3 py-2.5 text-xs font-extrabold ${method === k ? 'bg-[#111827] text-white border-[#111827]' : 'bg-white border-gray-200 text-gray-600'}`}>{label}</button>)}</div></div>
+                {+amount > 0 && <BankPick branch={branch} method={method} value={bank} onChange={setBank} />}
                 {method !== 'cash' && <div><label className="ui-label" htmlFor="payRef">Reference</label><input id="payRef" className="field" value={reference} maxLength={80} onChange={e => setReference(e.target.value)} placeholder={method === 'card' ? 'Card slip / last 4 digits' : 'Transfer reference'} /></div>}
             </>}
             <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">

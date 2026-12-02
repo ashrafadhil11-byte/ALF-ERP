@@ -311,3 +311,42 @@ test('cash report: separate or combined cargo / packing, counted, difference, no
     assert.doesNotMatch(combined, /Packing materials/);
     assert.match(combined, /Receipts: 34\.750/);
 });
+
+// ---------- card / transfer receipts into a chosen company bank ----------
+import { pickPayAccount } from '../api/_lib/accounts.js';
+const BANKS = [{ account_code: '1021', name: 'BANK MUSCAT', pos: false, main_office: true }, { account_code: '1022', name: 'NBO', pos: true, main_office: true }];
+
+test('bank choice: card only on a bank with a card machine; staff must choose; Al-Farha Online keeps the old lines', () => {
+    assert.equal(pickPayAccount(BANKS, 'cash', '1022'), null);
+    assert.equal(pickPayAccount(BANKS, 'card', '1022'), '1022');
+    assert.throws(() => pickPayAccount(BANKS, 'card', '1021'), /no card machine/);
+    assert.throws(() => pickPayAccount(BANKS, 'card', ''), /card machine/);
+    assert.equal(pickPayAccount(BANKS, 'bank_transfer', '1021'), '1021');
+    assert.throws(() => pickPayAccount(BANKS, 'bank', ''), /which bank/);
+    assert.equal(pickPayAccount(BANKS, 'bank', '', false), null);
+    assert.equal(pickPayAccount([], 'card', ''), null);      // no banks set up yet
+});
+
+test('invoice / payment: the chosen bank goes to the database; a missing one is refused', async () => {
+    let sent;
+    fake(MGR, { 'rpc/receive_accounts': () => BANKS, 'rpc/invoice_create': (u, o, b) => { sent = b; return { id: 1 }; },
+        'branches?': () => [{ branch_code: 'ALFSLL', currency: 'OMR', tax_rate: 0 }] });
+    let r = res();
+    await accounts(req('POST', { body: { action: 'invoice', branch: 'ALFSLL', pay_method: 'card', pay_account: '1022', lines: [{ kind: 'freight', qty: 1, rate: 5 }] } }), r);
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+    assert.equal(sent.p_pay_account, '1022');
+    r = res();
+    await accounts(req('POST', { body: { action: 'invoice', branch: 'ALFSLL', pay_method: 'card', lines: [{ kind: 'freight', qty: 1, rate: 5 }] } }), r);
+    assert.equal(r.code, 400); assert.match(r.body.error, /card machine/);
+});
+
+test('daybook: a card receipt into a Main Office bank shows at the branch with the bank name', () => {
+    const b = buildDaybook({ opening: 0, expected: 0 }, [
+        { source: 'payment', source_id: 9, created_at: '2026-12-01T09:00:00Z', journal_lines: [L('2060', 12), L('1100', 0, 12)] }],
+        { payments: { 9: { receipt_no: 'RCT-9', method: 'card', bank: 'NBO' } } });
+    assert.deepEqual(b.receipts.map(x => [x.method, x.bank, x.amount]), [['card', 'NBO', 12]]);
+    assert.deepEqual(b.by_bank, [{ method: 'card', bank: 'NBO', amount: 12, count: 1 }]);
+    assert.equal(b.received.cash.amount, 0);
+    const text = cashReport({ branch: 'X', date: '2026-12-01', currency: 'OMR', daybook: b, closing: null, split: false });
+    assert.match(text, /Card · NBO: 12\.000/);
+});

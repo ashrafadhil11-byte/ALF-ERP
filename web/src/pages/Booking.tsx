@@ -21,6 +21,7 @@ import { beep, toast } from '../lib/toast';
 import './booking.css';
 import { whatsapp } from '../lib/whatsapp';
 import { welcomeMessage } from '../lib/welcomeMessage';
+import { BankPick, payAccounts } from '../components/fields/BankPick';
 
 const findCountry = (t?: string) => { const s = String(t || '').trim().toLowerCase(); return countries().find(c => c.n.toLowerCase() === s || c.c.toLowerCase() === s) || null; };
 const num = (v: unknown) => { const n = parseFloat(v as string); return Number.isFinite(n) && n >= 0 ? n : 0; };
@@ -255,6 +256,7 @@ export function Booking() {
     const [doneOpen, setDoneOpen] = useState(false);
     const [doneSub, setDoneSub] = useState('');
     const [doneMoney, setDoneMoney] = useState<Money | null>(null);
+    const [payBank, setPayBank] = useState('');   // card / transfer: the company bank it went into
     const form = useRef<HTMLFormElement>(null);
     async function submit(e: React.FormEvent) {
         e.preventDefault();
@@ -268,6 +270,12 @@ export function Booking() {
             [!waPh.current?.valid, 'rcvWhatsapp', 'WhatsApp number looks wrong.'], [!senderWa.current?.valid, 'senderWhatsapp', 'Sender WhatsApp number looks wrong.'], [!city, 'rcvCity', 'Receiver district / city is required.'],
             [!bx.some(x => x.weight > 0), 'boxRows', 'Enter the weight of at least one box.']
         ] as [boolean, string, string][]).find(([bad]) => bad);
+        // card / transfer paid now: which company bank (once banks are set up)
+        if (!need && (v.payStatus === 'full' || v.payStatus === 'partial') && (v.payment === 'card' || v.payment === 'bank_transfer') && !payBank
+            && (await payAccounts(b.branch_code)).some(a => v.payment !== 'card' || a.pos)) {
+            toast(false, v.payment === 'card' ? 'Choose which card machine (bank) was used.' : 'Choose which bank the transfer came into.');
+            document.getElementById('payBank')?.focus(); return;
+        }
         if (need) { toast(false, need[2]); document.getElementById(need[1])?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
         const address = [v.house, v.street, v.landmark, v.po, city, stateBox.current?.text || '', v.pin].map(x => x.trim()).filter(Boolean).join(', ');
         const amount = charges.current.length ? total().toFixed(3) : '';
@@ -295,7 +303,7 @@ export function Booking() {
         setBusy(true);
         try {
             const out = await api('/api/bookings', { method: 'POST', body: { action: 'create', auto_ref: true, branch: b.branch_code, fields,
-                pay_status: v.payStatus === 'full' ? 'full' : v.payStatus === 'partial' ? 'partial' : 'unpaid', paid_amount: v.payStatus === 'partial' ? v.paidAmount : undefined,
+                pay_account: v.payment === 'cash' ? undefined : payBank || undefined, pay_status: v.payStatus === 'full' ? 'full' : v.payStatus === 'partial' ? 'partial' : 'unpaid', paid_amount: v.payStatus === 'partial' ? v.paidAmount : undefined,
                 receiver_parts: { house: v.house.trim(), street: v.street.trim(), landmark: v.landmark.trim(), pin: v.pin.trim(), po: v.po.trim(), state: (stateBox.current?.text || '').trim(), city, district: city, id_no: v.rcvId.trim() },
                 charge_lines: charges.current.map(({ kind, description, qty, rate, product_id }) => ({ kind, description, qty, rate, product_id })) } });
             if (!out.awb) throw new Error('The booking was saved but no reference came back. Check Shipments before booking again.');
@@ -544,6 +552,7 @@ export function Booking() {
                                     <select id="payStatus" className="field" value={v.payStatus} onChange={set('payStatus')}><option value="unpaid">Not paid yet</option><option value="full">Paid in full</option><option value="partial">Part paid</option><option value="credit">Credit account</option><option value="pay_on_delivery">Pay on delivery</option></select></div>
                                 {(v.payStatus === 'full' || v.payStatus === 'partial') && <div><label className="ui-label" htmlFor="payment">Paid by</label>
                                     <select id="payment" className="field" value={v.payment} onChange={set('payment')}><option value="cash">Cash</option><option value="card">Card</option><option value="bank_transfer">Bank transfer</option></select></div>}
+                                {(v.payStatus === 'full' || v.payStatus === 'partial') && <BankPick branch={branch().branch_code || ''} method={v.payment} value={payBank} onChange={setPayBank} />}
                                 {v.payStatus === 'partial' && <div><label className="ui-label" htmlFor="paidAmount">{`Part paid (${cur()})`}</label><input id="paidAmount" className="field num" type="number" min="0" step="0.001" inputMode="decimal" value={v.paidAmount} onChange={set('paidAmount')} /></div>}
                                 <div className="sm:col-span-3"><label className="ui-label" htmlFor="notes">Notes</label><input id="notes" className="field" placeholder="Only staff see this (optional)" value={v.notes} onChange={set('notes')} /></div>
                             </div>

@@ -19,7 +19,8 @@ import { markClean } from '../lib/guard';
 import { toast } from '../lib/toast';
 import './accounts.css';
 import { whatsapp } from '../lib/whatsapp';
-import { cashReport } from '../lib/cashReport';
+import { cashReport, cashReportHtml } from '../lib/cashReport';
+import { BankPickFor } from '../components/fields/BankPick';
 
 const THREE = ['OMR', 'BHD', 'KWD', 'JOD', 'TND', 'LYD', 'IQD'];
 const money = (cur: string | undefined | null, v: unknown) => `${cur ? cur + ' ' : ''}${(Number(v) || 0).toLocaleString('en', { minimumFractionDigits: THREE.includes(cur || '') ? 3 : 2, maximumFractionDigits: THREE.includes(cur || '') ? 3 : 2 })}`;
@@ -280,7 +281,7 @@ function CashDay({ c, date, done, split, onClose, onReport }: { c: any; date: st
                     <td className="p-2.5 pl-4" data-label="Time">{hhmm(x.at)}</td>
                     <td className="p-2.5 font-mono" data-label="Receipt">{x.ref}{x.invoice && <span className="block text-[10px] text-gray-400">{x.invoice}</span>}</td>
                     <td className="p-2.5" data-label="Customer">{x.customer || '—'}{x.by && <span className="block text-[10px] text-gray-400">{`by ${x.by}`}</span>}</td>
-                    <td className="p-2.5" data-label="Method">{METHOD_LABEL[x.method] || x.method}</td>
+                    <td className="p-2.5" data-label="Method">{METHOD_LABEL[x.method] || x.method}{x.bank && <span className="block text-[10px] text-gray-400">{x.bank}</span>}</td>
                     {split && <><td className="p-2.5 text-right money" data-label="Cargo">{fmt(cur, x.cargo)}</td><td className="p-2.5 text-right money" data-label="Packing">{fmt(cur, x.materials)}</td></>}
                     <td className={`p-2.5 pr-4 text-right money font-bold ${+x.amount < 0 ? 'text-[#D55C48]' : ''}`} data-label="Amount">{fmt(cur, x.amount)}</td></tr>), 'No receipts this day.')}
             {head(`Cash paid out (${(b.cash_out || []).length})`)}
@@ -305,7 +306,8 @@ function CashDay({ c, date, done, split, onClose, onReport }: { c: any; date: st
                 <div className="flex justify-between border-t border-gray-100 pt-1.5"><span className="font-extrabold">Should be in the drawer</span><span className="money font-extrabold">{money(cur, b.expected)}</span></div>
                 {(+r.card?.amount > 0 || +r.bank?.amount > 0) && <div className="border-t border-gray-100 pt-1.5 space-y-1">
                     <p className="text-[10px] text-gray-400 uppercase font-extrabold">Not in the drawer</p>
-                    {+r.card?.amount > 0 && row('Card', r.card.amount, '', true)}{+r.bank?.amount > 0 && row('Bank transfer', r.bank.amount, '', true)}</div>}
+                    {(b.by_bank || []).length ? b.by_bank.map((x: any) => <Fragment key={x.method + x.bank}>{row(`${x.method === 'card' ? 'Card' : 'Bank transfer'}${x.bank ? ' · ' + x.bank : ''}`, x.amount, '', true)}</Fragment>)
+                        : <>{+r.card?.amount > 0 && row('Card', r.card.amount, '', true)}{+r.bank?.amount > 0 && row('Bank transfer', r.bank.amount, '', true)}</>}</div>}
                 {split && +r.all?.amount > 0 && <p className="text-[10px] text-gray-400 pt-1">{`All receipts ${fmt(cur, r.all.amount)} · cargo ${fmt(cur, r.all.cargo)} · packing ${fmt(cur, r.all.materials)}`}</p>}
             </div>
             {done ? <div className="bg-white rounded-2xl p-4 text-xs space-y-1.5">
@@ -314,7 +316,7 @@ function CashDay({ c, date, done, split, onClose, onReport }: { c: any; date: st
                 <div className="flex justify-between"><span className="text-gray-500">Difference</span><span className={`money font-extrabold ${+done.difference ? 'text-[#D55C48]' : 'text-emerald-600'}`}>{fmt(cur, done.difference)}</span></div>
                 {savedDen.length > 0 && <div className="border-t border-gray-100 pt-1.5">{savedDen.map(([v, k]) => <div key={v} className="flex justify-between text-[11px] text-gray-500"><span>{`${v} × ${k}`}</span><span className="money">{fmt(cur, +v * +(k as number))}</span></div>)}</div>}
                 {done.notes && <p className="text-gray-500">{done.notes}</p>}
-                <button type="button" className="btn btn-light w-full !mt-3" onClick={onReport}><Icon name="message" />WhatsApp report</button>
+                <button type="button" className="btn btn-light w-full !mt-3" onClick={onReport}><Icon name="clipboard" />Print / send report</button>
             </div>
             : <form className="bg-white rounded-2xl p-4 space-y-3" onSubmit={e => { e.preventDefault(); onClose(cur, shown, note, usingDen ? Object.fromEntries(notes.filter(v => n(v) > 0).map(v => [String(v), n(v)])) : null); }}>
                 {notes.length > 0 && <><p className="sd-label">Notes and coins</p>
@@ -327,10 +329,51 @@ function CashDay({ c, date, done, split, onClose, onReport }: { c: any; date: st
                     <input name="notes" className="field" placeholder="Note (optional)" aria-label="Note" value={note} onChange={e => setNote(e.target.value)} /></div>
                 {diff !== null && <p className={`text-xs font-bold ${diff ? 'text-[#D55C48]' : 'text-emerald-600'}`}>{diff ? `${diff > 0 ? 'Over' : 'Short'} by ${fmt(cur, Math.abs(diff))}` : 'Matches the drawer'}</p>}
                 <button className="btn btn-dark w-full"><Icon name="check" />{`Close ${cur} for ${day(date)}`}</button>
-                <p className="text-[10px] text-gray-400">After closing, the report opens in WhatsApp — tap Send.</p>
+                <p className="text-[10px] text-gray-400">After closing you can print the report or send it on WhatsApp.</p>
             </form>}
         </div>
     </section>;
+}
+
+// After a day is closed (and for days already closed): print the report, or send it on WhatsApp to a group or one person.
+type ReportOpen = { title: string; sub: string; text: string; html: string };
+function CashReportDialog({ r, onClose }: { r: ReportOpen; onClose: () => void }) {
+    const [step, setStep] = useState<'main' | 'send'>('main');
+    const [num, setNum] = useState(() => { try { return localStorage.getItem('alf_cash_report_to') || ''; } catch { return ''; } });
+    const print = () => {
+        const w = window.open('', '_blank'); if (!w) return toast(false, 'Allow pop-ups to print.');
+        w.document.write(r.html); w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
+    };
+    const toGroup = () => {
+        navigator.clipboard?.writeText(r.text).catch(() => { /* not allowed here */ });
+        toast(true, 'Pick the Accounts group in WhatsApp and tap Send. (The report is also copied.)');
+        whatsapp('', r.text);
+    };
+    const toPerson = () => {
+        if (!num.replace(/\D/g, '')) return toast(false, 'Enter the WhatsApp number.');
+        try { localStorage.setItem('alf_cash_report_to', num); } catch { /* private mode */ }
+        whatsapp(num, r.text);
+    };
+    return <Modal id="cashReport" open onClose={onClose} panelClassName="max-w-lg">
+        <div className="flex justify-between items-start pb-3 border-b border-gray-100 gap-4">
+            <div><h3 className="text-lg font-extrabold">{r.title}</h3><p className="text-xs text-gray-400 mt-0.5">{r.sub}</p></div>
+            <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
+        </div>
+        <pre className="mt-4 bg-[#F8F8FA] rounded-2xl p-4 text-[11px] leading-relaxed whitespace-pre-wrap font-mono max-h-[45vh] overflow-y-auto" data-report-text="">{r.text.replace(/\*/g, '')}</pre>
+        {step === 'main' ? <div className="grid grid-cols-2 gap-2 pt-4">
+            <button type="button" className="btn btn-light justify-center" data-report-print="" onClick={print}><Icon name="clipboard" />Print report</button>
+            <button type="button" className="btn btn-dark justify-center" data-report-send="" onClick={() => setStep('send')}><Icon name="message" />Send report</button>
+        </div> : <div className="pt-4 space-y-3">
+            <p className="sd-label">Send to</p>
+            <button type="button" className="w-full text-left bg-[#F8F8FA] hover:bg-gray-100 rounded-2xl p-4" data-send-group="" onClick={toGroup}>
+                <span className="block text-sm font-extrabold">Group</span><span className="block text-[11px] text-gray-500">WhatsApp opens with the report written — pick the Accounts group and tap Send.</span></button>
+            <div className="bg-[#F8F8FA] rounded-2xl p-4 space-y-2">
+                <span className="block text-sm font-extrabold">Personal chat</span>
+                <div className="flex gap-2"><input type="tel" className="field flex-1" placeholder="WhatsApp number, e.g. +968 9123 4567" aria-label="WhatsApp number" value={num} onChange={e => setNum(e.target.value)} />
+                    <button type="button" className="btn btn-dark" data-send-person="" onClick={toPerson}>Send</button></div></div>
+            <button type="button" className="btn btn-light btn-sm" onClick={() => setStep('main')}>Back</button>
+        </div>}
+    </Modal>;
 }
 
 /** Menu → Suppliers & agents: the same list and forms as before, on a page of its own. */
@@ -351,12 +394,9 @@ function AccountsPage({ only }: { only?: string }) {
     const seq = useRef(0);
     // Close today's cash: cargo / packing shown apart or together, and who gets the WhatsApp report (both remembered here)
     const [cashSplit, setCashSplitS] = useState(() => { try { return localStorage.getItem('alf_cash_split') !== 'combined'; } catch { return true; } });
-    const [reportTo, setReportToS] = useState(() => { try { return localStorage.getItem('alf_cash_report_to') || ''; } catch { return ''; } });
     const setCashSplit = (v: boolean) => { setCashSplitS(v); try { localStorage.setItem('alf_cash_split', v ? 'split' : 'combined'); } catch { /* private mode */ } };
-    const setReportTo = (v: string) => { setReportToS(v); try { localStorage.setItem('alf_cash_report_to', v); } catch { /* private mode */ } };
     // 'chat': WhatsApp opens with the report written and staff pick the chat (e.g. the Accounts group); 'number': one number
-    const [reportMode, setReportModeS] = useState(() => { try { return localStorage.getItem('alf_cash_report_mode') === 'number' ? 'number' : 'chat'; } catch { return 'chat'; } });
-    const setReportMode = (v: string) => { setReportModeS(v); try { localStorage.setItem('alf_cash_report_mode', v); } catch { /* private mode */ } };
+    const [cashReportOpen, setCashReportOpen] = useState<ReportOpen | null>(null);
 
     const setRange = (r: string) => {
         const t = iso(new Date());
@@ -471,11 +511,12 @@ function AccountsPage({ only }: { only?: string }) {
                 {field('iName', 'Customer', <input id="iName" className="field" />)}{field('iPhone', 'Phone', <PhoneField ref={h => { phones.iPhone = h; }} country="OM" inputProps={{ id: 'iPhone', className: 'field', placeholder: 'Mobile number' }} />)}
                 {field('iAwb', 'AWB (optional)', <input id="iAwb" className="field font-mono" />)}
                 {field('iPay', 'Payment', <select id="iPay" className="field"><option value="cash">Paid now — cash</option><option value="card">Paid now — card</option><option value="bank">Paid now — bank transfer</option><option value="credit">Credit (pay later)</option></select>)}
+                <BankPickFor methodId="iPay" branchId="xBranch" branch={xb} id="iBank" />
             </div>
             <p className="sd-label mt-5 mb-2">Lines</p><InvoiceLines /></>,
         async () => {
             const lines = rowsOf('#iLines [data-line]');
-            const r = await post({ action: 'invoice', branch: xb(), customer_name: val('iName'), customer_phone: phoneValue('iPhone'), awb: val('iAwb'), pay_method: val('iPay'), lines });
+            const r = await post({ action: 'invoice', branch: xb(), customer_name: val('iName'), customer_phone: phoneValue('iPhone'), awb: val('iAwb'), pay_method: val('iPay'), pay_account: val('iBank'), lines });
             toast(true, `${r.invoice_no} created${r.payment ? ' and paid (' + r.payment.receipt_no + ')' : ''}.`);
             setTimeout(() => openInvoice(r.id), 300);
         }, 'Create invoice');
@@ -539,6 +580,7 @@ function AccountsPage({ only }: { only?: string }) {
                 <div className="sm:col-span-1">{field('pAmt', 'Amount', <input id="pAmt" type="number" step="0.001" min="0" className="field" defaultValue={i.balance} />)}</div>
                 <div>{field('pMethod', 'Method', <select id="pMethod" className="field"><option value="cash">Cash</option><option value="card">Card</option><option value="bank">Bank</option></select>)}</div>
                 <div>{field('pRef', 'Reference', <input id="pRef" className="field" placeholder="Optional" />)}</div>
+                <div className="sm:col-span-4 empty:hidden"><BankPickFor methodId="pMethod" branch={() => i.branch_code} id="pBank" /></div>
                 <button type="button" className="btn btn-dark" onClick={() => takePayment(i.id)}><Icon name="cash" />Receive</button></div>}</>,
             null, '', <>
                 <button type="button" className="btn btn-light" onClick={printInvoice}><Icon name="clipboard" />Print</button>
@@ -555,7 +597,7 @@ function AccountsPage({ only }: { only?: string }) {
     };
     const takePayment = async (id: any) => {
         try {
-            const r = await post({ action: 'payment', invoice_id: id, amount: val('pAmt'), method: val('pMethod'), reference: val('pRef') });
+            const r = await post({ action: 'payment', invoice_id: id, amount: val('pAmt'), method: val('pMethod'), reference: val('pRef'), pay_account: val('pBank') });
             toast(true, `${r.receipt_no}: ${money(r.currency, r.amount)} received.`);
             await openInvoice(id); if (tabRef.current !== 'overview') show(false);
         } catch (e) { toast(false, (e as Error).message); }
@@ -701,11 +743,12 @@ function AccountsPage({ only }: { only?: string }) {
         if (!sellable.length) return toast(false, 'Set a sell price on at least one packing material first.');
         form('Counter sale', `Packing materials sold at ${curBranch()} (walk-in customers).`, <>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">{field('saName', 'Customer', <input id="saName" className="field" placeholder="Walk-in" />)}{field('saPhone', 'Phone', <PhoneField ref={h => { phones.saPhone = h; }} country="OM" inputProps={{ id: 'saPhone', className: 'field', placeholder: 'Mobile number' }} />)}
-                {field('saPay', 'Payment', <select id="saPay" className="field"><option value="cash">Cash</option><option value="card">Card</option><option value="bank">Bank</option><option value="credit">Credit</option></select>)}</div>
+                {field('saPay', 'Payment', <select id="saPay" className="field"><option value="cash">Cash</option><option value="card">Card</option><option value="bank">Bank</option><option value="credit">Credit</option></select>)}
+                <BankPickFor methodId="saPay" branch={curBranch} id="saBank" /></div>
             <p className="sd-label mt-5 mb-2">Items</p><SaleLines d={d} sellable={sellable} /></>,
         async () => {
             const lines = [...document.querySelectorAll('#saLines [data-sl]')].map(x => ({ kind: 'material', product_id: (x.querySelector('[data-k=product_id]') as HTMLSelectElement).value, qty: (x.querySelector('[data-k=qty]') as HTMLInputElement).value, rate: (x.querySelector('[data-k=rate]') as HTMLInputElement).value }));
-            const r = await post({ action: 'invoice', branch: curBranch(), customer_name: val('saName') || 'Walk-in', customer_phone: phoneValue('saPhone'), pay_method: val('saPay'), lines });
+            const r = await post({ action: 'invoice', branch: curBranch(), customer_name: val('saName') || 'Walk-in', customer_phone: phoneValue('saPhone'), pay_method: val('saPay'), pay_account: val('saBank'), lines });
             toast(true, `${r.invoice_no} — ${money(r.currency, r.total)}${r.payment ? ' paid' : ''}.`); cache.current.materials = null;
             setTimeout(() => openInvoice(r.id), 300);
         }, 'Complete sale');
@@ -790,16 +833,15 @@ function AccountsPage({ only }: { only?: string }) {
         try { await post({ action: 'pay_request_cancel', id: r.id }); toast(true, 'Withdrawn.'); show(); } catch (e) { toast(false, (e as Error).message); }
     };
 
-    const sendCashReport = (d: any, cur: string, closing: any) => {
+    // the closing report: shown after closing (and on closed days) with Print and Send
+    const openCashReport = (d: any, cur: string, closing: any, justClosed = false) => {
         const c = d.days.find((x: any) => x.currency === cur);
         if (!c) return;
-        const toNumber = reportMode === 'number';
-        if (toNumber && !reportTo.replace(/\D/g, '')) return toast(false, 'Enter the WhatsApp number for the report at the top of this page.');
-        const text = cashReport({ branch: d.branch_name || d.branch, date: d.date, currency: cur, daybook: c.daybook, closing, split: cashSplit });
-        // also on the clipboard, in case WhatsApp opens without it: paste it into the group
-        navigator.clipboard?.writeText(text).catch(() => { /* not allowed here */ });
-        if (!toNumber) toast(true, 'Report copied. Pick the Accounts group in WhatsApp and tap Send.');
-        whatsapp(toNumber ? reportTo : '', text);
+        const input = { branch: d.branch_name || d.branch, date: d.date, currency: cur, daybook: c.daybook, closing, split: cashSplit };
+        const diff = +(closing?.difference || 0);
+        setCashReportOpen({ title: justClosed ? `${cur} closed for ${day(d.date)}` : `Cash report · ${day(d.date)}`,
+            sub: `${input.branch} · ${diff ? `${diff > 0 ? 'over' : 'short'} by ${fmt(cur, Math.abs(diff))}` : 'cash matches'}`,
+            text: cashReport(input), html: cashReportHtml(input) });
     };
     const closeCash = async (d: any, cur: string, counted: string, notes: string, denominations: Record<string, number> | null) => {
         if (counted === '') return toast(false, 'Enter the cash you counted.');
@@ -807,7 +849,8 @@ function AccountsPage({ only }: { only?: string }) {
         try {
             const r = await post({ action: 'cash_close', branch: curBranch(), currency: cur, date: d.date, counted, notes, denominations });
             toast(true, +r.difference ? `Closed with a difference of ${fmt(cur, r.difference)}.` : 'Closed — cash matches.');
-            sendCashReport(d, cur, { counted: +counted, difference: r.difference, notes, denominations });
+            let me = ''; try { me = localStorage.getItem('cargo_user_name') || ''; } catch { /* private mode */ }
+            openCashReport(d, cur, { counted: +counted, difference: r.difference, notes, denominations, closed_by_name: me }, true);
             show();
         } catch (err) { toast(false, (err as Error).message); }
     };
@@ -910,12 +953,9 @@ function AccountsPage({ only }: { only?: string }) {
             const closed = (c: string) => d.closings.find((x: any) => x.currency === c && x.close_date === date);
             return <>{toolbar(<><label className="text-xs font-bold text-gray-500" htmlFor="cashDate">Day</label><input id="cashDate" type="date" className="field !py-2 !w-40" defaultValue={date} max={iso(new Date())} onChange={e => setCache('cashDate', e.target.value)} /></>,
                 <><span className="text-[11px] font-bold text-gray-500 self-center">Cargo &amp; packing</span>
-                    {opts([['split', 'Separate'], ['combined', 'Combined']], 'data-split', cashSplit ? 'split' : 'combined', k => setCashSplit(k === 'split'))}
-                    <span className="text-[11px] font-bold text-gray-500 self-center ml-2">Report to</span>
-                    {opts([['chat', 'Choose chat / group'], ['number', 'A number']], 'data-report', reportMode, setReportMode)}
-                    {reportMode === 'number' && <input type="tel" className="field !py-2 !w-48" placeholder="WhatsApp number" aria-label="WhatsApp number for the closing report" value={reportTo} onChange={e => setReportTo(e.target.value)} />}</>)}
+                    {opts([['split', 'Separate'], ['combined', 'Combined']], 'data-split', cashSplit ? 'split' : 'combined', k => setCashSplit(k === 'split'))}</>)}
                 <div className="space-y-4 mb-6">{d.days.map((c: any) => <CashDay key={`${c.currency}-${date}`} c={c} date={date} done={closed(c.currency)} split={cashSplit}
-                    onClose={(cur, counted, notes, den) => closeCash(d, cur, counted, notes, den)} onReport={() => sendCashReport(d, c.currency, closed(c.currency))} />)}</div><p className="sd-label mb-2">History</p>
+                    onClose={(cur, counted, notes, den) => closeCash(d, cur, counted, notes, den)} onReport={() => openCashReport(d, c.currency, closed(c.currency))} />)}</div><p className="sd-label mb-2">History</p>
                 {table([['Date'], ['Currency'], ['Expected', 'right'], ['Counted', 'right'], ['Difference', 'right'], ['By']], d.closings.map((c: any, i: number) => (
                     <tr key={i}><td className="p-3 pl-4" data-label="Date">{day(c.close_date)}</td><td className="p-3" data-label="Currency">{c.currency}</td>
                         <td className="p-3 text-right money" data-label="Expected">{fmt(c.currency, c.expected)}</td><td className="p-3 text-right money" data-label="Counted">{fmt(c.currency, c.counted)}</td>
@@ -1186,6 +1226,7 @@ function AccountsPage({ only }: { only?: string }) {
                             : view.kind === 'ok' ? <div key={view.n} className="ui-fade">{RENDER[view.tab](view.d)}</div> : null}
                 </div>
             </div>
+            {cashReportOpen && <CashReportDialog r={cashReportOpen} onClose={() => setCashReportOpen(null)} />}
         </AppFrame>
     );
 }

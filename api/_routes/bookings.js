@@ -8,7 +8,7 @@
 //   PATCH  { awb, fields }                edit details (logged on the timeline)
 //   DELETE ?awb=XXX                       delete (managers and admins only)
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
-import { autoInvoice, bookingMoney, bookingPayment } from '../_lib/accounts.js';
+import { autoInvoice, bookingMoney, bookingPayment, pickPayAccount, receiveAccounts } from '../_lib/accounts.js';
 import { callApi, loadIntegration } from '../_lib/integrations/http.js';
 import CONNECTORS, { alfarhaPayment, alfarhaBoxes, packedItems } from '../_lib/integrations/connectors.js';
 import { cleanOrderNo, cleanFields } from '../_lib/booking-map.js';
@@ -137,7 +137,7 @@ export default async function handler(req, res) {
             const booking = await findBooking(body.awb);
             const branch = await loadBranch(booking.branch_code);
             try {
-                const out = await bookingPayment({ booking, branch, userName, amount: body.amount, method: body.method, reference: body.reference, charge: body.charge });
+                const out = await bookingPayment({ booking, branch, userName, amount: body.amount, method: body.method, reference: body.reference, charge: body.charge, account: body.pay_account });
                 return res.status(200).json({ success: true, ...out });
             } catch (e) { throw new UserError(e.message, e.status || 400); }
         }
@@ -208,11 +208,16 @@ export default async function handler(req, res) {
                 : (['cash', 'card', 'bank_transfer'].includes(fields.payment_method) ? 'full' : 'unpaid');
             const method = apiPay?.method || fields.payment_method;
             if (apiPay && payStatus === 'partial' && !(+body.paid_amount > 0)) body.paid_amount = apiPay.paid;
+            // card / transfer paid in full at the counter: the bank chosen on the form (Al-Farha Online: the old lines)
+            let payAccount = null;
+            if (payStatus === 'full' && !fromApi && ['card', 'bank_transfer', 'bank'].includes(method)) {
+                try { payAccount = pickPayAccount(await receiveAccounts(branch.branch_code), method, body.pay_account, false); } catch { payAccount = null; }
+            }
             const acc = await autoInvoice({ awb: out.awb || awb, branch, userName, lines: fromApi ? undefined : body.charge_lines,
-                fields: { ...fields, payment_method: payStatus === 'full' ? method : (['credit', 'pay_on_delivery'].includes(method) ? method : 'credit') } });
+                fields: { ...fields, pay_account: payAccount, payment_method: payStatus === 'full' ? method : (['credit', 'pay_on_delivery'].includes(method) ? method : 'credit') } });
             let payment_error = null;
             if (acc.invoice && payStatus === 'partial') {
-                try { await bookingPayment({ booking: { ...fields, awb: out.awb || awb }, branch, userName, amount: body.paid_amount, method }); }
+                try { await bookingPayment({ booking: { ...fields, awb: out.awb || awb }, branch, userName, amount: body.paid_amount, method, account: body.pay_account, required: !fromApi }); }
                 catch (e) { payment_error = e.message; }
             }
             await saveSenderEmail(out.awb || awb, body.shipper_email);

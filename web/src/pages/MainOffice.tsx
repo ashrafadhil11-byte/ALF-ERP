@@ -176,8 +176,13 @@ export function MainOffice() {
                 const r = await post({ action: 'transfer', from_account: f.from_account, to_branch: toBranch, to_account: f.to_account, amount: f.amount, reference: f.reference, notes: f.notes, date: f.date });
                 toast(true, r.status === 'sent' ? `${r.transfer_no} sent — the branch confirms when the cash arrives.` : `${r.transfer_no} done.`);
             } else if (k === 'bank') {
-                const r = await post({ action: 'bank_add', branch: f.branch, name: f.name, bank: f.bank, account_no: f.account_no });
-                toast(true, `Bank account added (ledger ${r.account_code}).`);
+                if (d?.account_code) {
+                    await post({ action: 'bank_edit', account_code: d.account_code, name: f.name, bank: f.bank, account_no: f.account_no, pos: f.pos === 'yes', active: f.active !== 'no' });
+                    toast(true, 'Bank account saved.');
+                } else {
+                    const r = await post({ action: 'bank_add', branch: f.branch, name: f.name, bank: f.bank, account_no: f.account_no, pos: f.pos === 'yes' });
+                    toast(true, `Bank account added (ledger ${r.account_code}).`);
+                }
             } else if (k === 'split') {
                 const shares = rows.filter(r => r.branch && +r.amount > 0);
                 const sum = Math.round(shares.reduce((t, r) => t + +r.amount, 0) * 1000), total = Math.round(+f.amount * 1000);
@@ -340,9 +345,10 @@ export function MainOffice() {
             <Table heads={[['Account'], ['Held by'], ['Bank'], ['Balance', 'right'], ['']]} empty="No accounts.">
                 {d.accounts.map((a: any) => <tr key={a.branch_code + a.account_code}><td className="p-3 pl-4 font-extrabold" data-label="Account">{a.name}<span className="block text-[10px] text-gray-400 font-mono">{a.account_code}</span></td>
                     <td className="p-3" data-label="Held by">{a.branch_code === status.main_office.branch_code ? 'Main Office' : a.branch_name}</td>
-                    <td className="p-3" data-label="Bank">{a.kind === 'cash' ? 'Cash' : [a.bank_name, a.account_no].filter(Boolean).join(' · ') || '—'}</td>
+                    <td className="p-3" data-label="Bank">{a.kind === 'cash' ? 'Cash' : [a.bank_name, a.account_no].filter(Boolean).join(' · ') || '—'}
+                        {a.pos && <span className="pill-tag pill-green ml-1.5">Card machine</span>}{a.kind !== 'cash' && a.active === false && <span className="pill-tag pill-gray ml-1.5">Not in use</span>}</td>
                     <td className="p-3 text-right money font-extrabold" data-label="Balance">{money(a.balance, a.currency)}</td>
-                    <td className="p-3 pr-4 text-right" data-label=""><button type="button" className="btn btn-light btn-sm" onClick={() => statement(a)}>Statement</button></td></tr>)}
+                    <td className="p-3 pr-4 text-right whitespace-nowrap" data-label="">{a.kind !== 'cash' && <button type="button" className="btn btn-light btn-sm mr-1.5" onClick={() => openDlg('bank', a, { branch: a.branch_code, name: a.name || '', bank: a.bank_name || '', account_no: a.account_no || '', pos: a.pos ? 'yes' : '', active: a.active === false ? 'no' : 'yes' })}>Edit</button>}<button type="button" className="btn btn-light btn-sm" onClick={() => statement(a)}>Statement</button></td></tr>)}
             </Table></>;
     }
     function Cash(d: any) {
@@ -408,11 +414,17 @@ export function MainOffice() {
         }
         if (k === 'bank') {
             const v = view?.d || {};
-            return ['Add bank account', 'Held by Main Office, or by a branch that has its own account. It gets its own balance and statement.', <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {field('fHold', 'Held by', <select id="fHold" className="field" value={f.branch || ''} onChange={set('branch')}>{(v.branches || []).map((b: any) => <option key={b.branch_code} value={b.branch_code}>{b.branch_code === M ? 'Main Office' : b.branch_name}</option>)}</select>)}
+            const editing = Boolean(dlg?.data?.account_code);
+            const tick = (k: string, on: string, label: string, hint: string) => <label className="sm:col-span-2 flex items-start gap-3 bg-[#F8F8FA] rounded-2xl p-3 cursor-pointer">
+                <input type="checkbox" className="mt-0.5 w-4 h-4 accent-[#111827]" checked={f[k] === on} onChange={e => setF(x => ({ ...x, [k]: e.target.checked ? on : (k === 'active' ? 'no' : '') }))} />
+                <span><span className="block text-xs font-extrabold">{label}</span><span className="block text-[11px] text-gray-500">{hint}</span></span></label>;
+            return [editing ? `Edit ${dlg.data.name}` : 'Add bank account', 'Held by Main Office, or by a branch that has its own account. It gets its own balance and statement.', <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {field('fHold', 'Held by', <select id="fHold" className="field" disabled={editing} value={f.branch || ''} onChange={set('branch')}>{(v.branches || []).map((b: any) => <option key={b.branch_code} value={b.branch_code}>{b.branch_code === M ? 'Main Office' : b.branch_name}</option>)}</select>)}
                 {field('fName', 'Name', <input id="fName" className="field" required placeholder="e.g. Bank Muscat — current" value={f.name || ''} onChange={set('name')} />)}
                 {field('fBank', 'Bank', <input id="fBank" className="field" placeholder="Bank Muscat" value={f.bank || ''} onChange={set('bank')} />)}
-                {field('fNo', 'Account no.', <input id="fNo" className="field" value={f.account_no || ''} onChange={set('account_no')} />)}</div>, 'Add account'];
+                {field('fNo', 'Account no.', <input id="fNo" className="field" value={f.account_no || ''} onChange={set('account_no')} />)}
+                {tick('pos', 'yes', 'Card machine (POS)', 'A card swiping machine is linked to this account — card payments can be taken into it.')}
+                {editing && tick('active', 'yes', 'In use', 'Untick to stop using it for new payments. Its history stays.')}</div>, editing ? 'Save' : 'Add account'];
         }
         if (k === 'split') {
             const sum = rows.reduce((t, r) => t + (+r.amount || 0), 0), total = +f.amount || 0, off = Math.round((sum - total) * 1000) !== 0;

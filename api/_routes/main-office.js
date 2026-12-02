@@ -16,7 +16,8 @@
 //              one agent / supplier bill recorded at Main Office and shared out to branches (each share = that branch's cost)
 //   GET  ?view=split_options | split_preview&consolidation&amount   (shares by the shipments' chargeable weight / CBM)
 //        { action:'expense_void', id, reason }                       an expense Main Office paid
-//        { action:'bank_add', branch, name, bank, account_no }
+//        { action:'bank_add', branch, name, bank, account_no, pos }      pos = has a card machine (takes card payments)
+//        { action:'bank_edit', account_code, name, bank, account_no, pos, active }
 //        { action:'cash_close', counted, notes, date }
 import { requireSession, serviceHeaders } from '../_lib/auth.js';
 import { canMainOffice, mainOfficeOf, pinAction } from '../_lib/pin.js';
@@ -219,7 +220,10 @@ export default async function handler(req, res) {
                 return res.status(200).json({ success: true });
             }
             case 'bank_add':
-                return res.status(200).json({ success: true, ...(await rpc('bank_account_add', { p_branch: String(b.branch || M), p_name: str(b.name, 80), p_bank: str(b.bank, 80), p_account_no: str(b.account_no, 40), p_user_name: userName })) });
+                return res.status(200).json({ success: true, ...(await rpc('bank_account_add', { p_branch: String(b.branch || M), p_name: str(b.name, 80), p_bank: str(b.bank, 80), p_account_no: str(b.account_no, 40), p_user_name: userName, p_pos: b.pos === true })) });
+            case 'bank_edit':
+                return res.status(200).json({ success: true, ...(await rpc('bank_account_edit', { p_code: String(b.account_code || ''), p_name: str(b.name, 80), p_bank: str(b.bank, 80),
+                    p_account_no: str(b.account_no, 40), p_pos: typeof b.pos === 'boolean' ? b.pos : null, p_active: typeof b.active === 'boolean' ? b.active : null })) });
             case 'cash_close':
                 return res.status(200).json({ success: true, ...(await rpc('cash_close', { p_branch: M, p_currency: mo.currency || 'OMR', p_date: b.date || today(), p_counted: num(b.counted), p_notes: str(b.notes), p_user_name: userName })) });
             default: throw new UserError('Unknown action.');
