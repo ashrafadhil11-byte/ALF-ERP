@@ -10,7 +10,7 @@
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { autoInvoice, bookingMoney, bookingPayment } from '../_lib/accounts.js';
 import { callApi, loadIntegration } from '../_lib/integrations/http.js';
-import CONNECTORS, { alfarhaPayment } from '../_lib/integrations/connectors.js';
+import CONNECTORS, { alfarhaPayment, alfarhaBoxes, packedItems } from '../_lib/integrations/connectors.js';
 import { cleanOrderNo, cleanFields } from '../_lib/booking-map.js';
 import { customerUpdates } from '../_lib/customerEmail.js';
 import { validEmail } from '../_lib/customerEmail.js';
@@ -71,6 +71,23 @@ export default async function handler(req, res) {
                 if (due > 0) await bookingPayment({ booking: { ...row, awb }, branch, userName, amount: due, method: pay.method });
             }
         } catch (e) { console.error(`[alfarha] payment for ${awb}: ${e.message}`); }
+    };
+    // the order's boxes (weights) and each box's packed items → the booking's boxes and packing list. The packing list is
+    // filled only when the shipment has none yet, so nothing staff typed is replaced.
+    const applyOrderBoxes = async (awb, orderBox) => {
+        const list = Array.isArray(orderBox) ? orderBox : [];
+        if (!list.length) return;
+        try {
+            const b = (await (await fetch(`${rest}/bookings?awb=eq.${enc(awb)}&select=id,boxes`, { headers: serviceHeaders() })).json())[0];
+            if (!b) return;
+            const boxes = alfarhaBoxes({ order_box: list });
+            if (!(Array.isArray(b.boxes) && b.boxes.length)) await fetch(`${rest}/bookings?id=eq.${b.id}`, { method: 'PATCH', headers: { ...serviceHeaders(), Prefer: 'return=minimal' }, body: JSON.stringify({ boxes }) });
+            const has = await (await fetch(`${rest}/packing_items?booking_id=eq.${b.id}&select=id&limit=1`, { headers: serviceHeaders() })).json();
+            if (Array.isArray(has) && has.length) return;
+            const rows = [...list].sort((x, y) => (+x.box_num || 0) - (+y.box_num || 0)).flatMap((box, i) =>
+                packedItems(box.o_box_packed_items).map(p => ({ booking_id: b.id, piece_no: Math.min(999, Math.max(1, +box.box_num || i + 1)), item: p.item, qty: Math.min(100000, Math.max(0.001, p.qty)), created_by_name: 'Al-Farha Online' })));
+            if (rows.length) await fetch(`${rest}/packing_items`, { method: 'POST', headers: { ...serviceHeaders(), Prefer: 'return=minimal' }, body: JSON.stringify(rows.slice(0, 500)) });
+        } catch (e) { console.error(`[alfarha] boxes for ${awb}: ${e.message}`); }
     };
     const existing = async (awb, ref) => {
         const ors = [`awb.eq.${enc(awb)}`, ref && `external_ref.eq.${enc(ref)}`].filter(Boolean).join(',');
@@ -171,8 +188,11 @@ export default async function handler(req, res) {
                 ...fields, awb, external_ref: ref, branch_code: branch.branch_code,
                 origin_city: fields.origin_city || branch.location || branch.branch_name,
                 source: fromApi ? 'alfarhaonline' : 'manual',
-                raw: fromApi && body.raw && typeof body.raw === 'object' ? body.raw : null
+                raw: fromApi && body.raw && typeof body.raw === 'object' ? body.raw : null,
+                // a reviewed Al-Farha Online order: its boxes (weights) as their API sent them
+                boxes: fromApi && Array.isArray(body.raw?.order_box) && body.raw.order_box.length ? alfarhaBoxes({ order_box: body.raw.order_box }) : undefined
             }, fields.intake_mode);
+            if (fromApi) await applyOrderBoxes(out.awb || awb, body.raw?.order_box);
             // Counter bookings with a charge get an invoice (+ receipt when paid now). Imports are paid online.
             // receiver address parts → the customer's saved receivers (to refill the form next time)
             if (body.receiver_parts && typeof body.receiver_parts === 'object') {
@@ -239,6 +259,7 @@ export default async function handler(req, res) {
                     const row = CONNECTORS.alfarhaonline.toBooking(resp, orderNo, branch);
                     const out = await saveRow(row, intake);
                     await afterFetch(out.awb || row.awb, row, resp?.data?.[0], branch);
+                    await applyOrderBoxes(out.awb || row.awb, resp?.order_box);
                     results.push({ order_no: orderNo, ...out, consignee: row.consignee, dest_country: row.dest_country, weight: row.weight, pieces: row.pieces });
                 } catch (e) {
                     apiError = e.message;

@@ -121,8 +121,11 @@ export function Shipments() {
     }
 
     const dupText = (a: string, refused: boolean) => refused ? `Shipment ${a} already exists — saving will be refused. Open it from the list to edit.` : `Shipment ${a} already exists — open it from the list to edit.`;
+    // the boxes an Al-Farha Online order came with (weight + packed items per box), shown on the review form
+    const [orderBoxes, setOrderBoxes] = useState<any[]>([]);
     function openForm(m: FormState['mode'], data: any = {}) {
         form.current = { mode: m, source: data.source || 'manual', raw: data.raw || null, external_ref: data.external_ref || null, original: data.original || null };
+        setOrderBoxes(Array.isArray(data.raw?.order_box) ? data.raw.order_box : []);
         setMode(m);
         setFormSource(form.current.source === 'alfarhaonline' ? `Source: Al-Farha Online order ${form.current.external_ref || ''}` : m === 'edit' ? '' : 'Source: manual entry');
         fillForm({ branch_code: workBranch() || branches[0]?.branch_code, ...(data.row || {}) });
@@ -139,6 +142,7 @@ export function Shipments() {
         try {
             const { row, exists } = await fetchPreview(no, fBranch);
             form.current.source = 'alfarhaonline'; form.current.raw = row.raw; form.current.external_ref = row.external_ref;
+            setOrderBoxes(Array.isArray(row.raw?.order_box) ? row.raw.order_box : []);
             fillForm(row);
             setFormSource(`Source: Al-Farha Online order ${row.external_ref}`);
             setDup(exists ? { text: dupText(exists, false) } : null);
@@ -419,6 +423,12 @@ export function Shipments() {
                     <div><label className="ui-label" htmlFor="f_weight">Weight (kg)</label><input id="f_weight" ref={weightInput} className="field" type="number" step="0.01" min="0" placeholder="0.00" value={plain.weight} onChange={setP('weight')} /></div>
                     <div><label className="ui-label" htmlFor="f_pieces">Pieces / boxes</label><input id="f_pieces" className="field" type="number" min="1" step="1" placeholder="1" value={plain.pieces} onChange={setP('pieces')} /></div>
                 </fieldset>
+                {orderBoxes.length > 0 && <div id="orderBoxes" className="bg-[#F0F9FF] border border-sky-100 rounded-2xl p-3 text-xs">
+                    <p className="font-extrabold text-sky-800 mb-1.5">{`${orderBoxes.length} box${orderBoxes.length === 1 ? '' : 'es'} from Al-Farha Online — saved with the shipment (weights and packing list)`}</p>
+                    <ul className="space-y-1">{[...orderBoxes].sort((a, b) => (+a.box_num || 0) - (+b.box_num || 0)).map((b, i) => <li key={i} className="flex flex-wrap gap-x-2">
+                        <b className="whitespace-nowrap">{`Box ${b.box_num ?? i + 1}`}</b><span className="tabular-nums">{b.o_box_weight ? `${+b.o_box_weight} kg` : 'no weight'}</span>
+                        <span className="text-gray-500">{b.o_box_packed_items ? (Array.isArray(b.o_box_packed_items) ? b.o_box_packed_items.map((x: any) => typeof x === 'object' ? `${x.qty ?? x.quantity ?? ''} ${x.item ?? x.name ?? ''}`.trim() : x).join(', ') : String(b.o_box_packed_items)) : 'no packing list yet'}</span></li>)}</ul>
+                </div>}
 
                 <fieldset className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <legend className="text-[10px] font-extrabold text-gray-400 uppercase mb-2">Sender</legend>

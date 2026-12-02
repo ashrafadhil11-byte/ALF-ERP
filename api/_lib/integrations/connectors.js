@@ -101,6 +101,33 @@ export function alfarhaPayment(o = {}) {
 }
 
 // Saudi National Address short address: 4 letters + 4 digits, e.g. RAAA2919
+/** Al-Farha Online "order_box" (top level, beside data): [{ box_num, o_box_weight, o_box_packed_items }] → the booking's
+ *  boxes in box order, same shape as a counter booking ({ weight, l, w, h, vol }). Empty when the order has no box list. */
+export function alfarhaBoxes(resp = {}) {
+    const list = Array.isArray(resp?.order_box) ? resp.order_box : [];
+    return list.filter(b => b && typeof b === 'object').sort((a, b) => (+a.box_num || 0) - (+b.box_num || 0))
+        .map(b => ({ weight: Number.isFinite(+b.o_box_weight) && +b.o_box_weight > 0 ? +b.o_box_weight : null, l: 0, w: 0, h: 0, vol: null }));
+}
+/** a box's packed items in whatever form their API sends ("3 shirts, 2 shoes" / "shirts x3" / lines / an array) → [{ item, qty }] */
+export function packedItems(v) {
+    if (v == null || v === '') return [];
+    const parts = Array.isArray(v) ? v : String(v).split(/[\n;,]+/);
+    return parts.map(p => {
+        if (p && typeof p === 'object') {
+            const item = String(p.item ?? p.name ?? p.description ?? '').trim();
+            const qty = +(p.qty ?? p.quantity ?? p.count ?? 1) || 1;
+            return item ? { item: item.slice(0, 120), qty } : null;
+        }
+        const t = String(p ?? '').replace(/\s+/g, ' ').trim();
+        if (!t) return null;
+        let m = t.match(/^(\d+(?:\.\d+)?)\s*(?:x|×|pcs?|nos?\.?)?\s+(.+)$/i);           // "3 shirts", "3 x shirts", "3 pcs shirts"
+        if (m) return { item: m[2].slice(0, 120), qty: +m[1] || 1 };
+        m = t.match(/^(.+?)\s*(?:x|×|-|:|\()\s*(\d+(?:\.\d+)?)\s*(?:pcs?|nos?\.?)?\)?$/i);   // "shirts x3", "shirts - 3", "shirts (3)"
+        if (m) return { item: m[1].trim().slice(0, 120), qty: +m[2] || 1 };
+        return { item: t.slice(0, 120), qty: 1 };
+    }).filter(x => x && x.item);
+}
+
 export const SA_SHORT = /^[A-Z]{4}\d{4}$/i;
 // Countries zippopotam.us covers
 const ZIPPO = new Set('AD AR AS AT AU BD BE BG BR CA CH CZ DE DK DO ES FI FO FR GB GF GG GL GP GT GU HR HU IM IN IS IT JE JP LI LK LT LU MC MD MH MK MP MQ MX MY NL NO NZ PH PK PL PM PR PT RE RU SE SI SJ SK SM TH TR US VA VI YT ZA'.split(' '));
@@ -147,7 +174,8 @@ export default {
             const CARGO = { D2D: 'Parcel', MAIL: 'Document', AIR: 'Air Freight', SEA: 'Sea Freight' };
             const address = [o.receiver_housename, o.receiver_street, o.receiver_landmark, o.receiver_postoffice,
                 o.receiver_district, o.receiver_state, first(o.receiver_pincode)].map(clean).filter(v => v && v !== 'X').join(', ');
-            const pieces = parseInt(first(resp.total_box, o.total_box, o.pcs, o.pieces, 1), 10);
+            const boxes = alfarhaBoxes(resp);   // each box and its weight (updated API)
+            const pieces = Math.max(parseInt(first(resp.total_box, o.total_box, o.pcs, o.pieces, 1), 10) || 0, boxes.length);
             const awb = clean(first(o.o_unique_id, orderNo)).replace(/^'/, '').replace(/\s+/g, '').toUpperCase();
             return {
                 awb,
@@ -168,10 +196,11 @@ export default {
                 package_type: CARGO[rawType] || (rawType ? clean(o.cargotype) : 'Parcel'),
                 weight: num(first(resp.total_weight, o.total_weight, o.weight, o.actual_weight, o.chargeable_weight)),
                 pieces: Number.isFinite(pieces) && pieces > 0 ? pieces : 1,
+                boxes: boxes.length ? boxes : undefined,
                 declared_value: num(first(o.declared_value)),
                 amount: num(first(o.amount, o.total_amount, o.net_amount, o.grand_total)),
                 payment_method: alfarhaPayment(o).method,
-                raw: { ...o, total_box: resp.total_box, total_weight: resp.total_weight },
+                raw: { ...o, total_box: resp.total_box, total_weight: resp.total_weight, order_box: Array.isArray(resp.order_box) ? resp.order_box : undefined },
                 fetched_at: new Date().toISOString()
             };
         },
@@ -181,7 +210,8 @@ export default {
             if (!clean(input.value)) return { ok: false, message: 'Enter an order number to test with.' };
             const resp = await call('getOrder', { orderNo: input.value });
             const o = resp.data[0];
-            return { ok: true, message: `Found ${o.o_unique_id}: ${o.sender_name} → ${o.receiver_name}, ${o.receiver_country} (${resp.total_box} box, ${resp.total_weight} kg)` };
+            const bx = alfarhaBoxes(resp);
+            return { ok: true, message: `Found ${o.o_unique_id}: ${o.sender_name} → ${o.receiver_name}, ${o.receiver_country} (${resp.total_box} box, ${resp.total_weight} kg${bx.length ? ` · boxes ${bx.map(b => b.weight ?? '?').join(' + ')} kg` : ''})` };
         }
     },
 

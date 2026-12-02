@@ -197,6 +197,11 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
                             {tile('Pieces', b.pieces ?? '—')}
                             {tile(b.amount != null ? 'Charge' : 'Declared value', b.amount ?? b.declared_value ?? '—')}
                         </div>
+                        {/* each box and its own weight (counter booking, or Al-Farha Online's box list) */}
+                        {Array.isArray(b.boxes) && b.boxes.some((x: any) => +x?.weight > 0) && <div id="sxBoxes" className="sx-tile mt-2.5">
+                            <p className="sd-label mb-1.5">{`Boxes · ${b.boxes.length}`}</p>
+                            <div className="flex flex-wrap gap-1.5">{b.boxes.map((x: any, i: number) => <span key={i} className="pill-tag pill-gray tabular-nums">{`Box ${i + 1} · ${+x?.weight > 0 ? +x.weight + ' kg' : '—'}`}</span>)}</div>
+                        </div>}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-2.5">
                             {person('Sender', 'user', b.shipper, b.shipper_phone, [b.origin_city, b.origin_country].filter(Boolean).join(', '))}
                             {person('Receiver', 'pin', b.consignee, b.consignee_phone, b.consignee_address || [b.dest_city, b.dest_country].filter(Boolean).join(', '))}

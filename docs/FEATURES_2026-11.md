@@ -213,6 +213,14 @@
   (SEA / AIR from the booking, else the load type). Print: yellow header and **real Code 39 barcodes** (scannable —
   checked with the ERP's own scanner). Excel: the barcode cell holds *AWB* (shows as a barcode with a Code 39 font).
 
+## Al-Farha Online: each box and its weight
+- Their updated API sends `order_box` (box_num, o_box_weight, o_box_packed_items) with `total_box` / `total_weight`.
+  Fetched orders now keep **each box with its own weight** (so box numbers, box status, loads and the manifest's
+  "(49+37.9=86.9)" use the real weights), and each box's packed items become its **packing list** (only when the shipment
+  has none yet — staff edits are never replaced). Single review and bulk import alike.
+- The review form lists the boxes (number · kg · items); the shipment card shows "Boxes · Box 1 · 49 kg, Box 2 · 37.9 kg"
+  (also for counter bookings). The Integrations "Test" message shows the box weights.
+
 ## Needs setting once
 - **CRON_SECRET** in Vercel → Settings → Environment Variables (Production): any long random text. Vercel then signs its
   scheduled calls; without it the 8 pm summary save and the nightly backup do not run (the pages still work).
