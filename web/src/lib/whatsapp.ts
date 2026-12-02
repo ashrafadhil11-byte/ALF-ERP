@@ -22,9 +22,11 @@ let pending: (() => void) | null = null;
 export function runPendingWhatsapp() { const p = pending; pending = null; p?.(); }
 
 const digitsOf = (phone?: string) => String(phone || '').replace(/\D/g, '').replace(/^00/, '');
-/** the link for a chat: 'app' (desktop app), 'web' (WhatsApp Web) or 'phone' (wa.me → the app on a phone) */
+/** the link for a chat: 'app' (desktop app), 'web' (WhatsApp Web) or 'phone' (wa.me → the app on a phone).
+ *  Text with no number: WhatsApp opens with the message written and the person picks the chat (a group too). */
 export function waLink(kind: WaMode | 'phone', phone?: string, text?: string) {
     const d = digitsOf(phone), t = text ? encodeURIComponent(text) : '';
+    if (!d && t) return kind === 'phone' ? `https://wa.me/?text=${t}` : kind === 'app' ? `whatsapp://send?text=${t}` : `https://web.whatsapp.com/send?text=${t}`;
     if (kind === 'phone') return d ? `https://wa.me/${d}${t ? `?text=${t}` : ''}` : 'https://wa.me/';
     if (kind === 'app') return d ? `whatsapp://send?phone=${d}${t ? `&text=${t}` : ''}` : 'whatsapp://';
     return d ? `https://web.whatsapp.com/send?phone=${d}${t ? `&text=${t}` : ''}` : 'https://web.whatsapp.com/';
@@ -35,7 +37,7 @@ function openWeb(digits: string, text?: string) {
     const s = screen as Screen & { availLeft?: number; availTop?: number };
     const w = Math.min(980, Math.round(s.availWidth * 0.5)), h = s.availHeight;
     const left = (s.availLeft || 0) + s.availWidth - w, top = s.availTop || 0;
-    if (!whatsappOpen() || digits) waWin = window.open(url, 'alf_whatsapp', `popup=yes,width=${w},height=${h},left=${left},top=${top}`);
+    if (!whatsappOpen() || digits || text) waWin = window.open(url, 'alf_whatsapp', `popup=yes,width=${w},height=${h},left=${left},top=${top}`);
     if (!waWin) { toast(false, 'Allow pop-ups for this site to open WhatsApp.'); return null; }
     try { waWin.focus(); } catch { /* ignore */ }
     return waWin;

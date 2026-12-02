@@ -354,6 +354,9 @@ function AccountsPage({ only }: { only?: string }) {
     const [reportTo, setReportToS] = useState(() => { try { return localStorage.getItem('alf_cash_report_to') || ''; } catch { return ''; } });
     const setCashSplit = (v: boolean) => { setCashSplitS(v); try { localStorage.setItem('alf_cash_split', v ? 'split' : 'combined'); } catch { /* private mode */ } };
     const setReportTo = (v: string) => { setReportToS(v); try { localStorage.setItem('alf_cash_report_to', v); } catch { /* private mode */ } };
+    // 'chat': WhatsApp opens with the report written and staff pick the chat (e.g. the Accounts group); 'number': one number
+    const [reportMode, setReportModeS] = useState(() => { try { return localStorage.getItem('alf_cash_report_mode') === 'number' ? 'number' : 'chat'; } catch { return 'chat'; } });
+    const setReportMode = (v: string) => { setReportModeS(v); try { localStorage.setItem('alf_cash_report_mode', v); } catch { /* private mode */ } };
 
     const setRange = (r: string) => {
         const t = iso(new Date());
@@ -790,8 +793,13 @@ function AccountsPage({ only }: { only?: string }) {
     const sendCashReport = (d: any, cur: string, closing: any) => {
         const c = d.days.find((x: any) => x.currency === cur);
         if (!c) return;
-        if (!reportTo.replace(/\D/g, '')) return toast(false, 'Enter the WhatsApp number for the report at the top of this page.');
-        whatsapp(reportTo, cashReport({ branch: d.branch_name || d.branch, date: d.date, currency: cur, daybook: c.daybook, closing, split: cashSplit }));
+        const toNumber = reportMode === 'number';
+        if (toNumber && !reportTo.replace(/\D/g, '')) return toast(false, 'Enter the WhatsApp number for the report at the top of this page.');
+        const text = cashReport({ branch: d.branch_name || d.branch, date: d.date, currency: cur, daybook: c.daybook, closing, split: cashSplit });
+        // also on the clipboard, in case WhatsApp opens without it: paste it into the group
+        navigator.clipboard?.writeText(text).catch(() => { /* not allowed here */ });
+        if (!toNumber) toast(true, 'Report copied. Pick the Accounts group in WhatsApp and tap Send.');
+        whatsapp(toNumber ? reportTo : '', text);
     };
     const closeCash = async (d: any, cur: string, counted: string, notes: string, denominations: Record<string, number> | null) => {
         if (counted === '') return toast(false, 'Enter the cash you counted.');
@@ -903,7 +911,9 @@ function AccountsPage({ only }: { only?: string }) {
             return <>{toolbar(<><label className="text-xs font-bold text-gray-500" htmlFor="cashDate">Day</label><input id="cashDate" type="date" className="field !py-2 !w-40" defaultValue={date} max={iso(new Date())} onChange={e => setCache('cashDate', e.target.value)} /></>,
                 <><span className="text-[11px] font-bold text-gray-500 self-center">Cargo &amp; packing</span>
                     {opts([['split', 'Separate'], ['combined', 'Combined']], 'data-split', cashSplit ? 'split' : 'combined', k => setCashSplit(k === 'split'))}
-                    <input type="tel" className="field !py-2 !w-52" placeholder="Report to — WhatsApp number" aria-label="WhatsApp number for the closing report" value={reportTo} onChange={e => setReportTo(e.target.value)} /></>)}
+                    <span className="text-[11px] font-bold text-gray-500 self-center ml-2">Report to</span>
+                    {opts([['chat', 'Choose chat / group'], ['number', 'A number']], 'data-report', reportMode, setReportMode)}
+                    {reportMode === 'number' && <input type="tel" className="field !py-2 !w-48" placeholder="WhatsApp number" aria-label="WhatsApp number for the closing report" value={reportTo} onChange={e => setReportTo(e.target.value)} />}</>)}
                 <div className="space-y-4 mb-6">{d.days.map((c: any) => <CashDay key={`${c.currency}-${date}`} c={c} date={date} done={closed(c.currency)} split={cashSplit}
                     onClose={(cur, counted, notes, den) => closeCash(d, cur, counted, notes, den)} onReport={() => sendCashReport(d, c.currency, closed(c.currency))} />)}</div><p className="sd-label mb-2">History</p>
                 {table([['Date'], ['Currency'], ['Expected', 'right'], ['Counted', 'right'], ['Difference', 'right'], ['By']], d.closings.map((c: any, i: number) => (
