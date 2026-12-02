@@ -4,7 +4,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { serviceHeaders } from '../_lib/auth.js';
 import { cleanOrderNo } from '../_lib/booking-map.js';
-import { customerJourney } from '../_lib/customerJourney.js';
+import { bookedDay, customerJourney, withOrderDate } from '../_lib/customerJourney.js';
 
 const enc = encodeURIComponent;
 const safeEqual = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
@@ -19,7 +19,7 @@ export default async function handler(req, res) {
         if (req.method === 'GET') {
             const awb = cleanOrderNo(req.query?.awb);
             if (!awb || awb.length > 30) return res.status(400).json({ error: 'Enter your tracking number.' });
-            const r = await fetch(`${rest}/bookings?awb=eq.${enc(awb)}&archived=is.false&select=id,awb,booked_at,origin_city,origin_country,dest_city,dest_country,pieces,current_status_code,current_stage,delivered_at,review_token,reviewed_at,review_rating`, { headers: serviceHeaders() });
+            const r = await fetch(`${rest}/bookings?awb=eq.${enc(awb)}&archived=is.false&select=id,awb,booked_at,order_date:raw->>order_date,origin_city,origin_country,dest_city,dest_country,pieces,current_status_code,current_stage,delivered_at,review_token,reviewed_at,review_rating`, { headers: serviceHeaders() });
             const b = (r.ok ? await r.json() : [])[0];
             if (!b) return res.status(404).json({ error: 'No shipment found with that tracking number.' });
 
@@ -29,7 +29,7 @@ export default async function handler(req, res) {
             const codes = [...new Set(raw.map(e => String(e.location || '').trim()).filter(l => /^[A-Z0-9]{3,10}$/.test(l)))];
             const towns = codes.length ? Object.fromEntries((await (await fetch(`${rest}/branches?branch_code=in.(${codes.map(enc).join(',')})&select=branch_code,location`, { headers: serviceHeaders() })).json().catch(() => [])).map(x => [x.branch_code, x.location || null])) : {};
             // customers get five clean steps, never the raw internal records
-            const j = customerJourney(b, raw, towns);
+            const j = withOrderDate(customerJourney(b, raw, towns), b);
             const token = String(req.query?.r || '');
             return res.status(200).json({
                 awb: b.awb,
@@ -38,7 +38,7 @@ export default async function handler(req, res) {
                 stage: j.stage,
                 milestones: j.milestones,
                 notice: j.notice,
-                booked_at: b.booked_at,
+                booked_at: bookedDay(b) || b.booked_at,
                 delivered_at: b.delivered_at,
                 origin: [b.origin_city, b.origin_country].filter(Boolean).join(', '),
                 destination: [b.dest_city, b.dest_country].filter(Boolean).join(', '),

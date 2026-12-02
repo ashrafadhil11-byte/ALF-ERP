@@ -135,3 +135,21 @@ export function customerJourney(b, events = [], towns = {}) {
     }));
     return { stage: reached + 1, current, headline: notice ? notice.text : milestones[reached].note, milestones, notice };
 }
+
+/** Shipments imported from Al-Farha Online were booked on the order date, not the day they reached the ERP.
+ *  When the order date is earlier, the customer sees that date (day only: the order has no time). */
+const muscatDay = (ts) => new Date(ts).toLocaleDateString('en-CA', { timeZone: 'Asia/Muscat' });
+export function bookedDay(b) {
+    const od = String(b?.order_date || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(od) || Number.isNaN(Date.parse(od))) return null;
+    return !b.booked_at || od < muscatDay(b.booked_at) ? od : null;
+}
+export function withOrderDate(j, b) {
+    const day = bookedDay(b);
+    if (!day) return j;
+    const later = (at) => at && String(at).slice(0, 10) !== day && muscatDay(at) > day;
+    return { ...j, milestones: j.milestones.map(m => m.key !== 'booked' ? m : {
+        ...m, at: later(m.at) || !m.at ? day : m.at,
+        updates: (m.updates || []).map(u => later(u.at) ? { ...u, at: day } : u)
+    }) };
+}

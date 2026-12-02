@@ -139,3 +139,20 @@ test('ERP tracking API: with TRACK_KEY set, only the tracking site (same key) ge
         assert.match(r.body.error, /No shipment found/);                          // got through to the lookup
     } finally { delete process.env.TRACK_KEY; }
 });
+
+test('tracking shows the Al-Farha Online order date, not the day the order reached the ERP', async () => {
+    const { bookedDay, withOrderDate } = await import('../api/_lib/customerJourney.js');
+    const b = { booked_at: '2026-12-02T06:59:07Z', order_date: '2026-08-23' };
+    assert.equal(bookedDay(b), '2026-08-23');
+    assert.equal(bookedDay({ booked_at: '2026-12-02T06:59:07Z', order_date: '2026-12-02' }), null);   // same day: keep the exact time
+    assert.equal(bookedDay({ booked_at: '2026-12-02T06:59:07Z' }), null);                             // booked in the ERP
+    assert.equal(bookedDay({ booked_at: '2026-12-02T06:59:07Z', order_date: 'soon' }), null);
+    const j = { milestones: [
+        { key: 'booked', at: '2026-12-02T06:59:07Z', updates: [{ title: 'Booking confirmed', at: '2026-12-02T06:59:07Z' }] },
+        { key: 'delivered', at: '2026-10-02T00:32:00Z', updates: [] }] };
+    const out = withOrderDate(j, b);
+    assert.equal(out.milestones[0].at, '2026-08-23');
+    assert.equal(out.milestones[0].updates[0].at, '2026-08-23');
+    assert.equal(out.milestones[1].at, '2026-10-02T00:32:00Z');                                      // other steps untouched
+    assert.equal(withOrderDate(j, { booked_at: '2026-12-02T06:59:07Z' }), j);
+});
