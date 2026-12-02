@@ -11,16 +11,33 @@ export const MILESTONES = [
     { key: 'delivered', title: 'Delivered',  note: 'Your parcel has been delivered. Thank you for choosing Al-Farha Cargo!' }
 ];
 
-// status code -> step. Codes not listed (pickup assigned, sorting, consolidation, agent assignment, reviews...) are
-// internal and never shown on their own.
+// status code -> step. Codes not listed (pickup assigned, reviews) are internal and never shown.
 const OF = {
     BOOKED: 'booked',
     PICKED_UP: 'origin', RECEIVED_BRANCH: 'origin', ARRIVED_ORIGIN_HUB: 'origin',
+    SORTING: 'origin', CONSOLIDATED: 'origin', ASSIGNED_TO_AGENT: 'origin', EXPORT_CUSTOMS: 'origin', EXPORT_CLEARED: 'origin',
     HANDED_TO_AGENT: 'transit', DEPARTED_ORIGIN: 'transit', IN_TRANSIT: 'transit', ARRIVED_TRANSIT_HUB: 'transit',
     ARRIVED_DEST_PORT: 'transit', IMPORT_CUSTOMS: 'transit', IMPORT_CLEARED: 'transit',
     ARRIVED_DEST_HUB: 'lastmile', ASSIGNED_DELIVERY_AGENT: 'lastmile', OUT_FOR_DELIVERY: 'lastmile', READY_FOR_COLLECTION: 'lastmile',
     DELIVERED: 'delivered', REVIEW_REQUESTED: 'delivered', REVIEWED: 'delivered'
 };
+// the history under each step: every update a customer would care about, in plain words. Codes not listed
+// (pickup assigned, reviews) stay internal. Exceptions sit under the step the parcel was in at the time.
+const SAY = {
+    BOOKED: 'Booking confirmed',
+    PICKED_UP: 'Picked up from you', RECEIVED_BRANCH: 'Received at our branch', ARRIVED_ORIGIN_HUB: 'Arrived at our hub',
+    SORTING: 'Packed and prepared for shipping', CONSOLIDATED: 'Packed and prepared for shipping', ASSIGNED_TO_AGENT: 'Packed and prepared for shipping',
+    EXPORT_CUSTOMS: 'Export customs check', EXPORT_CLEARED: 'Cleared export customs',
+    HANDED_TO_AGENT: 'Handed over for the flight', DEPARTED_ORIGIN: 'Departed', IN_TRANSIT: 'In transit', ARRIVED_TRANSIT_HUB: 'Arrived at a transit hub',
+    ARRIVED_DEST_PORT: 'Arrived in the destination country', IMPORT_CUSTOMS: 'In customs clearance', IMPORT_CLEARED: 'Cleared customs',
+    ARRIVED_DEST_HUB: 'Arrived at the delivery hub', ASSIGNED_DELIVERY_AGENT: 'With our local delivery team',
+    OUT_FOR_DELIVERY: 'Out for delivery', READY_FOR_COLLECTION: 'Ready for collection',
+    DELIVERED: 'Delivered',
+    ON_HOLD: 'Briefly on hold', CUSTOMS_HOLD: 'Held for a customs check', DELIVERY_FAILED: 'Delivery attempted, we will try again',
+    RETURNED_TO_FACILITY: 'Back at our facility', RETURNED_TO_SHIPPER: 'Being returned to the sender', CANCELLED: 'Booking cancelled'
+};
+const EXCEPTION = new Set(['ON_HOLD', 'CUSTOMS_HOLD', 'DELIVERY_FAILED', 'RETURNED_TO_FACILITY', 'RETURNED_TO_SHIPPER', 'CANCELLED']);
+
 // the step a booking stage stands for, when its events don't say
 const BY_STAGE = { 1: 'booked', 2: 'origin', 3: 'origin', 4: 'transit', 5: 'transit', 6: 'transit', 7: 'lastmile', 8: 'delivered', 9: 'delivered' };
 
@@ -64,12 +81,23 @@ export function placeOf(raw, towns = {}, branchOk = true) {
  */
 export function customerJourney(b, events = [], towns = {}) {
     const asc = [...events].filter(e => e && e.event_at).sort((x, y) => String(x.event_at).localeCompare(String(y.event_at)));
+    const keys = MILESTONES.map(m => m.key);
     const first = {};                                   // each step once: when it was first reached
+    const updates = Object.fromEntries(keys.map(k => [k, []]));
+    let at = 'booked';                                  // the step the parcel is in, as the events go by
     for (const e of asc) {
         const k = OF[e.status_code];
-        if (k && !first[k]) first[k] = { at: e.event_at, place: placeOf(e.location, towns, k === 'booked' || k === 'origin') };
+        if (k && keys.indexOf(k) >= keys.indexOf(at)) at = k;
+        const step = k || (EXCEPTION.has(e.status_code) ? at : null);
+        if (!step) continue;
+        const place = placeOf(e.location, towns, step === 'booked' || step === 'origin');
+        if (k && !first[k]) first[k] = { at: e.event_at, place };
+        const say = SAY[e.status_code];
+        if (!say) continue;
+        const list = updates[step], prev = list[list.length - 1];
+        if (prev && prev.title === say) { if (!prev.place && place) prev.place = place; continue; }   // same news twice: once
+        list.push({ title: say, at: e.event_at, place, alert: EXCEPTION.has(e.status_code) || undefined });
     }
-    const keys = MILESTONES.map(m => m.key);
     let reached = Math.max(-1, ...Object.keys(first).map(k => keys.indexOf(k)));
     const fromStatus = OF[b?.current_status_code] || BY_STAGE[b?.current_stage];
     if (fromStatus) reached = Math.max(reached, keys.indexOf(fromStatus));
@@ -86,7 +114,8 @@ export function customerJourney(b, events = [], towns = {}) {
         note: i === reached && NOW[b?.current_status_code] ? NOW[b.current_status_code] : m.note,
         done: i <= reached, current: i === reached,
         at: i <= reached ? first[m.key]?.at || null : null,
-        place: i <= reached ? first[m.key]?.place || fallback[m.key] || null : null
+        place: i <= reached ? first[m.key]?.place || fallback[m.key] || null : null,
+        updates: i <= reached ? updates[m.key] : []
     }));
     return { stage: reached + 1, current, headline: notice ? notice.text : milestones[reached].note, milestones, notice };
 }

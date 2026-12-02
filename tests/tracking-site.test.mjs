@@ -91,3 +91,24 @@ test('customer emails link to the tracking site, never the ERP', () => {
     assert.match(m.html, /https:\/\/track-alf\.vercel\.app\/t\/311000045/);
     assert.ok(!m.html.includes('alf-erp'));
 });
+
+test('customer journey: each step carries its own updates in plain words, internal ones hidden', () => {
+    const j = customerJourney({ current_status_code: 'CUSTOMS_HOLD' }, [
+        { status_code: 'BOOKED', location: 'ALFSLL', event_at: '2026-11-20T08:00:00Z' },
+        { status_code: 'PICKUP_ASSIGNED', location: 'ALFSLL', event_at: '2026-11-20T08:30:00Z' },
+        { status_code: 'RECEIVED_BRANCH', location: 'ALFSLL', event_at: '2026-11-20T09:00:00Z' },
+        { status_code: 'SORTING', location: 'Global', event_at: '2026-11-21T09:00:00Z' },
+        { status_code: 'CONSOLIDATED', location: 'ALFSLL', event_at: '2026-11-21T10:00:00Z' },
+        { status_code: 'DEPARTED_ORIGIN', location: 'MUSCAT', event_at: '2026-11-23T22:00:00Z' },
+        { status_code: 'IMPORT_CUSTOMS', location: 'KOCHI', event_at: '2026-11-25T08:00:00Z' },
+        { status_code: 'CUSTOMS_HOLD', location: 'ALFSLL', event_at: '2026-11-26T08:00:00Z' }], { ALFSLL: 'Salalah' });
+    const by = Object.fromEntries(j.milestones.map(m => [m.key, m.updates.map(u => u.title)]));
+    assert.deepEqual(by.booked, ['Booking confirmed']);
+    assert.deepEqual(by.origin, ['Received at our branch', 'Packed and prepared for shipping']);   // sorting + consolidation: once
+    assert.deepEqual(by.transit, ['Departed', 'In customs clearance', 'Held for a customs check']);
+    assert.deepEqual(by.lastmile, []);
+    const hold = j.milestones[2].updates[2];
+    assert.equal(hold.alert, true);
+    assert.equal(hold.place, null);                                             // our branch recorded it: no place
+    assert.ok(!/ALFSLL|Global|PICKUP|Pickup/.test(JSON.stringify(j)));
+});
