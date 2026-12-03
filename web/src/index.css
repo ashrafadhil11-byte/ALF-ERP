@@ -54,9 +54,10 @@ main > .overflow-y-auto { padding-bottom: 6.5rem !important; }
     .ui-modal > .panel { max-width: none !important; border-radius: 2rem 2rem 0 0 !important; border: 0 !important;
                          max-height: calc(100dvh - 1.5rem) !important; padding-bottom: max(1.25rem, env(safe-area-inset-bottom)) !important; }
     .ui-modal.open > .panel { animation: sheet-up .28s cubic-bezier(.2, .9, .3, 1) both !important; }
-    body:has(.ui-modal.open, .sx-modal.open, #profileDrawerPanel[data-open]) #bottom-nav { display: none; }
+    body:has(.ui-modal.open, .sx-modal.open, #profileDrawerPanel[data-open]) :is(#bottom-nav, [data-step-bar]) { display: none; }
 
     .chat-fab { width: 3rem !important; height: 3rem !important; right: .9rem !important; bottom: calc(5.25rem + env(safe-area-inset-bottom)) !important; }
+    body:has([data-step-bar]) .chat-fab { bottom: calc(10rem + env(safe-area-inset-bottom)) !important; }
 }
 @keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .ui-modal.open > .panel { animation: none !important; } }

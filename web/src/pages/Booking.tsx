@@ -22,6 +22,7 @@ import './booking.css';
 import { whatsapp } from '../lib/whatsapp';
 import { welcomeMessage } from '../lib/welcomeMessage';
 import { BankPick, payAccounts } from '../components/fields/BankPick';
+import { usePhone } from '../lib/usePhone';
 
 const findCountry = (t?: string) => { const s = String(t || '').trim().toLowerCase(); return countries().find(c => c.n.toLowerCase() === s || c.c.toLowerCase() === s) || null; };
 const num = (v: unknown) => { const n = parseFloat(v as string); return Number.isFinite(n) && n >= 0 ? n : 0; };
@@ -32,6 +33,9 @@ const KIND_TAG: Record<string, [string, string]> = { freight: ['Freight', 'pill-
 type Box = { k: number; commodity: string; weight: string; l: string; w: string; h: string };
 type Line = { kind: string; description: string; qty: number; rate: number; product_id?: number; auto?: boolean; basis?: string | null; chargeName?: string; manual?: boolean };
 type Options = { packages: any[]; charges: any[]; materials: any[]; commodities: { code: string; name: string }[] };
+
+// Phones: the form in five steps, one screen at a time (computers keep the one long form)
+const STEPS: [guide: string, label: string][] = [['b-cargo', 'Service'], ['b-sender', 'Sender'], ['b-receiver', 'Receiver'], ['b-boxes', 'Boxes'], ['b-charges', 'Payment']];
 
 export function Booking() {
     const isAdmin = session.isAdmin();
@@ -258,6 +262,18 @@ export function Booking() {
     const [doneMoney, setDoneMoney] = useState<Money | null>(null);
     const [payBank, setPayBank] = useState('');   // card / transfer: the company bank it went into
     const form = useRef<HTMLFormElement>(null);
+    const phone = usePhone();
+    const [step, setStep] = useState(0);
+    const last = STEPS.length - 1;
+    const goStep = (i: number) => { setStep(Math.max(0, Math.min(last, i))); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+    // a problem in a field on another step: show that step, then the field
+    const showField = (id: string, focus = false) => {
+        const el = document.getElementById(id);
+        const g = (el?.closest('section[data-guide]') as HTMLElement | null)?.dataset.guide;
+        const i = STEPS.findIndex(s => s[0] === g);
+        if (phone && i >= 0) setStep(i);
+        setTimeout(() => { const f = document.getElementById(id); f?.scrollIntoView({ behavior: 'smooth', block: 'center' }); if (focus) f?.focus(); }, 60);
+    };
     async function submit(e: React.FormEvent) {
         e.preventDefault();
         const c = dest(), t = cargo(), b = branch(), city = (cityBox.current?.text || '').trim();
@@ -274,9 +290,9 @@ export function Booking() {
         if (!need && (v.payStatus === 'full' || v.payStatus === 'partial') && (v.payment === 'card' || v.payment === 'bank_transfer') && !payBank
             && (await payAccounts(b.branch_code)).some(a => v.payment !== 'card' || a.pos)) {
             toast(false, v.payment === 'card' ? 'Choose which card machine (bank) was used.' : 'Choose which bank the transfer came into.');
-            document.getElementById('payBank')?.focus(); return;
+            showField('payBank', true); return;
         }
-        if (need) { toast(false, need[2]); document.getElementById(need[1])?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+        if (need) { toast(false, need[2]); showField(need[1]); return; }
         const address = [v.house, v.street, v.landmark, v.po, city, stateBox.current?.text || '', v.pin].map(x => x.trim()).filter(Boolean).join(', ');
         const amount = charges.current.length ? total().toFixed(3) : '';
         const fields = {
@@ -385,9 +401,21 @@ export function Booking() {
                     <PageLink page="shipments.html" className="page-back btn btn-light self-start sm:self-auto"><Icon name="arrowLeft" />Shipments</PageLink>
                 </section>
 
-                <form id="bookingForm" ref={form} data-guard="" className="grid grid-cols-1 xl:grid-cols-3 gap-5" noValidate autoComplete="off" onSubmit={submit}>
+                <form id="bookingForm" ref={form} data-guard="" className="grid grid-cols-1 xl:grid-cols-3 gap-5 max-lg:pb-40" noValidate autoComplete="off" onSubmit={submit}>
+                    {phone && (
+                        <nav className="booking-steps -mt-1" aria-label="Booking steps" data-steps>
+                            <div className="flex items-center justify-between mb-2">
+                                <span className="text-[11px] font-extrabold text-gray-400 uppercase tracking-wider">{`Step ${step + 1} of ${STEPS.length}`}</span>
+                                <span className="text-[13px] font-extrabold text-gray-900">{STEPS[step][1]}</span>
+                            </div>
+                            <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${STEPS.length}, 1fr)` }}>
+                                {STEPS.map(([g, label], i) => (
+                                    <button key={g} type="button" onClick={() => goStep(i)} aria-label={`${i + 1}. ${label}`} aria-current={i === step ? 'step' : undefined}
+                                        className={`h-1.5 rounded-full transition-colors ${i < step ? 'bg-[#111827]' : i === step ? 'bg-[#E86D58]' : 'bg-gray-200'}`} />))}
+                            </div>
+                        </nav>)}
                     <div className="xl:col-span-2 space-y-5">
-                        <section data-guide="b-cargo" className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
+                        <section data-guide="b-cargo" hidden={phone && step !== 0} className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
                             <div className="flex items-center gap-2"><span className="step">1</span><span className="font-extrabold text-xs uppercase tracking-wider">Service</span><span className="step-hint hidden sm:inline text-[11px] font-medium text-gray-400">what is sent, and where to</span></div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div id="branchWrap" className={isAdmin ? '' : 'hidden'}><label className="ui-label" htmlFor="branch">Booking branch</label>
@@ -423,7 +451,7 @@ export function Booking() {
                             </div>
                         </section>
 
-                        <section data-guide="b-sender" className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
+                        <section data-guide="b-sender" hidden={phone && step !== 1} className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
                             <div className="flex items-center gap-2"><span className="step">2</span><span className="font-extrabold text-xs uppercase tracking-wider">Sender</span><span className="step-hint hidden sm:inline text-[11px] font-medium text-gray-400">type the phone first — a known customer fills in by itself</span></div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div>
@@ -456,7 +484,7 @@ export function Booking() {
                             </div>
                         </section>
 
-                        <section data-guide="b-receiver" className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
+                        <section data-guide="b-receiver" hidden={phone && step !== 2} className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
                             <div className="flex items-center gap-2"><span className="step">3</span><span className="font-extrabold text-xs uppercase tracking-wider">Receiver</span><span className="step-hint hidden sm:inline text-[11px] font-medium text-gray-400">name, phone and the full address with PIN</span></div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div className="sm:col-span-2"><label className="ui-label" htmlFor="rcvName">Full name <span className="req">*</span></label><input id="rcvName" className="field" value={v.rcvName} onChange={set('rcvName')} /></div>
@@ -479,7 +507,7 @@ export function Booking() {
                             </div>
                         </section>
 
-                        <section data-guide="b-boxes" className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
+                        <section data-guide="b-boxes" hidden={phone && step !== 3} className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
                             <div className="flex items-center justify-between gap-2">
                                 <div className="flex items-center gap-2"><span className="step">4</span><span className="font-extrabold text-xs uppercase tracking-wider">Boxes &amp; contents</span><span className="step-hint hidden sm:inline text-[11px] font-medium text-gray-400">one line per box: weight in kg, size in cm</span></div>
                                 <button type="button" id="addBox" className="btn btn-light btn-sm" onClick={() => { const k = boxKey.current++; setBoxes(bs => [...bs, { k, commodity: 'GEN', weight: '', l: '', w: '', h: '' }]); setTimeout(() => (document.querySelector('[data-box]:last-child [data-k="weight"]') as HTMLInputElement)?.focus(), 0); }}><Icon name="plus" />Add box</button>
@@ -513,7 +541,7 @@ export function Booking() {
                             </div>
                         </section>
 
-                        <section data-guide="b-charges" className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
+                        <section data-guide="b-charges" hidden={phone && step !== 4} className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
                             <div className="flex items-center gap-2"><span className="step">5</span><span className="font-extrabold text-xs uppercase tracking-wider">Charges &amp; payment</span><span className="step-hint hidden sm:inline text-[11px] font-medium text-gray-400">check the price, then choose if they paid</span></div>
                             <div className="bg-white rounded-[1.5rem] border border-gray-100 overflow-x-auto custom-scrollbar">
                                 <table className="w-full text-xs min-w-[560px]">
@@ -560,7 +588,7 @@ export function Booking() {
                         </section>
                     </div>
 
-                    <aside className="xl:sticky xl:top-5 self-start space-y-4">
+                    <aside hidden={phone && step !== last} className="xl:sticky xl:top-5 self-start space-y-4">
                         <div className="rounded-[2rem] bg-[#111827] text-white p-6">
                             <p className="text-[10px] font-extrabold uppercase tracking-wider text-gray-400">Booking reference</p>
                             <div className="flex flex-wrap items-center gap-1.5 mt-3 text-lg">
@@ -577,9 +605,23 @@ export function Booking() {
                                 <div className="flex justify-between gap-3"><span className="text-gray-400">Chargeable</span><span id="sumWeight" className="font-bold">{`${chargeKg} kg`}</span></div>
                                 <div className="flex justify-between gap-3 pt-2 border-t border-white/10"><span className="text-gray-400">Total</span><span id="sumAmount" className="text-lg font-extrabold">{charges.current.length ? totalTxt : '—'}</span></div>
                             </div>
-                            <button id="bookBtn" type="submit" className="btn btn-coral w-full !py-4 !text-sm mt-5" disabled={busy}>{busy ? 'Booking…' : 'Review & book'}</button>
+                            <button id="bookBtn" type="submit" className="btn btn-coral w-full !py-4 !text-sm mt-5 max-lg:!hidden" disabled={busy}>{busy ? 'Booking…' : 'Review & book'}</button>
                         </div>
                     </aside>
+                    {phone && (
+                        <div className="fixed inset-x-0 z-40 px-4 pt-3 pb-3 bg-white/95 backdrop-blur border-t border-gray-100 shadow-[0_-12px_30px_-16px_rgba(0,0,0,0.2)]"
+                            style={{ bottom: 'calc(4rem + env(safe-area-inset-bottom, 0px))' }} data-step-bar>
+                            <div className="flex items-center gap-2 max-w-lg mx-auto">
+                                <div className="min-w-0 flex-1">
+                                    <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Total</p>
+                                    <p className="text-base font-extrabold text-gray-900 truncate">{charges.current.length ? totalTxt : '—'}</p>
+                                </div>
+                                {step > 0 && <button type="button" className="btn btn-light !px-4" onClick={() => goStep(step - 1)} aria-label="Back"><Icon name="arrowLeft" /></button>}
+                                {step < last
+                                    ? <button type="button" className="btn btn-dark !px-6" onClick={() => goStep(step + 1)}>{`Next: ${STEPS[step + 1][1]}`}<Icon name="arrowRight" /></button>
+                                    : <button type="submit" className="btn btn-coral !px-6" disabled={busy}>{busy ? 'Booking…' : 'Review & book'}</button>}
+                            </div>
+                        </div>)}
                 </form>
             </div>
         </AppFrame>

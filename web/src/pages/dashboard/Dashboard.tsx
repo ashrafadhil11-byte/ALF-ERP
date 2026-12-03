@@ -8,6 +8,7 @@ import { useLive } from '../../lib/live';
 import { Loading, type Dash } from './ui';
 import { WIDGETS } from './widgets';
 import { MobileHome } from './MobileHome';
+import { usePhone } from '../../lib/usePhone';
 import './dashboard.css';
 
 type Item = { id: string; size: string };
@@ -19,19 +20,6 @@ const SYNC_BASE = 'text-[10px] font-bold text-emerald-600 bg-emerald-50/80 px-3 
 const parseSize = (s: string) => { const [cols, rows] = (s || '1x2').split('x').map(Number); return { cols: cols || 1, rows: rows || 2 }; };
 const roomy = 'flex-1 bg-white rounded-[2.5rem] shadow-[0_20px_60px_-15px_rgba(0,0,0,0.05)] p-6 lg:p-8 flex flex-col relative z-10 overflow-hidden border border-white';
 const readLS = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
-
-const PHONE = '(max-width: 1023px)';
-function usePhone() {
-    const [on, setOn] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.(PHONE).matches);
-    useEffect(() => {
-        const m = window.matchMedia?.(PHONE);
-        if (!m) return;
-        const f = () => setOn(m.matches);
-        m.addEventListener('change', f);
-        return () => m.removeEventListener('change', f);
-    }, []);
-    return on;
-}
 
 export function Dashboard() {
     const role = session.role();
