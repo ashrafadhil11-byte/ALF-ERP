@@ -17,6 +17,8 @@ import { ShipmentPeek } from '../ShipmentDrawer';
 import { PackingHost } from '../PackingList';
 import { PaymentHost } from '../PaymentDialog';
 import { WhatsAppChooser } from '../WhatsAppChooser';
+import { InstallCard } from '../InstallCard';
+import { OfflineBar } from './OfflineBar';
 
 // phones / tablets: the big title under the top-bar buttons
 function phoneTitle(current?: PageFile) {
@@ -93,6 +95,8 @@ export function AppFrame({ children, mainClassName = MAIN_CLASS, onSearch, after
             <WhatsAppChooser />
             <ProfileDrawer open={profileOpen} onClose={() => setProfileOpen(false)} />
             <CheckInReminder ck={ck} onAttendancePage={current === 'attendance.html'} />
+            <OfflineBar />
+            {current === 'super-dashboard.html' && <InstallCard />}
         </>
     );
 }

@@ -10,6 +10,7 @@ import { api } from '../lib/api';
 import { confirm } from '../lib/dialogs';
 import { clean } from '../lib/format';
 import { pickBoxes } from '../lib/pickBoxes';
+import { enqueue, flushQueue, isOffline, removeQueued, useOnline, useScanQueue } from '../lib/scanQueue';
 import { beep, toast } from '../lib/toast';
 import { usePhone } from '../lib/usePhone';
 
@@ -24,8 +25,9 @@ const EXTRA: Record<string, Extra[]> = {
     driver: [{ id: 'driver', label: 'Driver', kind: 'text' }]
 };
 type Status = { code: string; label: string; stage: number; is_exception?: boolean; requires: string[] };
-type Item = { awb: string; consignee?: string; status?: string; error?: string; pieces?: number[] | null; total?: number; docket?: string };
-type LogLine = { status: string; awbs: string[]; at: string };
+type Item = { awb: string; consignee?: string; status?: string; error?: string; pieces?: number[] | null; total?: number; docket?: string; offline?: boolean };
+const STATUS_CACHE = 'alf_status_list';   // milestones kept on the phone, so a status can be chosen with no signal
+type LogLine = { status: string; awbs: string[]; at: string; waiting?: boolean };
 
 export function StatusUpdate() {
     const [params] = useSearchParams();
@@ -67,7 +69,10 @@ export function StatusUpdate() {
             const pick = await pickBoxes(item.awb, { title: 'Boxes for this update', confirmText: 'Add to batch' });
             if (!pick) { batch.current = batch.current.filter(b => b !== item); rerender(); return; }
             item.pieces = pick.pieces; item.total = pick.total;
-        } catch (e) { item.error = (e as Error).message; beep(false); }
+        } catch (e) {
+            // no signal: keep it; the server checks the AWB when the update goes out
+            if (isOffline(e)) { item.offline = true; item.status = ''; beep(true); } else { item.error = (e as Error).message; beep(false); }
+        }
         rerender();
     }
     const onScan = (e: React.FormEvent) => { e.preventDefault(); const el = scan.current!; const v = el.value; el.value = ''; el.focus(); addAwb(v); };
@@ -90,13 +95,20 @@ export function StatusUpdate() {
             body.dockets = Object.fromEntries(ok.map(b => [b.awb, (b.docket || '').trim()]));
         }
         if (!await confirm({ title: `Set ${awbs.length} shipment(s) to “${st!.label}”?`, message: awbs.slice(0, 12).join(', ') + (awbs.length > 12 ? ` and ${awbs.length - 12} more` : ''), confirmText: 'Update' })) return;
+        const keep = () => {
+            enqueue(st!.label, awbs, body);
+            toast(true, `No signal. ${awbs.length} shipment(s) saved on this phone — they update by themselves when you are back online.`); beep(true);
+            setLog(l => [{ status: st!.label, awbs, at: new Date().toLocaleTimeString(), waiting: true }, ...l]);
+            batch.current = []; setRemark('');
+        };
+        if (!navigator.onLine) { keep(); return; }
         setBusy(true);
         try {
             const r = await api<{ updated: number; status: string }>('/api/status', { method: 'POST', body });
             toast(true, `${r.updated} shipment(s) → ${r.status}`); beep(true);
             setLog(l => [{ status: r.status, awbs, at: new Date().toLocaleTimeString() }, ...l]);
             batch.current = []; setRemark('');
-        } catch (e) { toast(false, (e as Error).message); beep(false); }
+        } catch (e) { if (isOffline(e)) keep(); else { toast(false, (e as Error).message); beep(false); } }
         setBusy(false);
     }
 
@@ -105,7 +117,13 @@ export function StatusUpdate() {
             try {
                 const { statuses: list, agents: ag = [] } = await api<{ statuses: Status[]; agents?: { name: string }[] }>('/api/status');
                 setStatuses(list); setAgents(ag);
-            } catch (e) { toast(false, (e as Error).message); }
+                try { localStorage.setItem(STATUS_CACHE, JSON.stringify({ statuses: list, agents: ag })); } catch { /* full */ }
+            } catch (e) {
+                let saved: { statuses?: Status[]; agents?: { name: string }[] } | null = null;
+                try { saved = JSON.parse(localStorage.getItem(STATUS_CACHE) || 'null'); } catch { /* none */ }
+                if (isOffline(e) && saved?.statuses?.length) { setStatuses(saved.statuses); setAgents(saved.agents || []); }
+                else toast(false, (e as Error).message);
+            }
             const pre = params.get('awb');
             if (pre) addAwb(pre);
             scan.current?.focus();
@@ -215,7 +233,7 @@ export function StatusUpdate() {
                                     <div className="min-w-0 flex-1">
                                         <PageLink page="shipments.html" search={`?awb=${encodeURIComponent(b.awb)}`} className="block font-mono text-[14px] font-extrabold truncate">{b.awb}</PageLink>
                                         {b.error ? <p className="text-[11px] font-bold text-coral-600 leading-snug break-words">{b.error}</p> : <>
-                                            <p className="text-[11px] text-gray-500 truncate">{b.consignee || (b.status === undefined ? 'Looking up…' : '—')}</p>
+                                            <p className="text-[11px] text-gray-500 truncate">{b.offline ? 'No signal · checked when it is sent' : b.consignee || (b.status === undefined ? 'Looking up…' : '—')}</p>
                                             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5">
                                                 {b.status && <span className="pill-tag pill-coral !whitespace-normal !text-left leading-tight max-w-full">{b.status}</span>}
                                                 {(b.total || 0) > 1 && <button type="button" onClick={() => reBoxes(b)} className={`text-[10px] font-extrabold ${b.pieces ? 'text-[#D55C48]' : 'text-gray-400'}`}>{(b.pieces ? `Boxes ${b.pieces.join(', ')} of ${b.total}` : `All ${b.total} boxes`) + ' · change'}</button>}
@@ -264,7 +282,7 @@ export function StatusUpdate() {
                                             <td className="cell-main p-3 pl-4 font-extrabold"><PageLink page="shipments.html" search={`?awb=${encodeURIComponent(b.awb)}`} className="hover:text-coral-500">{b.awb}</PageLink></td>
                                             <td className="p-3 truncate max-w-[180px]" data-label="Consignee">{b.error ? <span className="text-coral-600 font-bold">{b.error}</span> : b.consignee || '—'}
                                                 {!b.error && (b.total || 0) > 1 && <button type="button" onClick={() => reBoxes(b)} className={`block text-[10px] font-extrabold ${b.pieces ? 'text-[#D55C48]' : 'text-gray-400'} hover:underline`}>{(b.pieces ? `Boxes ${b.pieces.join(', ')} of ${b.total}` : `All ${b.total} boxes`) + ' · change'}</button>}</td>
-                                            <td className="p-3" data-label="Status">{b.error ? '' : <span className="pill-tag pill-coral">{b.status || 'New'}</span>}</td>
+                                            <td className="p-3" data-label="Status">{b.error ? '' : b.offline ? <span className="pill-tag">No signal</span> : <span className="pill-tag pill-coral">{b.status || 'New'}</span>}</td>
                                             {eachDocket && <td className="p-2" data-label="Docket / LR no.">{!b.error && <input className="field !py-1.5 !w-36" data-docket={b.awb} value={b.docket || ''} placeholder="Docket / LR" aria-label={`Docket number for ${b.awb}`}
                                                 onChange={e => { b.docket = e.target.value; rerender(); }} />}</td>}
                                             <td className="cell-menu p-3"><button type="button" onClick={() => removeItem(b)} aria-label={`Remove ${b.awb}`} className="icon-btn !w-7 !h-7 hover:!text-coral-600"><Icon name="x" cls="w-3.5 h-3.5" /></button></td>
@@ -283,13 +301,15 @@ export function StatusUpdate() {
                     </div>
                 </section>)}
 
+                <Waiting />
+
                 {/* Session log */}
                 <section className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 mt-5">
                     <div className="flex items-center gap-2 mb-3"><span className="font-extrabold text-xs uppercase tracking-wider">Updated this session</span><span className="w-2 h-2 rounded-full bg-coral-500"></span></div>
                     <ul id="log" className="space-y-2">
                         {log.length ? log.map((l, i) => (
                             <li key={log.length - i} className="bg-white rounded-2xl px-4 py-3 border border-gray-100 flex flex-wrap justify-between gap-2 text-xs">
-                                <span><b>{l.status}</b>{' • ' + l.awbs.join(', ')}</span><span className="text-gray-400">{l.at}</span></li>
+                                <span><b>{l.status}</b>{' • ' + l.awbs.join(', ')}{l.waiting && <span className="pill-tag ml-2">Waiting for signal</span>}</span><span className="text-gray-400">{l.at}</span></li>
                         )) : <li className="text-xs text-gray-400">Nothing yet.</li>}
                     </ul>
                 </section>
@@ -308,5 +328,44 @@ export function StatusUpdate() {
                     </div>)}
             </div>
         </AppFrame>
+    );
+}
+
+/** updates saved with no signal: they go out by themselves; one the server refused shows why, to send again or remove */
+function Waiting() {
+    const list = useScanQueue();
+    const online = useOnline();
+    const [sending, setSending] = useState(false);
+    if (!list.length) return null;
+    const send = async () => {
+        setSending(true);
+        const r = await flushQueue(true);
+        setSending(false);
+        if (r.sent) toast(true, `${r.sent} saved update(s) sent.`);
+        else if (!navigator.onLine) toast(false, 'Still no signal. They will go out when you are back online.');
+    };
+    return (
+        <section className="mt-5 rounded-[2rem] border-2 border-dashed border-amber-300 bg-amber-50/60 p-5 lg:p-6" data-waiting>
+            <div className="flex items-start justify-between gap-3 mb-3">
+                <div className="min-w-0">
+                    <h2 className="text-[13px] font-extrabold text-gray-900">{`${list.length} update${list.length === 1 ? '' : 's'} waiting to send`}</h2>
+                    <p className="text-[11px] text-gray-500 leading-snug mt-0.5">{online ? 'Saved on this device while there was no signal.' : 'No signal now. They go out by themselves when you are back online.'}</p>
+                </div>
+                <button type="button" className="btn btn-dark !py-2 !px-4 !text-xs flex-shrink-0" disabled={sending || !online} onClick={send}>{sending ? 'Sending…' : 'Send now'}</button>
+            </div>
+            <ul className="flex flex-col gap-2">
+                {list.map(q => (
+                    <li key={q.id} className={`rounded-2xl px-4 py-3 text-xs flex items-start gap-3 ${q.error ? 'bg-[#FFF5F3]' : 'bg-white'}`} data-queued={q.id}>
+                        <div className="min-w-0 flex-1">
+                            <p className="font-extrabold text-gray-900 break-words">{q.status}<span className="font-bold text-gray-400">{` · ${new Date(q.at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`}</span></p>
+                            <p className="font-mono text-[11px] text-gray-600 break-all mt-0.5">{q.awbs.join(', ')}</p>
+                            {q.error && <p className="text-[11px] font-bold text-coral-600 mt-1 break-words">{`Not updated: ${q.error}`}</p>}
+                        </div>
+                        <button type="button" aria-label={`Remove the waiting update for ${q.awbs.join(', ')}`} className="icon-btn !w-8 !h-8 bg-[#F8F8FA] flex-shrink-0"
+                            onClick={async () => { if (await confirm({ title: 'Remove this saved update?', message: `${q.status}: ${q.awbs.join(', ')}. These shipments will not be updated.`, confirmText: 'Remove' })) removeQueued(q.id); }}><Icon name="x" cls="w-3.5 h-3.5" /></button>
+                    </li>
+                ))}
+            </ul>
+        </section>
     );
 }

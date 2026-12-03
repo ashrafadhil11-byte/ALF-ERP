@@ -9,9 +9,10 @@
     if (standalone) document.documentElement.classList.add('is-pwa');
     if (standalone) return;
 
-    let dismissed = false;
-    try { dismissed = localStorage.getItem('alf_install_dismissed') === '1'; } catch (e) {}
-    if (dismissed) return;
+    // The React app (/app/…) shows its own install card and menu item (web/src/lib/install.ts): here it only gets the browser's prompt.
+    const reactApp = /^\/app(\/|$)/.test(location.pathname);
+    let dismissed = reactApp;
+    try { if (!reactApp) dismissed = localStorage.getItem('alf_install_dismissed') === '1'; } catch (e) {}
 
     const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) && !window.MSStream;
     let deferred = null;
@@ -52,18 +53,23 @@
     window.addEventListener('beforeinstallprompt', (e) => {
         e.preventDefault();
         deferred = e;
-        setTimeout(() => show('Open it like an app from your home screen or desktop.'), 1500);
+        window.dispatchEvent(new Event('alf:installable'));
+        if (!dismissed) setTimeout(() => show('Open it like an app from your home screen or desktop.'), 1500);
     });
-    window.addEventListener('appinstalled', () => document.getElementById('pwa-install')?.remove());
+    window.addEventListener('appinstalled', () => { deferred = null; document.getElementById('pwa-install')?.remove(); window.dispatchEvent(new Event('alf:installed')); });
 
     // iPhone / iPad Safari has no install prompt: show the manual steps once.
-    if (isIOS && /safari/i.test(navigator.userAgent) && !/crios|fxios/i.test(navigator.userAgent)) {
+    if (!dismissed && isIOS && /safari/i.test(navigator.userAgent) && !/crios|fxios/i.test(navigator.userAgent)) {
         window.addEventListener('load', () => setTimeout(() => show('Tap the Share button, then <b>Add to Home Screen</b>.'), 2500));
     }
 
     // Lets any page offer an "Install app" button: window.ALF_PWA.canInstall() / install()
     window.ALF_PWA = {
         canInstall: () => Boolean(deferred),
-        install: () => deferred && deferred.prompt()
+        install: () => {
+            if (!deferred) return Promise.resolve(false);
+            const d = deferred; d.prompt();
+            return d.userChoice.then((c) => { deferred = null; return c.outcome === 'accepted'; }).catch(() => false);
+        }
     };
 })();

@@ -4,6 +4,9 @@ import { allowClose, markClean } from '../../lib/guard';
 import { jwtPayload, session } from '../../lib/session';
 import { WhatsAppSetting } from '../WhatsAppChooser';
 import { isPhone } from '../../lib/whatsapp';
+import { useInstall } from '../../lib/install';
+import { IosSteps } from '../InstallCard';
+import { toast } from '../../lib/toast';
 
 type Profile = { full_name?: string; username?: string; role?: string; branch?: string; recovery_email?: string; contact_number?: string; oman_civil_id?: string; date_of_birth?: string };
 
@@ -196,6 +199,7 @@ export function ProfileDrawer({ open, onClose }: { open: boolean; onClose: () =>
                     </div>
                 </div>
 
+                <InstallRow />
                 <div className="p-5 border-t border-gray-100 bg-[#F8F8FA] flex items-center justify-between">
                     <div>
                         <p className="text-[10px] font-bold text-gray-400 uppercase">Session Status</p>
@@ -207,6 +211,25 @@ export function ProfileDrawer({ open, onClose }: { open: boolean; onClose: () =>
                     </button>
                 </div>
             </aside>
+        </div>
+    );
+}
+
+/** always here (the Home card can be snoozed): install the ERP as an app, unless it already is */
+function InstallRow() {
+    const { way, install } = useInstall();
+    const [steps, setSteps] = useState(false);
+    if (!way) return null;
+    return (
+        <div className="px-5 py-4 border-t border-gray-100" data-install-row>
+            <button type="button" className="w-full flex items-center gap-3 text-left"
+                onClick={async () => { if (way === 'ios') setSteps(v => !v); else if (await install()) toast(true, 'Installed. Open Al-Farha ERP from your home screen.'); }}>
+                <img src="/icons/icon-192.png" alt="" width={36} height={36} className="w-9 h-9 rounded-xl flex-shrink-0" />
+                <span className="min-w-0 flex-1"><span className="block text-xs font-extrabold text-gray-900">Install the app</span>
+                    <span className="block text-[11px] text-gray-500">{way === 'ios' ? 'Add it to your home screen' : 'Opens full screen from your home screen'}</span></span>
+                <span className="text-[11px] font-extrabold text-[#E86D58] flex-shrink-0">{way === 'ios' ? (steps ? 'Hide' : 'How') : 'Install'}</span>
+            </button>
+            {steps && <div className="mt-3 rounded-2xl bg-[#F8F8FA] p-3 text-gray-700"><IosSteps /></div>}
         </div>
     );
 }
