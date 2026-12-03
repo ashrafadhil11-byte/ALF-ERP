@@ -7,7 +7,7 @@ export function PageHead({ current }: { current?: string }) {
     const purpose = PURPOSE[page];
     if (!purpose) return null;
     return (
-        <div id="pageHead" className="flex items-start sm:items-center justify-between gap-3 mb-5 px-1 -mt-2">
+        <div id="pageHead" className="hidden lg:flex items-start sm:items-center justify-between gap-3 mb-5 px-1 -mt-2">
             <div className="min-w-0">
                 <h2 className="text-lg font-extrabold text-gray-900 tracking-tight leading-tight">{TITLES[page]}</h2>
                 <p className="text-xs text-gray-500 mt-0.5">{purpose}</p>

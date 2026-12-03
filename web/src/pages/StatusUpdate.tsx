@@ -124,7 +124,7 @@ export function StatusUpdate() {
         }>
             <div className="flex-1 overflow-y-auto pr-1 custom-scrollbar">
                 <section className="flex flex-col sm:flex-row sm:items-center justify-between pb-6 mb-6 border-b border-gray-100 gap-4">
-                    <div className="flex items-center gap-3.5 bg-[#F8F8FA] p-1.5 pr-5 rounded-full border border-gray-200/70 shadow-sm self-start">
+                    <div className="page-badge flex items-center gap-3.5 bg-[#F8F8FA] p-1.5 pr-5 rounded-full border border-gray-200/70 shadow-sm self-start">
                         <div className="w-10 h-10 rounded-full bg-[#111827] text-white flex items-center justify-center">
                             <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"></path></svg>
                         </div>
@@ -133,7 +133,7 @@ export function StatusUpdate() {
                             <p className="text-[10px] font-medium text-gray-400 leading-tight mt-0.5">Scan AWBs • pick a milestone • update in one go</p>
                         </div>
                     </div>
-                    <PageLink page="shipments.html" className="btn btn-light self-start sm:self-auto"><Icon name="arrowLeft" />Shipments</PageLink>
+                    <PageLink page="shipments.html" className="page-back btn btn-light self-start sm:self-auto"><Icon name="arrowLeft" />Shipments</PageLink>
                 </section>
 
                 <section className="grid grid-cols-1 xl:grid-cols-5 gap-5">

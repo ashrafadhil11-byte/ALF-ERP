@@ -502,7 +502,7 @@ export function MainOffice() {
         <AppFrame after={popups}>
             <div className="flex-1 overflow-y-auto pr-1 custom-scrollbar pb-24 lg:pb-4">
                 <section className="flex flex-col sm:flex-row sm:items-center justify-between pb-6 mb-6 border-b border-gray-100 gap-4">
-                    <div className="flex items-center gap-3.5 bg-[#F8F8FA] p-1.5 pr-5 rounded-full border border-gray-200/70 shadow-sm self-start">
+                    <div className="page-badge flex items-center gap-3.5 bg-[#F8F8FA] p-1.5 pr-5 rounded-full border border-gray-200/70 shadow-sm self-start">
                         <div className="w-10 h-10 rounded-full bg-[#111827] text-white flex items-center justify-center"><Icon name="cash" /></div>
                         <div>
                             <div className="flex items-center gap-2"><span className="text-xs font-extrabold tracking-tight">Main Office</span><span className="w-1.5 h-1.5 rounded-full bg-coral-500"></span></div>

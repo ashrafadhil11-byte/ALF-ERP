@@ -29,3 +29,34 @@ main > .overflow-y-auto { padding-bottom: 6.5rem !important; }
     .sx-foot .fab-primary { flex: 1 1 100%; justify-content: center; }
     .sx-foot .fab.fab-primary .fab-label { max-width: 170px; opacity: 1; margin-left: 8px; }
 }
+
+/* ---------- Phones and tablets (below 1024 px, where the bottom bar shows): an app, not a desktop page ----------
+   - the page fills the screen (no grey border, no floating card), safe-area aware
+   - one row of top-bar buttons with the page's name large underneath (TopBar #phoneTitle); the desktop page head,
+     the page badge ("Shipments & AWB • …") and the "← Shipments" back button are left out
+   - popups slide up from the bottom as sheets and cover the bottom bar, so their buttons are never hidden
+   - round buttons in the top bar are icon-only */
+@media (max-width: 1023px) {
+    body { padding: 0 !important; gap: 0 !important; background: #fff; }
+    main { border-radius: 0 !important; box-shadow: none !important; border: 0 !important;
+           padding: max(.75rem, env(safe-area-inset-top)) 1rem 1rem !important; overflow: visible !important; }
+    .page-badge, .page-back { display: none !important; }
+    section:has(> .page-badge) { padding-bottom: 0 !important; margin-bottom: 1rem !important; border-bottom: 0 !important; }
+    section:has(> .page-badge):not(:has(button, select, input, a:not(.page-back))) { display: none !important; }
+    #topbar-container .topbar-actions .fab .fab-label { display: none !important; }
+    #topbar-container .topbar-actions > * > button, #topbar-container .topbar-actions > button { width: 2.5rem; height: 2.5rem; }
+    #topbar-container .topbar-actions .fab { width: 2.5rem; height: 2.5rem; padding: 0; justify-content: center; }
+    #topbar-container .topbar-actions > button:last-child { padding: .25rem !important; justify-content: center; gap: 0; }
+    /* the page's own grey cards: a little tighter on a narrow screen */
+    main section[class*="rounded-[2rem]"] { padding: 1rem !important; border-radius: 1.5rem !important; }
+
+    .ui-modal { align-items: flex-end !important; padding: 0 !important; }
+    .ui-modal > .panel { max-width: none !important; border-radius: 2rem 2rem 0 0 !important; border: 0 !important;
+                         max-height: calc(100dvh - 1.5rem) !important; padding-bottom: max(1.25rem, env(safe-area-inset-bottom)) !important; }
+    .ui-modal.open > .panel { animation: sheet-up .28s cubic-bezier(.2, .9, .3, 1) both !important; }
+    body:has(.ui-modal.open, .sx-modal.open, #profileDrawerPanel[data-open]) #bottom-nav { display: none; }
+
+    .chat-fab { width: 3rem !important; height: 3rem !important; right: .9rem !important; bottom: calc(5.25rem + env(safe-area-inset-bottom)) !important; }
+}
+@keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .ui-modal.open > .panel { animation: none !important; } }

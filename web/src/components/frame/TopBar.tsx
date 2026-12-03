@@ -36,9 +36,11 @@ type Props = {
     onProfile: () => void;
     /** the page's own search (the old pages' window.searchLatestBookings) */
     onSearch?: (q: string) => void;
+    /** phones / tablets: the big title under the buttons (the page's name; Home: the greeting) */
+    title?: string;
 };
 
-export function TopBar({ ck, onMenu, onProfile, onSearch }: Props) {
+export function TopBar({ ck, onMenu, onProfile, onSearch, title }: Props) {
     const [{ fullName, roleLabel }] = useState(whoAmI);
     const [open, setOpen] = useState(false);
     const [quick, setQuick] = useState(false);       // the + popup (quick jobs)
@@ -73,19 +75,19 @@ export function TopBar({ ck, onMenu, onProfile, onSearch }: Props) {
     const encodedName = encodeURIComponent(fullName);
     return (
         <div id="topbar-container">
-            <header className="flex flex-col sm:flex-row sm:items-center justify-between w-full mb-6 px-1 gap-4">
+            <header className="flex flex-wrap lg:flex-nowrap items-center justify-between w-full mb-4 lg:mb-6 px-1 gap-x-2 gap-y-3 lg:gap-4">
                 <div className="flex items-center gap-3 min-w-0">
                     <button type="button" onClick={onMenu} aria-label="Open menu"
                         className="lg:hidden w-11 h-11 rounded-full bg-[#F8F8FA] border border-gray-200/70 flex items-center justify-center text-gray-700 flex-shrink-0">
                         <Icon name="menu" cls="w-5 h-5" />
                     </button>
-                    <div className="text-left min-w-0">
+                    <div className="hidden lg:block text-left min-w-0">
                         <p className="text-sm lg:text-base font-semibold text-gray-400 tracking-tight leading-snug" id="topbarGreeting">{greeting()}</p>
                         <h1 className="text-xl sm:text-2xl lg:text-[32px] font-extrabold text-gray-900 tracking-tight leading-tight mt-0.5 truncate" id="topbarUserFullName">{fullName}</h1>
                     </div>
                 </div>
 
-                <div className="flex items-center justify-end gap-2 sm:gap-3 lg:gap-3.5 self-end sm:self-center min-w-0">
+                <div className="topbar-actions flex items-center justify-end gap-1.5 sm:gap-3 lg:gap-3.5 min-w-0">
                     <CheckInButtons ck={ck} />
 
                     <div id="collapsibleSearchWrapper" ref={wrap}
@@ -125,6 +127,7 @@ export function TopBar({ ck, onMenu, onProfile, onSearch }: Props) {
                         <span className="w-3.5 h-3.5 text-gray-400 group-hover:text-gray-700 transition-transform group-hover:translate-x-0.5 hidden md:block"><Icon name="chevDown" cls="w-3.5 h-3.5" /></span>
                     </button>
                 </div>
+                {title && <h1 id="phoneTitle" className="lg:hidden w-full text-[28px] font-extrabold tracking-tight leading-tight text-gray-900 truncate">{title}</h1>}
             </header>
         </div>
     );

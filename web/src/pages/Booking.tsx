@@ -375,14 +375,14 @@ export function Booking() {
         <AppFrame mainClassName={main} after={popups}>
             <div className="flex-1">
                 <section className="flex flex-col sm:flex-row sm:items-center justify-between pb-6 mb-6 border-b border-gray-100 gap-4">
-                    <div className="flex items-center gap-3.5 bg-[#F8F8FA] p-1.5 pr-5 rounded-full border border-gray-200/70 shadow-sm self-start">
+                    <div className="page-badge flex items-center gap-3.5 bg-[#F8F8FA] p-1.5 pr-5 rounded-full border border-gray-200/70 shadow-sm self-start">
                         <div className="w-10 h-10 rounded-full bg-[#111827] text-white flex items-center justify-center"><Icon name="clipboard" /></div>
                         <div>
                             <div className="flex items-center gap-2"><span className="text-xs font-extrabold tracking-tight">New Booking</span><span className="w-1.5 h-1.5 rounded-full bg-coral-500"></span></div>
                             <p className="text-[10px] font-medium text-gray-400 leading-tight mt-0.5">Counter booking with automatic reference</p>
                         </div>
                     </div>
-                    <PageLink page="shipments.html" className="btn btn-light self-start sm:self-auto"><Icon name="arrowLeft" />Shipments</PageLink>
+                    <PageLink page="shipments.html" className="page-back btn btn-light self-start sm:self-auto"><Icon name="arrowLeft" />Shipments</PageLink>
                 </section>
 
                 <form id="bookingForm" ref={form} data-guard="" className="grid grid-cols-1 xl:grid-cols-3 gap-5" noValidate autoComplete="off" onSubmit={submit}>
