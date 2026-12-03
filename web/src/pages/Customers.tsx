@@ -224,7 +224,7 @@ export function Customers() {
                 </section>
 
                 <div className="flex flex-col sm:flex-row gap-2 mb-4">
-                    <input id="search" className="field" placeholder="Search name, phone, civil ID or customer no." autoComplete="off" aria-label="Search customers" value={search} onChange={e => setSearch(e.target.value)} />
+                    <input id="search" className="field" placeholder="Search name, phone, ID or no." autoComplete="off" aria-label="Search customers" value={search} onChange={e => setSearch(e.target.value)} />
                     <div className="flex gap-1 bg-[#F8F8FA] p-1 rounded-full self-start">
                         <button type="button" className="opt px-3 py-2 rounded-full text-[11px] font-extrabold" data-filter="" aria-pressed={filter === ''} onClick={() => setFilter('')}>All</button>
                         <button type="button" className="opt px-3 py-2 rounded-full text-[11px] font-extrabold" data-filter="blocked" aria-pressed={filter === 'blocked'} onClick={() => setFilter('blocked')}>Blocked</button>

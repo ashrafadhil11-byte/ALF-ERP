@@ -420,7 +420,7 @@ export function Booking() {
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div id="branchWrap" className={isAdmin ? '' : 'hidden'}><label className="ui-label" htmlFor="branch">Booking branch</label>
                                     <select id="branch" className="field" value={branchCode} onChange={e => { setBranchCode(e.target.value); optionsKey.current = ''; quoteKey.current = ''; }}>
-                                        {branches.map(x => <option key={x.branch_code} value={x.branch_code}>{`${x.branch_name} (${x.branch_code} · AWB ${x.booking_code})`}</option>)}
+                                        {branches.map(x => <option key={x.branch_code} value={x.branch_code}>{phone ? `${x.branch_name.replace(/^Al-Farha Cargo\s*/i, '') || x.branch_name} · ${x.branch_code}` : `${x.branch_name} (${x.branch_code} · AWB ${x.booking_code})`}</option>)}
                                     </select></div>
                                 <div>
                                     <label className="ui-label" htmlFor="destCountry">Destination country <span className="req">*</span></label>
@@ -614,7 +614,7 @@ export function Booking() {
                             <div className="flex items-center gap-2 max-w-lg mx-auto">
                                 <div className="min-w-0 flex-1">
                                     <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Total</p>
-                                    <p className="text-base font-extrabold text-gray-900 truncate">{charges.current.length ? totalTxt : '—'}</p>
+                                    <p className="text-base font-extrabold text-gray-900 truncate leading-normal">{charges.current.length ? totalTxt : '—'}</p>
                                 </div>
                                 {step > 0 && <button type="button" className="btn btn-light !px-4" onClick={() => goStep(step - 1)} aria-label="Back"><Icon name="arrowLeft" /></button>}
                                 {step < last

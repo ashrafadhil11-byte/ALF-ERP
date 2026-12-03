@@ -83,7 +83,7 @@ export function AppFrame({ children, mainClassName = MAIN_CLASS, onSearch, after
                 {children}
             </main>
             {after}
-            <BottomNav current={current} onMenu={() => setMenuOpen(true)} />
+            <BottomNav current={current} />
             <ChatWidget />
             <ShipmentPeek />
             <PackingHost />

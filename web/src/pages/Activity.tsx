@@ -111,7 +111,7 @@ export function Activity() {
                         <tbody id="rows" className="divide-y divide-gray-100">
                             {rows.map((r, i) => (
                                 <tr key={i} className={`hover:bg-[#F8F8FA] cursor-pointer ${r.ok ? '' : 'bg-[#FFF5F3]'}`} data-i={i} onClick={() => { setOpen(r); setShowDetail(true); }}>
-                                    <td className="p-3 pl-4 whitespace-nowrap" data-label="When">{when(r.at)}</td>
+                                    <td className="p-3 pl-4 lg:whitespace-nowrap" data-label="When">{when(r.at)}</td>
                                     <td className="p-3" data-label="User"><b>{r.user_name || r.user_email || 'Unknown'}</b><span className="block text-[10px] text-gray-400">{[words(r.role), r.branch].filter(Boolean).join(' · ')}</span></td>
                                     <td className="p-3" data-label="What"><span className="pill-tag pill-gray">{AREA[r.route] || r.route}</span>{' ' + what(r)}</td>
                                     <td className="p-3 font-mono" data-label="Record">{r.target || '—'}</td>

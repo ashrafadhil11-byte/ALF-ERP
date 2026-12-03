@@ -91,7 +91,7 @@ export function Crm() {
 
             <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] gap-5 overflow-y-auto lg:overflow-visible">
                 <section className="min-h-0 flex flex-col bg-[#F8F8FA] border border-gray-100 rounded-[2rem] p-4">
-                    <input id="q" className="field mb-3" placeholder="Search customer by name, phone or civil ID" autoComplete="off" aria-label="Search customers" value={q} onChange={e => setQ(e.target.value)} />
+                    <input id="q" className="field mb-3" placeholder="Search name, phone, ID" autoComplete="off" aria-label="Search customers" value={q} onChange={e => setQ(e.target.value)} />
                     <div id="list" className="flex-1 min-h-0 overflow-y-auto pretty-scroll space-y-2 pr-1">
                         {customers.map(c => (
                             <button key={c.id} type="button" className="cust w-full flex items-center gap-3 bg-white border border-gray-100 rounded-2xl px-4 py-3 text-left hover:border-gray-200 hover:shadow-sm transition-all" data-id={c.id} aria-selected={picked?.id === c.id} onClick={() => pick(c)}>

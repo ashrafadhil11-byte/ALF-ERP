@@ -4,3 +4,6 @@
 :where(body[data-page="accounts"], body[data-page="reports"]) .money { font-variant-numeric: tabular-nums; white-space: nowrap; }
 :where(body[data-page="accounts"], body[data-page="reports"]) .rep td, :where(body[data-page="accounts"], body[data-page="reports"]) .rep th { padding: .55rem .75rem; }
 :where(body[data-page="accounts"], body[data-page="reports"]) .rep tr.total td { font-weight: 800; border-top: 2px solid #111827; }
+
+/* very small phones: big amounts shrink a step instead of running out of their card */
+@media (max-width: 359px) { :where(body[data-page="accounts"], body[data-page="reports"]) .money.text-lg { font-size: 1rem; line-height: 1.5rem; } }

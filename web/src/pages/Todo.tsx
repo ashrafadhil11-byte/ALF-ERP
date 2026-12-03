@@ -59,7 +59,7 @@ export function Todo() {
             </section>
 
             <form id="todoAdd" onSubmit={add} className="flex flex-col sm:flex-row gap-2 mb-6">
-                <input id="todoTitle" className="field flex-1" placeholder="Add a to-do — e.g. Call the agent about MAWB EAG-01" value={title} maxLength={300} onChange={e => setTitle(e.target.value)} aria-label="New to-do" />
+                <input id="todoTitle" className="field flex-1" placeholder="Add a to-do, e.g. call the agent" value={title} maxLength={300} onChange={e => setTitle(e.target.value)} aria-label="New to-do" />
                 <div className="flex gap-2">
                     <select className="field !w-auto" value={due === '' ? '' : due === today() ? 't' : due === plus(1) ? 'm' : 'd'} aria-label="When"
                         onChange={e => setDue(e.target.value === 't' ? today() : e.target.value === 'm' ? plus(1) : e.target.value === 'd' ? plus(2) : '')}>

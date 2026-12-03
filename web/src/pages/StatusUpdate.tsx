@@ -11,6 +11,7 @@ import { confirm } from '../lib/dialogs';
 import { clean } from '../lib/format';
 import { pickBoxes } from '../lib/pickBoxes';
 import { beep, toast } from '../lib/toast';
+import { usePhone } from '../lib/usePhone';
 
 const STAGES = ['', 'Booking', 'Pickup', 'Origin', 'Export', 'Transit', 'Destination', 'Last Mile', 'Delivered', 'Review'];
 const CARRIERS = ['Al-Jazeera Cargo', 'Cargo Track', 'SMSA', 'Aramex', 'DHL', 'Delhivery', 'FedEx', 'UPS', 'India Post', 'Nepal Post'];
@@ -42,6 +43,7 @@ export function StatusUpdate() {
     const [busy, setBusy] = useState(false);
     const [log, setLog] = useState<LogLine[]>([]);
     const scan = useRef<HTMLInputElement>(null);
+    const phone = usePhone();
 
     const st = statuses.find(s => s.code === code);
     const req = st ? st.requires : [];
@@ -68,6 +70,10 @@ export function StatusUpdate() {
         } catch (e) { item.error = (e as Error).message; beep(false); }
         rerender();
     }
+    const onScan = (e: React.FormEvent) => { e.preventDefault(); const el = scan.current!; const v = el.value; el.value = ''; el.focus(); addAwb(v); };
+    const addPasted = async () => { const list = paste.split(/[\s,;]+/).filter(Boolean); setPaste(''); for (const a of list) await addAwb(a); };
+    const removeItem = (b: Item) => { batch.current = batch.current.filter(x => x !== b); rerender(); };
+    const pickStatus = () => { const el = document.getElementById('statusSelect'); el?.scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => el?.focus(), 350); };
     const reBoxes = async (it: Item) => {
         const pick = await pickBoxes(it.awb, { title: 'Boxes for this update', confirmText: 'Save' });
         if (pick) { it.pieces = pick.pieces; rerender(); }
@@ -112,6 +118,35 @@ export function StatusUpdate() {
     statuses.forEach(s => (groups[s.is_exception ? 'Exceptions' : STAGES[s.stage]] ||= []).push(s));
     const known = new Set((agents || []).map(a => a.name.toLowerCase()));
 
+    const statusFields = (<>
+        <div><label className="ui-label" htmlFor="statusSelect">Milestone <span className="req">*</span></label>
+            <select id="statusSelect" className="field" value={code} onChange={e => setCode(e.target.value)}>
+                {statuses.length > 0 && <option value="">Choose milestone…</option>}
+                {Object.entries(groups).map(([g, items]) => <optgroup key={g} label={g}>{items.map(s => <option key={s.code} value={s.code}>{s.label}</option>)}</optgroup>)}
+            </select></div>
+        {docketKey && batch.current.filter(b => !b.error).length > 1 && <label className="flex items-center gap-2 text-xs font-bold text-gray-600">
+            <input type="checkbox" id="perAwbDocket" checked={perAwb} onChange={e => setPerAwb(e.target.checked)} />Different docket for each shipment (enter them in the list)</label>}
+        <div id="extraFields" className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {extras.map(x => {
+                const props = { id: `x_${x.id}`, 'data-extra': x.id, className: 'field', value: extra[x.id] || '', onChange: (e: React.ChangeEvent<HTMLInputElement>) => setExtra(v => ({ ...v, [x.id]: e.target.value })) };
+                return (
+                    <div key={x.id}><label className="ui-label" htmlFor={`x_${x.id}`}>{x.label} <span className="req">*</span></label>
+                        {x.kind === 'docket' ? <ScanInput mode="fill" inputProps={{ ...props, 'aria-label': 'agent docket number', autoComplete: 'off', placeholder: 'Scan or type' }} />
+                            : x.kind === 'agent' ? <input {...props} list="carrierList" autoComplete="off" placeholder="Pick or type the agent" />
+                                : <input {...props} />}
+                    </div>
+                );
+            })}
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><label className="ui-label" htmlFor="eventAt">Date &amp; time</label><input id="eventAt" type="datetime-local" className="field" value={eventAt} onChange={e => setEventAt(e.target.value)} /></div>
+            <div><label className="ui-label" htmlFor="location">Location</label><input id="location" className="field" placeholder="Defaults to your branch" value={locationV} onChange={e => setLocationV(e.target.value)} /></div>
+        </div>
+        <div><label className="ui-label" htmlFor="remark">Note <span id="remarkReq" className={`req${req.includes('remark') ? '' : ' hidden'}`}>*</span></label><input id="remark" className="field" placeholder="Optional note for the timeline" value={remark} onChange={e => setRemark(e.target.value)} /></div>
+        <button id="updateBtn" type="button" disabled={busy || !ok.length || !code} className="btn btn-coral !py-4 !text-sm mt-auto max-lg:!hidden" onClick={update}>{busy ? 'Updating…' : `Update ${ok.length} shipment${ok.length === 1 ? '' : 's'}`}</button>
+        <p className="text-[10px] text-gray-400 leading-relaxed">Statuses only move forward. Managers can move one back. Exceptions (hold, failed delivery…) need a remark.</p>
+    </>);
+
     return (
         <AppFrame after={
             <datalist id="carrierList">
@@ -122,7 +157,7 @@ export function StatusUpdate() {
                 </>}
             </datalist>
         }>
-            <div className="flex-1 overflow-y-auto pr-1 custom-scrollbar">
+            <div className="flex-1 overflow-y-auto pr-1 custom-scrollbar max-lg:pb-40">
                 <section className="flex flex-col sm:flex-row sm:items-center justify-between pb-6 mb-6 border-b border-gray-100 gap-4">
                     <div className="page-badge flex items-center gap-3.5 bg-[#F8F8FA] p-1.5 pr-5 rounded-full border border-gray-200/70 shadow-sm self-start">
                         <div className="w-10 h-10 rounded-full bg-[#111827] text-white flex items-center justify-center">
@@ -136,6 +171,70 @@ export function StatusUpdate() {
                     <PageLink page="shipments.html" className="page-back btn btn-light self-start sm:self-auto"><Icon name="arrowLeft" />Shipments</PageLink>
                 </section>
 
+                {phone ? (<>
+                    {/* Scan */}
+                    <section className="relative overflow-hidden rounded-[2rem] bg-[#111827] text-white p-5 shadow-[0_24px_50px_-20px_rgba(17,24,39,0.6)]" data-scan-card>
+                        <span className="absolute -right-16 -top-20 w-56 h-56 rounded-full bg-[#E86D58]/30 blur-3xl" aria-hidden="true"></span>
+                        <div className="relative flex flex-col gap-3">
+                            <div className="flex items-end justify-between gap-3">
+                                <div className="min-w-0">
+                                    <p className="text-[11px] font-bold text-white/60">Step 1</p>
+                                    <h2 className="text-[22px] font-extrabold tracking-tight leading-tight">Scan shipments</h2>
+                                </div>
+                                <div className="text-right flex-shrink-0">
+                                    <span id="batchCount" className="block text-[28px] font-extrabold leading-none tabular-nums">{ok.length}</span>
+                                    <span className="block text-[10px] font-bold text-white/50 mt-1">in batch</span>
+                                </div>
+                            </div>
+                            <form id="scanForm" onSubmit={onScan}>
+                                <ScanInput ref={scan} mode="submit" continuous inputProps={{ id: 'scanInput', className: 'field scan !h-12 !rounded-2xl !border-0 !bg-white !text-gray-900 font-mono uppercase placeholder:normal-case placeholder:font-sans placeholder:text-gray-400', placeholder: 'Scan or type AWB', autoComplete: 'off', 'aria-label': 'AWB', enterKeyHint: 'go' }} />
+                            </form>
+                            <div className="flex flex-wrap gap-2">
+                                <details className="group open:w-full">
+                                    <summary className="list-none inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-extrabold cursor-pointer"><Icon name="plus" cls="w-3.5 h-3.5" />Paste a list</summary>
+                                    <div className="flex flex-col gap-2 mt-2">
+                                        <textarea id="pasteInput" rows={3} className="field !bg-white !text-gray-900 !border-0" placeholder="One per line or comma separated" value={paste} onChange={e => setPaste(e.target.value)}></textarea>
+                                        <button id="pasteBtn" type="button" className="btn !bg-white/10 !text-white" onClick={addPasted}>Add all</button>
+                                    </div>
+                                </details>
+                                <Link to="/phone-scan" className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-extrabold"><Icon name="barcode" cls="w-3.5 h-3.5" />Scan for a computer</Link>
+                            </div>
+                        </div>
+                    </section>
+
+                    {/* Batch */}
+                    <section className="mt-5">
+                        <div className="flex items-center justify-between px-1 mb-2.5">
+                            <h2 className="text-[13px] font-extrabold text-gray-900">In this batch</h2>
+                            {batch.current.length > 0 && <button type="button" onClick={() => { batch.current = []; rerender(); }} className="text-[11px] font-extrabold text-[#E86D58]">Clear all</button>}
+                        </div>
+                        <ul id="batchRows" className="flex flex-col gap-2.5">
+                            {batch.current.length ? batch.current.map(b => (
+                                <li key={b.awb} data-batch={b.awb} className={`flex items-start gap-3 rounded-[1.5rem] p-3.5 shadow-[0_10px_30px_-18px_rgba(17,24,39,0.35)] ${b.error ? 'bg-[#FFF5F3]' : 'bg-white'}`}>
+                                    <span className={`w-10 h-10 rounded-2xl flex items-center justify-center flex-shrink-0 text-xs font-extrabold ${b.error ? 'bg-[#E86D58] text-white' : 'bg-[#F4F4F6] text-gray-600'}`}>{b.error ? '!' : (b.consignee || b.awb).trim().charAt(0).toUpperCase()}</span>
+                                    <div className="min-w-0 flex-1">
+                                        <PageLink page="shipments.html" search={`?awb=${encodeURIComponent(b.awb)}`} className="block font-mono text-[14px] font-extrabold truncate">{b.awb}</PageLink>
+                                        {b.error ? <p className="text-[11px] font-bold text-coral-600 leading-snug break-words">{b.error}</p> : <>
+                                            <p className="text-[11px] text-gray-500 truncate">{b.consignee || (b.status === undefined ? 'Looking up…' : '—')}</p>
+                                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5">
+                                                {b.status && <span className="pill-tag pill-coral !whitespace-normal !text-left leading-tight max-w-full">{b.status}</span>}
+                                                {(b.total || 0) > 1 && <button type="button" onClick={() => reBoxes(b)} className={`text-[10px] font-extrabold ${b.pieces ? 'text-[#D55C48]' : 'text-gray-400'}`}>{(b.pieces ? `Boxes ${b.pieces.join(', ')} of ${b.total}` : `All ${b.total} boxes`) + ' · change'}</button>}
+                                            </div>
+                                            {eachDocket && <input className="field !py-2 mt-2" data-docket={b.awb} value={b.docket || ''} placeholder="Docket / LR no." aria-label={`Docket number for ${b.awb}`} onChange={e => { b.docket = e.target.value; rerender(); }} />}
+                                        </>}
+                                    </div>
+                                    <button type="button" onClick={() => removeItem(b)} aria-label={`Remove ${b.awb}`} className="icon-btn !w-8 !h-8 bg-[#F8F8FA] flex-shrink-0"><Icon name="x" cls="w-3.5 h-3.5" /></button>
+                                </li>
+                            )) : <li className="cell-empty rounded-[1.5rem] border-2 border-dashed border-gray-200 p-6 text-center text-xs text-gray-400">Scan AWBs to build the batch.</li>}
+                        </ul>
+                    </section>
+
+                    {/* Status */}
+                    <section className="mt-5 bg-[#F8F8FA] rounded-[2rem] p-5 flex flex-col gap-4">
+                        <div><p className="text-[11px] font-bold text-gray-400">Step 2</p><h2 className="text-lg font-extrabold tracking-tight leading-tight">New status</h2></div>
+                        {statusFields}
+                    </section>
+                </>) : (
                 <section className="grid grid-cols-1 xl:grid-cols-5 gap-5">
                     {/* 1. Scan batch */}
                     <div className="xl:col-span-3 bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 flex flex-col gap-4">
@@ -143,8 +242,7 @@ export function StatusUpdate() {
                             <div className="flex items-center gap-2"><span className="w-6 h-6 rounded-full bg-[#111827] text-white text-[11px] font-extrabold flex items-center justify-center">1</span><span className="font-extrabold text-xs uppercase tracking-wider">Scan shipments</span></div>
                             <span id="batchCount" className="pill-tag pill-dark">{`${ok.length} in batch`}</span>
                         </div>
-                        <Link to="/phone-scan" className="sm:hidden flex items-center gap-2 rounded-2xl bg-white px-4 py-3 text-xs font-extrabold"><Icon name="barcode" /> Use this phone as the scanner for a computer<Icon name="arrowRight" cls="w-4 h-4 ml-auto" /></Link>
-                        <form id="scanForm" className="flex flex-col sm:flex-row gap-2" onSubmit={(e) => { e.preventDefault(); const el = scan.current!; const v = el.value; el.value = ''; el.focus(); addAwb(v); }}>
+                        <form id="scanForm" className="flex flex-col sm:flex-row gap-2" onSubmit={onScan}>
                             <ScanInput ref={scan} mode="submit" continuous inputProps={{ id: 'scanInput', className: 'field scan', placeholder: 'Scan or type AWB, press Enter', autoComplete: 'off', 'aria-label': 'AWB' }} />
                             <button className="btn btn-dark">Add</button>
                         </form>
@@ -152,7 +250,7 @@ export function StatusUpdate() {
                             <summary className="cursor-pointer text-[11px] font-bold text-gray-500">Paste a list of AWBs</summary>
                             <div className="flex flex-col sm:flex-row gap-2 mt-2">
                                 <textarea id="pasteInput" rows={3} className="field" placeholder="One per line or comma separated" value={paste} onChange={e => setPaste(e.target.value)}></textarea>
-                                <button id="pasteBtn" type="button" className="btn btn-light self-start" onClick={async () => { const list = paste.split(/[\s,;]+/).filter(Boolean); setPaste(''); for (const a of list) await addAwb(a); }}>Add all</button>
+                                <button id="pasteBtn" type="button" className="btn btn-light self-start" onClick={addPasted}>Add all</button>
                             </div>
                         </details>
                         <div className="bg-white rounded-[1.5rem] border border-gray-100 overflow-hidden">
@@ -169,7 +267,7 @@ export function StatusUpdate() {
                                             <td className="p-3" data-label="Status">{b.error ? '' : <span className="pill-tag pill-coral">{b.status || 'New'}</span>}</td>
                                             {eachDocket && <td className="p-2" data-label="Docket / LR no.">{!b.error && <input className="field !py-1.5 !w-36" data-docket={b.awb} value={b.docket || ''} placeholder="Docket / LR" aria-label={`Docket number for ${b.awb}`}
                                                 onChange={e => { b.docket = e.target.value; rerender(); }} />}</td>}
-                                            <td className="cell-menu p-3"><button type="button" onClick={() => { batch.current = batch.current.filter(x => x !== b); rerender(); }} aria-label={`Remove ${b.awb}`} className="icon-btn !w-7 !h-7 hover:!text-coral-600"><Icon name="x" cls="w-3.5 h-3.5" /></button></td>
+                                            <td className="cell-menu p-3"><button type="button" onClick={() => removeItem(b)} aria-label={`Remove ${b.awb}`} className="icon-btn !w-7 !h-7 hover:!text-coral-600"><Icon name="x" cls="w-3.5 h-3.5" /></button></td>
                                         </tr>
                                     )) : <tr><td colSpan={eachDocket ? 5 : 4} className="cell-empty p-6 text-center text-gray-400">Scan AWBs to build the batch.</td></tr>}
                                 </tbody>
@@ -181,34 +279,9 @@ export function StatusUpdate() {
                     {/* 2. Status */}
                     <div className="xl:col-span-2 bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 flex flex-col gap-4">
                         <div className="flex items-center gap-2"><span className="w-6 h-6 rounded-full bg-[#111827] text-white text-[11px] font-extrabold flex items-center justify-center">2</span><span className="font-extrabold text-xs uppercase tracking-wider">New status</span></div>
-                        <div><label className="ui-label" htmlFor="statusSelect">Milestone <span className="req">*</span></label>
-                            <select id="statusSelect" className="field" value={code} onChange={e => setCode(e.target.value)}>
-                                {statuses.length > 0 && <option value="">Choose milestone…</option>}
-                                {Object.entries(groups).map(([g, items]) => <optgroup key={g} label={g}>{items.map(s => <option key={s.code} value={s.code}>{s.label}</option>)}</optgroup>)}
-                            </select></div>
-                        {docketKey && batch.current.filter(b => !b.error).length > 1 && <label className="flex items-center gap-2 text-xs font-bold text-gray-600">
-                            <input type="checkbox" id="perAwbDocket" checked={perAwb} onChange={e => setPerAwb(e.target.checked)} />Different docket for each shipment (enter them in the list)</label>}
-                        <div id="extraFields" className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            {extras.map(x => {
-                                const props = { id: `x_${x.id}`, 'data-extra': x.id, className: 'field', value: extra[x.id] || '', onChange: (e: React.ChangeEvent<HTMLInputElement>) => setExtra(v => ({ ...v, [x.id]: e.target.value })) };
-                                return (
-                                    <div key={x.id}><label className="ui-label" htmlFor={`x_${x.id}`}>{x.label} <span className="req">*</span></label>
-                                        {x.kind === 'docket' ? <ScanInput mode="fill" inputProps={{ ...props, 'aria-label': 'agent docket number', autoComplete: 'off', placeholder: 'Scan or type' }} />
-                                            : x.kind === 'agent' ? <input {...props} list="carrierList" autoComplete="off" placeholder="Pick or type the agent" />
-                                                : <input {...props} />}
-                                    </div>
-                                );
-                            })}
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div><label className="ui-label" htmlFor="eventAt">Date &amp; time</label><input id="eventAt" type="datetime-local" className="field" value={eventAt} onChange={e => setEventAt(e.target.value)} /></div>
-                            <div><label className="ui-label" htmlFor="location">Location</label><input id="location" className="field" placeholder="Defaults to your branch" value={locationV} onChange={e => setLocationV(e.target.value)} /></div>
-                        </div>
-                        <div><label className="ui-label" htmlFor="remark">Note <span id="remarkReq" className={`req${req.includes('remark') ? '' : ' hidden'}`}>*</span></label><input id="remark" className="field" placeholder="Optional note shown on the timeline" value={remark} onChange={e => setRemark(e.target.value)} /></div>
-                        <button id="updateBtn" type="button" disabled={busy || !ok.length || !code} className="btn btn-coral !py-4 !text-sm mt-auto" onClick={update}>{busy ? 'Updating…' : `Update ${ok.length} shipment${ok.length === 1 ? '' : 's'}`}</button>
-                        <p className="text-[10px] text-gray-400 leading-relaxed">Statuses only move forward. Managers can move one back. Exceptions (hold, failed delivery…) need a remark.</p>
+                        {statusFields}
                     </div>
-                </section>
+                </section>)}
 
                 {/* Session log */}
                 <section className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 mt-5">
@@ -220,6 +293,19 @@ export function StatusUpdate() {
                         )) : <li className="text-xs text-gray-400">Nothing yet.</li>}
                     </ul>
                 </section>
+                {phone && (
+                    <div className="fixed inset-x-0 z-40 px-4 pt-3 pb-3 bg-white/95 backdrop-blur border-t border-gray-100 shadow-[0_-12px_30px_-16px_rgba(0,0,0,0.2)]"
+                        style={{ bottom: 'calc(4rem + env(safe-area-inset-bottom, 0px))' }} data-step-bar>
+                        <div className="flex items-center gap-3 max-w-lg mx-auto">
+                            <div className="min-w-0 flex-1">
+                                <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">{`${ok.length} shipment${ok.length === 1 ? '' : 's'}`}</p>
+                                <p className="text-sm font-extrabold text-gray-900 truncate leading-normal">{st ? st.label : 'No status chosen'}</p>
+                            </div>
+                            {code
+                                ? <button type="button" className="btn btn-coral !px-6 flex-shrink-0" disabled={busy || !ok.length} onClick={update}>{busy ? 'Updating…' : `Update ${ok.length || ''}`.trim()}</button>
+                                : <button type="button" className="btn btn-dark !px-6 flex-shrink-0" onClick={pickStatus}>Choose status</button>}
+                        </div>
+                    </div>)}
             </div>
         </AppFrame>
     );

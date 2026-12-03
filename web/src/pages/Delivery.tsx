@@ -317,7 +317,7 @@ export function Delivery() {
 
                 <section data-panel="ready" className={`${tab === 'ready' ? '' : 'hidden '}space-y-4`}>
                     <form id="pickForm" className="flex flex-col sm:flex-row gap-2" onSubmit={submitPick}>
-                        <ScanInput ref={pick} mode="submit" continuous inputProps={{ id: 'pickInput', className: 'field scan', placeholder: 'Scan AWB to select it, or search name / city', autoComplete: 'off', 'aria-label': 'Scan or search', onInput: (e) => setQ((e.target as HTMLInputElement).value) }} />
+                        <ScanInput ref={pick} mode="submit" continuous inputProps={{ id: 'pickInput', className: 'field scan', placeholder: 'Scan AWB, or search name', autoComplete: 'off', 'aria-label': 'Scan or search', onInput: (e) => setQ((e.target as HTMLInputElement).value) }} />
                         <button className="btn btn-dark">Select</button>
                     </form>
                     <div className="bg-white rounded-[1.5rem] border border-gray-100 overflow-hidden">

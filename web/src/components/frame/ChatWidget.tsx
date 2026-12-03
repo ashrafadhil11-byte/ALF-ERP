@@ -3,6 +3,7 @@
 // A new message while you are not reading it → a chime, a short preview above the button, and — when the tab is
 // in the background — a system notification (if allowed). Click either to open that chat.
 // On the Messages page the button is hidden, but the alerts still work when that tab is in the background.
+// Phones: no round button; the Chat tab in the bottom bar (BottomNav) opens it and shows the same badge.
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -19,6 +20,9 @@ export function ChatWidget() {
     const qc = useQueryClient();
     const [open, setOpen] = useState(false);
     useEffect(() => { const c = () => setOpen(false); window.addEventListener('alf:chat-close', c); return () => window.removeEventListener('alf:chat-close', c); }, []);   // a guide starting
+    // phones: the Chat tab in the bottom bar opens / closes it (the round button is hidden there)
+    useEffect(() => { const t = () => setOpen(o => { if (!o) setPeek(null); return !o; }); window.addEventListener('alf:chat-toggle', t); return () => window.removeEventListener('alf:chat-toggle', t); }, []);
+    useEffect(() => { document.body.toggleAttribute('data-chat-open', open); }, [open]);
     const [key, setKey] = useState(0);                 // re-mounts the panel to jump straight into a chat
     const [peek, setPeek] = useState<{ id: number; who: string; text: string } | null>(null);
     const [sound, setSoundState] = useState(soundOn);
@@ -79,14 +83,14 @@ export function ChatWidget() {
 
     return <>
         {peek && !open && <button type="button" id="chatPeek" onClick={() => openChat(peek.id)}
-            className="chat-peek fixed z-[71] right-4 lg:right-6 bottom-[9.5rem] lg:bottom-[5.5rem] w-[min(320px,calc(100vw-2rem))] text-left bg-white rounded-[1.25rem] border border-gray-100 shadow-[0_20px_50px_-12px_rgba(17,24,39,.35)] p-3.5 flex gap-3 items-start">
+            className="chat-peek fixed z-[71] right-4 lg:right-6 bottom-[5rem] lg:bottom-[5.5rem] w-[min(320px,calc(100vw-2rem))] text-left bg-white rounded-[1.25rem] border border-gray-100 shadow-[0_20px_50px_-12px_rgba(17,24,39,.35)] p-3.5 flex gap-3 items-start">
             <span className="w-9 h-9 rounded-full bg-[#FFF5F3] text-[#E86D58] flex items-center justify-center flex-shrink-0"><Icon name="message" cls="w-4 h-4" /></span>
             <span className="min-w-0"><b className="block text-xs truncate">{peek.who}</b><span className="block text-xs text-gray-500 line-clamp-2">{peek.text}</span></span>
         </button>}
 
         <div id="chatPopup" role="dialog" aria-label="Messages" aria-hidden={!open}
             className={`chat-popup fixed z-[72] bg-white border border-gray-100 shadow-[0_30px_80px_-20px_rgba(17,24,39,.45)] overflow-hidden flex flex-col
-                inset-x-2 top-2 bottom-[9.5rem] rounded-[1.75rem] sm:inset-x-auto sm:top-auto sm:right-6 sm:bottom-24 sm:w-[400px] sm:h-[min(620px,calc(100dvh-8rem))]
+                inset-x-2 top-2 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] rounded-[1.75rem] sm:inset-x-auto sm:top-auto sm:right-6 sm:bottom-24 sm:w-[400px] sm:h-[min(620px,calc(100dvh-8rem))]
                 ${open ? 'open' : ''}`}>
             {open && perm === 'default' && <div id="alertAsk" className="flex items-center gap-2 bg-[#111827] text-white px-4 py-2.5 text-[11px]">
                 <Icon name="bell" cls="w-4 h-4 text-[#E86D58] flex-shrink-0" /><span className="flex-1">Get a pop-up when a message comes in, even in another tab.</span>

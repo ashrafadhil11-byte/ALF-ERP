@@ -504,7 +504,7 @@ export function Consolidation() {
                                 <span id="obCount" className="pill-tag pill-dark">{`${batch.size} selected`}</span>
                             </div>
                             <form id="obScan" className="flex flex-col sm:flex-row gap-2" onSubmit={obScan}>
-                                <ScanInput ref={obInput} mode="submit" continuous inputProps={{ id: 'obInput', className: 'field scan', placeholder: 'Scan or type AWB, press Enter', autoComplete: 'off', 'aria-label': 'AWB' }} />
+                                <ScanInput ref={obInput} mode="submit" continuous inputProps={{ id: 'obInput', className: 'field scan', placeholder: 'Scan or type AWB', autoComplete: 'off', 'aria-label': 'AWB', enterKeyHint: 'go' }} />
                                 <button className="btn btn-dark">Add</button>
                             </form>
                             <div className="bg-white rounded-[1.5rem] border border-gray-100 overflow-hidden">
