@@ -7,6 +7,7 @@ import { Icon } from './Icon';
 import { toast } from '../lib/toast';
 import { whatsapp } from '../lib/whatsapp';
 import { cashReport, cashReportHtml } from '../lib/cashReport';
+import { usePhone } from '../lib/usePhone';
 
 const THREE = ['OMR', 'BHD', 'KWD', 'JOD', 'TND', 'LYD', 'IQD'];
 const money = (cur: string | undefined | null, v: unknown) => `${cur ? cur + ' ' : ''}${(Number(v) || 0).toLocaleString('en', { minimumFractionDigits: THREE.includes(cur || '') ? 3 : 2, maximumFractionDigits: THREE.includes(cur || '') ? 3 : 2 })}`;
@@ -54,6 +55,72 @@ export function CashDay({ c, date, done, split, onClose, onReport }: { c: any; d
             <tbody className="divide-y divide-gray-100">{rows.length ? rows : <EmptyRow cols={h.length} title={empty} />}</tbody></table></div>);
     const savedDen = Object.entries(done?.denominations || {}).sort((a, z) => +z[0] - +a[0]);
     const splitCols: [string, string][] = split ? [['Cargo', 'right'], ['Packing', 'right']] : [];
+    const phone = usePhone();
+    const submit = (e: React.FormEvent) => { e.preventDefault(); onClose(cur, shown, note, usingDen ? Object.fromEntries(notes.filter(v => n(v) > 0).map(v => [String(v), n(v)])) : null); };
+
+    // Phones: what should be in the drawer first, then the count and the close button, then the day's list.
+    if (phone) {
+        const notInDrawer = (+r.card?.amount || 0) + (+r.bank?.amount || 0);
+        const stat = (label: string, v: unknown, tone = 'text-white') => <div className="min-w-0 rounded-2xl bg-white/[0.07] border border-white/10 px-2.5 py-2.5">
+            <span className={`block text-[14px] font-extrabold leading-none tabular-nums truncate ${tone}`}>{fmt(cur, v)}</span>
+            <span className="block text-[10px] font-bold text-white/55 mt-1.5 truncate">{label}</span></div>;
+        const list = (title: string, items: any[], line: (x: any) => [ReactNode, string, unknown, string, string?], tone: string, empty: string) => <div>
+            <h3 className="px-1 mb-2 text-[13px] font-extrabold text-gray-900">{`${title} · ${items.length}`}</h3>
+            {items.length ? <ul className="bg-white rounded-[1.5rem] border border-gray-100 divide-y divide-gray-100 overflow-hidden">{items.map((x, i) => {
+                const [main, sub, amount, right, dim] = line(x);
+                return <li key={i} className={`flex items-center gap-3 px-4 py-3 ${dim || ''}`}>
+                    <div className="min-w-0 flex-1"><p className="text-[12px] font-extrabold text-gray-900 truncate">{main}</p><p className="text-[10px] text-gray-400 truncate">{sub}</p></div>
+                    <div className="text-right flex-shrink-0 max-w-[45%]"><p className={`money text-[13px] font-extrabold ${+(amount as number) < 0 ? 'text-[#D55C48]' : tone}`}>{fmt(cur, amount)}</p><p className="text-[10px] text-gray-400 truncate">{right}</p></div>
+                </li>;
+            })}</ul> : <p className="rounded-[1.5rem] border-2 border-dashed border-gray-200 p-4 text-center text-xs text-gray-400">{empty}</p>}
+        </div>;
+        return <section className="flex flex-col gap-4" data-close={cur}>
+            <div className="relative overflow-hidden rounded-[2rem] bg-[#111827] text-white p-5 shadow-[0_24px_50px_-20px_rgba(17,24,39,0.6)]" data-drawer>
+                <span className="absolute -right-16 -top-20 w-56 h-56 rounded-full bg-[#E86D58]/30 blur-3xl" aria-hidden="true"></span>
+                <span className="absolute -left-10 -bottom-24 w-48 h-48 rounded-full bg-emerald-500/20 blur-3xl" aria-hidden="true"></span>
+                <div className="relative">
+                    <div className="flex items-center justify-between gap-2"><span className="text-[11px] font-bold text-white/60">{day(date)}</span><span className="rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-extrabold">{cur}</span></div>
+                    <p className="text-[11px] font-bold text-white/60 mt-3">Should be in the drawer</p>
+                    <p className="text-[30px] font-extrabold tracking-tight leading-tight tabular-nums break-all">{money(cur, b.expected)}</p>
+                    <div className="grid grid-cols-3 gap-2 mt-3">
+                        {stat(b.last_closed ? 'Opening' : 'Opening', b.opening)}
+                        {stat('Cash in', (+r.cash?.amount || 0) + (+b.other_in_total || 0), 'text-emerald-300')}
+                        {stat('Paid out', b.cash_out_total, 'text-[#FF9C8A]')}
+                    </div>
+                    {split && +r.cash?.amount > 0 && <p className="text-[10px] text-white/55 mt-2.5">{`Cash in · cargo ${fmt(cur, r.cash?.cargo)} · packing ${fmt(cur, r.cash?.materials)}`}</p>}
+                    {notInDrawer > 0 && <p className="text-[10px] text-white/55 mt-1">{`Card & bank (not in the drawer) ${fmt(cur, notInDrawer)}`}</p>}
+                </div>
+            </div>
+
+            {done ? <div className="bg-white border border-gray-100 rounded-[1.75rem] p-4 text-xs space-y-1.5 shadow-[0_10px_30px_-18px_rgba(17,24,39,0.35)]">
+                <span className={`pill-tag ${+done.difference === 0 ? 'pill-green' : 'pill-amber'}`}>{`Closed by ${done.closed_by_name || ''}`}</span>
+                {row('Counted', done.counted)}
+                <div className="flex justify-between"><span className="text-gray-500">Difference</span><span className={`money font-extrabold ${+done.difference ? 'text-[#D55C48]' : 'text-emerald-600'}`}>{fmt(cur, done.difference)}</span></div>
+                {savedDen.length > 0 && <div className="border-t border-gray-100 pt-1.5">{savedDen.map(([v, k]) => <div key={v} className="flex justify-between text-[11px] text-gray-500"><span>{`${v} × ${k}`}</span><span className="money">{fmt(cur, +v * +(k as number))}</span></div>)}</div>}
+                {done.notes && <p className="text-gray-500">{done.notes}</p>}
+                <button type="button" className="btn btn-dark w-full !mt-3" onClick={onReport}><Icon name="clipboard" />Print / send report</button>
+            </div>
+            : <form className="bg-white border border-gray-100 rounded-[1.75rem] p-4 space-y-3 shadow-[0_10px_30px_-18px_rgba(17,24,39,0.35)]" onSubmit={submit}>
+                <p className="text-[15px] font-extrabold text-gray-900">Count the drawer</p>
+                {notes.length > 0 && <div className="flex flex-col gap-2" data-den>{notes.map(v => <div key={v} className="flex items-center gap-2">
+                    <span className="w-16 h-11 rounded-xl bg-[#F4F4F6] flex items-center justify-center text-xs font-extrabold money flex-shrink-0">{String(v)}</span>
+                    <span className="text-gray-300 text-xs">×</span>
+                    <input type="number" min="0" step="1" inputMode="numeric" className="field !h-11 !py-1 flex-1 min-w-0 text-center font-extrabold" placeholder="0" aria-label={`${v} count`} value={count[String(v)] || ''} onChange={e => setCount({ ...count, [String(v)]: e.target.value })} />
+                    <span className="money text-xs font-bold text-gray-600 w-[4.5rem] text-right flex-shrink-0">{fmt(cur, v * n(v))}</span></div>)}</div>}
+                <div><label className="ui-label" htmlFor={`counted-${cur}`}>{usingDen ? 'Counted (from the notes and coins)' : 'Counted cash'}</label>
+                    <input id={`counted-${cur}`} name="counted" type="number" step="0.001" min="0" inputMode="decimal" className="field !h-12 text-lg font-extrabold" placeholder="0.000" required aria-label="Counted cash" readOnly={usingDen} value={shown} onChange={e => setCounted(e.target.value)} /></div>
+                {diff !== null && <p className={`rounded-2xl px-4 py-3 text-sm font-extrabold ${diff ? 'bg-[#FFF5F3] text-[#D55C48]' : 'bg-emerald-50 text-emerald-600'}`} data-diff>{diff ? `${diff > 0 ? 'Over' : 'Short'} by ${money(cur, Math.abs(diff))}` : 'Matches the drawer'}</p>}
+                <input name="notes" className="field" placeholder="Note (optional)" aria-label="Note" value={note} onChange={e => setNote(e.target.value)} />
+                <button className="btn btn-coral w-full !py-4 !text-sm"><Icon name="check" />{`Close ${cur} for ${day(date)}`}</button>
+                <p className="text-[10px] text-gray-400 text-center">After closing you can print the report or send it on WhatsApp.</p>
+            </form>}
+
+            {list('Receipts', b.receipts || [], x => [x.customer || '—', [hhmm(x.at), x.ref, x.branch, x.by && `by ${x.by}`].filter(Boolean).join(' · '), x.amount, [METHOD_LABEL[x.method] || x.method, x.bank].filter(Boolean).join(' · '), x.method === 'cash' ? '' : 'opacity-60'], 'text-gray-900', 'No receipts this day.')}
+            {list('Cash paid out', b.cash_out || [], x => [x.label + (x.detail ? ` · ${x.detail}` : ''), [hhmm(x.at), x.ref, x.by && `by ${x.by}`].filter(Boolean).join(' · '), x.amount, ''], 'text-[#D55C48]', 'No cash paid out this day.')}
+            {(b.other_in || []).length > 0 && list('Other cash in', b.other_in, x => [x.label + (x.detail ? ` · ${x.detail}` : ''), hhmm(x.at), x.amount, ''], 'text-emerald-600', '')}
+        </section>;
+    }
+
     return <section className="bg-[#F8F8FA] rounded-[2rem] p-5 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_340px] gap-5" data-close={cur}>
         <div className="min-w-0">
             <div className="flex items-center gap-2"><span className="pill-tag pill-dark">{cur}</span><span className="text-sm font-extrabold">{`Daybook · ${day(date)}`}</span></div>
@@ -100,7 +167,7 @@ export function CashDay({ c, date, done, split, onClose, onReport }: { c: any; d
                 {done.notes && <p className="text-gray-500">{done.notes}</p>}
                 <button type="button" className="btn btn-light w-full !mt-3" onClick={onReport}><Icon name="clipboard" />Print / send report</button>
             </div>
-            : <form className="bg-white rounded-2xl p-4 space-y-3" onSubmit={e => { e.preventDefault(); onClose(cur, shown, note, usingDen ? Object.fromEntries(notes.filter(v => n(v) > 0).map(v => [String(v), n(v)])) : null); }}>
+            : <form className="bg-white rounded-2xl p-4 space-y-3" onSubmit={submit}>
                 {notes.length > 0 && <><p className="sd-label">Notes and coins</p>
                     <div className="grid grid-cols-[auto_1fr_auto] gap-x-2 gap-y-1.5 items-center text-xs">{notes.map(v => <Fragment key={v}>
                         <span className="font-bold money w-14">{String(v)}</span>

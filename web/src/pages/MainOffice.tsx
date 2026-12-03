@@ -9,6 +9,7 @@
 //   Cash closing  the daily count of Main Office Cash
 // Data: /api/main-office with the unlock token in the x-office-token header.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { PinInput } from '../components/fields/PinInput';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Modal, useDismiss } from '../components/Modal';
 import { Icon } from '../components/Icon';
@@ -138,6 +139,11 @@ export function MainOffice() {
             if ((e as ApiError).status !== 423) { setPaneErr((e as Error).message); setView(v => ({ tab: t, d: null, n: (v?.n || 0) + 1 })); }
         }
     }
+    // phones: the tab row scrolls sideways; keep the chosen tab in view (only when it changes)
+    useEffect(() => {
+        const row = document.querySelector<HTMLElement>('[data-mo-tabs]'), btn = row?.querySelector<HTMLElement>(`[data-tab="${tab}"]`);
+        if (row && btn && row.scrollWidth > row.clientWidth) row.scrollTo({ left: row.scrollLeft + btn.getBoundingClientRect().left - row.getBoundingClientRect().left - (row.clientWidth - btn.offsetWidth) / 2, behavior: 'smooth' });
+    }, [tab, phase]);
     const pick = (t: Tab) => { tabRef.current = t; setTab(t); history.replaceState(null, '', `?tab=${t}`); show(t); };
 
     // ---------- popups ----------
@@ -491,9 +497,10 @@ export function MainOffice() {
                         : status?.locked_until ? `Too many wrong PINs — try again after ${new Date(status.locked_until).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.`
                             : 'Enter your PIN. It stays unlocked for 30 minutes in this tab.';
     const working = phase === 'work', changingFromWork = phase === 'gate' && mode === 'change';
+    const PIN_CAPTION: Record<string, string> = { cur: 'Current PIN', pin: mode === 'enter' ? '' : 'New PIN', pin2: 'Type the new PIN again' };
     const pinField = (ref: React.Ref<HTMLInputElement> | null, id: string, k: 'cur' | 'pin' | 'pin2', placeholder: string, label: string, hidden: boolean) => (
-        <input id={id} ref={ref} className={`field pin-box${hidden ? ' hidden' : ''}`} type="password" inputMode="numeric" pattern="\d*" maxLength={6} placeholder={placeholder} aria-label={label} autoComplete="off"
-            value={pins[k]} onChange={e => setPins({ ...pins, [k]: e.target.value })} />
+        <PinInput key={id} id={id} ref={ref} label={label} placeholder={placeholder} hidden={hidden} caption={PIN_CAPTION[k] || undefined}
+            value={pins[k]} onChange={v => setPins(p => ({ ...p, [k]: v }))} />
     );
     const RENDER: Record<Tab, (d: any) => ReactNode> = { overview: Overview, approvals: Approvals, payments: Payments, expenses: Expenses, transfers: Transfers, accounts: Accounts, cash: Cash };
     const pane = !view ? null : paneErr ? <p className="text-center text-gray-400 p-10">{paneErr}</p> : view.d ? RENDER[view.tab](view.d) : null;
@@ -530,8 +537,8 @@ export function MainOffice() {
                 </div>
 
                 <div id="work" className={working ? '' : 'hidden'}>
-                    <div className="flex flex-wrap gap-1 bg-[#F8F8FA] p-1 rounded-full self-start w-fit mb-5" role="tablist">
-                        {TABS.map(([k, l]) => <button key={k} type="button" className="opt px-4 py-2 rounded-full text-[11px] font-extrabold" data-tab={k} aria-pressed={tab === k} onClick={() => pick(k)}>{k === 'approvals' && pending ? `${l} · ${pending}` : l}</button>)}
+                    <div className="flex flex-wrap max-lg:flex-nowrap max-lg:overflow-x-auto max-lg:[scrollbar-width:none] max-lg:-mx-4 max-lg:px-4 max-lg:w-auto max-lg:bg-transparent max-lg:p-0 max-lg:gap-1.5 gap-1 bg-[#F8F8FA] p-1 rounded-full self-start w-fit mb-5" role="tablist" data-mo-tabs>
+                        {TABS.map(([k, l]) => <button key={k} type="button" className="opt px-4 py-2 rounded-full text-[11px] font-extrabold whitespace-nowrap flex-shrink-0 max-lg:bg-[#F8F8FA]" data-tab={k} aria-pressed={tab === k} onClick={() => pick(k)}>{k === 'approvals' && pending ? `${l} · ${pending}` : l}</button>)}
                     </div>
                     <div key={view?.n || 0} className="ui-fade">{pane}</div>
                 </div>

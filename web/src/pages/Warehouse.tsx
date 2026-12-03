@@ -2,6 +2,7 @@
 // then Requests (send / reject branch requests), Stock (prices, reorder levels, counts, new items) and Purchases.
 // Data: /api/warehouse with the unlock token in the x-warehouse-token header.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { PinInput } from '../components/fields/PinInput';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Modal, useDismiss } from '../components/Modal';
 import { Icon } from '../components/Icon';
@@ -468,9 +469,10 @@ export function Warehouse() {
 
     const pane = !view ? null : paneErr ? <p className="text-center text-gray-400 p-10">{paneErr}</p>
         : view.tab === 'requests' ? Requests(view.d) : view.tab === 'cargo' ? Cargo(view.d) : view.tab === 'stock' ? Stock(view.d) : Purchases(view.d);
+    const PIN_CAPTION: Record<string, string> = { cur: 'Current PIN', pin: mode === 'enter' ? '' : 'New PIN', pin2: 'Type the new PIN again' };
     const pinField = (ref: React.Ref<HTMLInputElement> | null, id: string, k: 'cur' | 'pin' | 'pin2', placeholder: string, label: string, hidden: boolean) => (
-        <input id={id} ref={ref} className={`field pin-box${hidden ? ' hidden' : ''}`} type="password" inputMode="numeric" pattern="\d*" maxLength={6} placeholder={placeholder} aria-label={label} autoComplete="off"
-            value={pins[k]} onChange={e => setPins({ ...pins, [k]: e.target.value })} />
+        <PinInput key={id} id={id} ref={ref} label={label} placeholder={placeholder} hidden={hidden} caption={PIN_CAPTION[k] || undefined}
+            value={pins[k]} onChange={v => setPins(p => ({ ...p, [k]: v }))} />
     );
 
     return (
