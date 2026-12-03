@@ -2,13 +2,14 @@
 import type { PageFile } from '../../lib/pages';
 import { PageLink } from '../PageLink';
 import { Svg } from '../Icon';
+import { openBook } from '../BookChoice';
 
-type It = { page?: PageFile; label: string; d: string; primary?: boolean; menu?: boolean };
+type It = { page?: PageFile; label: string; d: string; primary?: boolean; menu?: boolean; book?: boolean };
 const ITEMS: It[] = [
     { page: 'super-dashboard.html', label: 'Home', d: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>' },
     { page: 'shipments.html', label: 'Shipments', d: '<path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><path d="M3.3 7L12 12l8.7-5M12 22V12"/>' },
     { page: 'status-update.html', label: 'Scan', d: '<path d="M3 7V5a2 2 0 012-2h2M17 3h2a2 2 0 012 2v2M21 17v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 01-2-2v-2M7 12h10"/>', primary: true },
-    { page: 'booking.html', label: 'Book', d: '<path d="M12 5v14M5 12h14"/>' },
+    { page: 'booking.html', label: 'Book', d: '<path d="M12 5v14M5 12h14"/>', book: true },
     { label: 'Menu', d: '<path d="M3 6h18M3 12h18M3 18h18"/>', menu: true }
 ];
 
@@ -30,8 +31,8 @@ export function BottomNav({ current, onMenu }: { current: PageFile | undefined; 
                         );
                     }
                     const cls = `flex flex-col items-center justify-center gap-1 h-full text-[10px] font-extrabold ${active ? 'text-coral-500' : 'text-gray-500'}`;
-                    return it.menu
-                        ? <button key={it.label} type="button" onClick={onMenu} className={cls}>{ic(it.d)}{it.label}</button>
+                    return it.menu || it.book
+                        ? <button key={it.label} type="button" onClick={it.book ? openBook : onMenu} className={cls} aria-current={active ? 'page' : undefined}>{ic(it.d)}{it.label}</button>
                         : <PageLink key={it.label} page={it.page!} className={cls} aria-current={active ? 'page' : undefined}>{ic(it.d)}{it.label}</PageLink>;
                 })}
             </div>

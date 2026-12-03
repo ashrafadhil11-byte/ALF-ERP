@@ -8,6 +8,7 @@ import { PageLink } from './PageLink';
 import { openPayment } from './PaymentDialog';
 import { openShipment } from './ShipmentDrawer';
 import { openHelp } from './Guide';
+import { openBook } from './BookChoice';
 import { type PageFile } from '../lib/pages';
 import { session } from '../lib/session';
 import type { IconName } from '../lib/icons';
@@ -71,7 +72,8 @@ export function QuickMenu({ open, onClose }: { open: boolean; onClose: () => voi
             <p className="sd-label mb-1.5 px-1">{name}</p>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {tiles.filter(t => t.group === g).map(t => t.page
-                    ? <PageLink key={t.id} page={t.page} search={t.search || ''} className={cls} data-quick={t.id} onClick={onClose}>{inner(t)}</PageLink>
+                    ? <PageLink key={t.id} page={t.page} search={t.search || ''} className={cls} data-quick={t.id}
+                        onClick={t.id === 'book' ? (e => { e.preventDefault(); onClose(); openBook(); }) : onClose}>{inner(t)}</PageLink>
                     : t.farah ? <PageLink key={t.id} page="messages.html" search="?farah=1" className={cls} data-quick={t.id} onClick={onClose}>{inner(t)}</PageLink>
                         : <button key={t.id} type="button" className={cls} data-quick={t.id} onClick={() => pick(t)}>{inner(t)}</button>)}
             </div></div>)}

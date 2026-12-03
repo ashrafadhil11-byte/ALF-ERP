@@ -8,6 +8,7 @@ import { session } from '../../lib/session';
 import type { PageFile } from '../../lib/pages';
 import { PageLink } from '../PageLink';
 import { NavIcon } from '../Icon';
+import { openBook } from '../BookChoice';
 
 type Item = [label: string, page: PageFile, icon: NavIconName, show: boolean, hint?: string, search?: string];
 type Group = { id: string; label?: string; items: Item[]; folded?: boolean };
@@ -97,6 +98,8 @@ export function Sidebar({ current }: { current: PageFile | undefined }) {
         const on = current === page && (!search || (new URLSearchParams(loc.search).get('tab') === 'cargo') === search.includes('cargo'));
         return (
             <PageLink key={page + (search || '')} page={page} search={search || ''} aria-current={on ? 'page' : undefined} title={hint ? `${label} — ${hint}` : label}
+                // Book a shipment: ask first — a new booking, or an order from Al-Farha Online
+                onClick={page === 'booking.html' ? (e => { e.preventDefault(); openBook(); }) : undefined}
                 className={`nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[13px] transition-colors ${on ? 'bg-[#111827] text-white font-semibold shadow-sm' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50 font-medium'}`}>
                 {navSvg(icon, on ? 'text-[#E86D58]' : '')}
                 <span className="truncate">{label}</span>

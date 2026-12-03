@@ -3,7 +3,7 @@
 // and the shipment card drawer (details, tracking timeline, delivery & POD).
 // Data: /api/bookings, /api/status, /api/branches, /api/delivery, /api/carrier-sync
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { openBook } from '../components/BookChoice';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Modal, useDismiss as useDismissSafe } from '../components/Modal';
 import { EmptyRow } from '../components/Empty';
@@ -21,7 +21,6 @@ import { api } from '../lib/api';
 import { useLive } from '../lib/live';
 import { confirm } from '../lib/dialogs';
 import { clean } from '../lib/format';
-import { hrefFor } from '../lib/pages';
 import { session } from '../lib/session';
 import { beep, toast } from '../lib/toast';
 import { whatsapp as openWhatsapp } from '../lib/whatsapp';
@@ -52,7 +51,6 @@ function parseCsv(text: string) { // handles quoted fields, commas and new lines
 const statusPill = (b: any) => <span className={`pill-tag ${b.current_status_code === 'CANCELLED' ? 'pill-gray' : b.current_stage >= 8 ? 'pill-green' : 'pill-coral'}`}>{b.current_status || 'New'}</span>;
 
 export function Shipments() {
-    const navigate = useNavigate();
     const isAdmin = session.isAdmin();
     const canDelete = ['super_admin', 'head_office', 'branch_manager'].includes(session.role());
     const [intake, setIntake] = useState('drop_off');
@@ -67,7 +65,6 @@ export function Shipments() {
     const [search, setSearch] = useState(''), [statusF, setStatusF] = useState(''), [branchF, setBranchF] = useState('');
     const filters = useRef({ search, statusF, branchF }); filters.current = { search, statusF, branchF };
     const scanInput = useRef<HTMLInputElement>(null);
-    const go = (file: 'booking.html') => { const t = hrefFor(file); if ('to' in t) navigate(t.to); else location.href = t.href; };
 
     useLive(() => loadList());   // reload when data changes (here, by Farah, another tab) — lib/live.ts
     async function loadList() {
@@ -198,17 +195,28 @@ export function Shipments() {
     };
 
     // ---------- quick scan → review ----------
-    const scanSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-        const no = clean(scanInput.current!.value);
-        if (!no) return;
-        if (isAdmin && !workBranch()) return toast(false, 'Choose the branch (top right) first.');
-        scanInput.current!.value = '';
+    // an order waiting for the admin to pick the branch: fetched as soon as one is chosen
+    const waitingOrder = useRef<{ no: string; mode: string } | null>(null);
+    const reviewOrder = async (no: string, mode = intake) => {
+        if (isAdmin && !workBranch()) {
+            if (scanInput.current) scanInput.current.value = no;
+            waitingOrder.current = { no, mode };
+            const pick = document.getElementById('workBranch');
+            pick?.scrollIntoView({ block: 'center', behavior: 'smooth' }); pick?.focus();
+            return toast(false, `Choose the branch for order ${no}. It opens for review right after.`);
+        }
+        waitingOrder.current = null;
+        if (scanInput.current) scanInput.current.value = '';
         try {
             const { row, exists } = await fetchPreview(no, workBranch());
             beep(true);
-            openForm('review', { row: { ...row, intake_mode: intake }, source: 'alfarhaonline', raw: row.raw, external_ref: row.external_ref, exists });
-        } catch (err) { toast(false, (err as Error).message); beep(false); scanInput.current!.focus(); }
+            openForm('review', { row: { ...row, intake_mode: mode }, source: 'alfarhaonline', raw: row.raw, external_ref: row.external_ref, exists });
+        } catch (err) { toast(false, (err as Error).message); beep(false); scanInput.current?.focus(); }
+    };
+    const scanSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        const no = clean(scanInput.current!.value);
+        if (no) reviewOrder(no);
     };
     const [bulkText, setBulkText] = useState('');
     const [bulkLog, setBulkLog] = useState<any[]>([]);
@@ -363,6 +371,14 @@ export function Shipments() {
             if (open) openDrawer(open);
             if (q.has('new')) openForm('new');
             scanInput.current?.focus();
+            // Book a shipment → From Al-Farha Online (components/BookChoice.tsx): fetch the order and open the review form
+            const order = clean(q.get('order') || '');
+            if (order) {
+                const mode = q.get('intake') === 'pickup' ? 'pickup' : 'drop_off';
+                setIntake(mode);
+                history.replaceState(history.state, '', location.pathname);
+                reviewOrder(order, mode);
+            }
         })();
         // eslint-disable-next-line
     }, []);
@@ -516,7 +532,12 @@ export function Shipments() {
                     </div>
                     <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2">
                         <select id="workBranch" className={`field pill col-span-2 sm:!w-auto !py-2.5${isAdmin && branches.length ? '' : ' hidden'}`} aria-label="Branch for new shipments" value={workBranchV}
-                            onChange={e => { setWorkBranchV(e.target.value); try { localStorage.setItem('alfarha_work_branch', e.target.value); } catch { /* ignore */ } }}>
+                            onChange={e => {
+                                setWorkBranchV(e.target.value); workBranchRef.current = e.target.value;
+                                try { localStorage.setItem('alfarha_work_branch', e.target.value); } catch { /* ignore */ }
+                                const w = waitingOrder.current;
+                                if (w && e.target.value) reviewOrder(w.no, w.mode);
+                            }}>
                             {isAdmin && branches.length > 0 && <><option value="">Branch for new shipments…</option>{branchOpts}</>}
                         </select>
                         <button id="syncBtn" type="button" className={`btn btn-light${session.role() !== 'staff' ? '' : ' hidden'}`} title="Pull latest tracking from SMSA, Aramex, DHL and 17Track" disabled={syncing} onClick={() => syncCarriers()}>
@@ -527,7 +548,7 @@ export function Shipments() {
                             <Icon name="upload" />
                             Upload CSV
                         </button>
-                        <button type="button" className="btn btn-coral col-span-2 sm:col-span-1" onClick={() => go('booking.html')}>
+                        <button type="button" className="btn btn-coral col-span-2 sm:col-span-1" onClick={() => openBook()}>
                             <Icon name="plus" />
                             New Shipment
                         </button>

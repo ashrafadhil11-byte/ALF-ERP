@@ -228,7 +228,7 @@ export function Dashboard() {
     // phones and tablets: the everyday jobs as tiles, no widgets (the bottom bar shows below 1024 px too)
     if (phone) return (
         <AppFrame mainClassName="flex-1 flex flex-col relative z-10">
-            <MobileHome access={{ role: dash?.me?.role || role, isCashier: session.isCashier(), isDriver: !!dash?.me?.is_driver }} />
+            <MobileHome access={{ role: dash?.me?.role || role, isCashier: session.isCashier(), isDriver: !!dash?.me?.is_driver }} dash={dash} />
         </AppFrame>
     );
 
