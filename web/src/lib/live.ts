@@ -16,7 +16,7 @@ function emit(c: Change) { listeners.forEach(fn => { try { fn(c); } catch { /* a
 /** saves that change nothing outside their own screen */
 export function quiet(path: string, body: unknown): boolean {
     const action = body && typeof body === 'object' ? (body as { action?: string }).action : undefined;
-    return /^\/api\/(chat|notifications|login|dashboard-layout)\b/.test(path) || (path.startsWith('/api/assistant') && action === 'reply');
+    return /^\/api\/(chat|notifications|login|dashboard-layout|scanner)\b/.test(path) || (path.startsWith('/api/assistant') && action === 'reply');
 }
 
 /** called by api() after a successful save */

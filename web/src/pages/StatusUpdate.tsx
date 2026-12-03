@@ -1,7 +1,7 @@
 // Scan & Update — same page as admin/status-update.html: scan AWBs into a batch, pick a milestone, update in one go.
 // Data: GET /api/status (milestones, saved agents) · GET /api/bookings?awb= · POST /api/status
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Icon } from '../components/Icon';
 import { PageLink } from '../components/PageLink';
@@ -143,6 +143,7 @@ export function StatusUpdate() {
                             <div className="flex items-center gap-2"><span className="w-6 h-6 rounded-full bg-[#111827] text-white text-[11px] font-extrabold flex items-center justify-center">1</span><span className="font-extrabold text-xs uppercase tracking-wider">Scan shipments</span></div>
                             <span id="batchCount" className="pill-tag pill-dark">{`${ok.length} in batch`}</span>
                         </div>
+                        <Link to="/phone-scan" className="sm:hidden flex items-center gap-2 rounded-2xl bg-white px-4 py-3 text-xs font-extrabold"><Icon name="barcode" /> Use this phone as the scanner for a computer<Icon name="arrowRight" cls="w-4 h-4 ml-auto" /></Link>
                         <form id="scanForm" className="flex flex-col sm:flex-row gap-2" onSubmit={(e) => { e.preventDefault(); const el = scan.current!; const v = el.value; el.value = ''; el.focus(); addAwb(v); }}>
                             <ScanInput ref={scan} mode="submit" continuous inputProps={{ id: 'scanInput', className: 'field scan', placeholder: 'Scan or type AWB, press Enter', autoComplete: 'off', 'aria-label': 'AWB' }} />
                             <button className="btn btn-dark">Add</button>

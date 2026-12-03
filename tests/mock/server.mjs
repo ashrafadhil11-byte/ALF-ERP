@@ -344,6 +344,33 @@ http.createServer((req, res) => {
       events: [['Delivered','Kannur',0],['Out for Delivery','Kannur',3],['At Destination Hub','Kochi',30],['Import Cleared','Kochi',50],['In Transit','Dubai',90],['Booked','Salalah',140]].map(([status,location,h])=>({ status, location, at: new Date(Date.now()-h*36e5).toISOString() })),
       review: { done: false, rating: null, can_review: Boolean(u.searchParams.get('r')) } });
   }
+  // phone scanner (api/_routes/scanner.js): pairs + relayed scans in memory
+  if (u.pathname === '/api/scanner') {
+    const S = globalThis.__scan ||= { pairs: [], scans: [], seq: 0 };
+    const pairOf = (id) => S.pairs.find(p => p.id === id && !p.closed);
+    if (req.method === 'GET') {
+      const v = u.searchParams.get('view');
+      if (v === 'waiting') return send({ items: S.pairs.filter(p => !p.closed && Date.now() - p.seen < 90e3).map(p => ({ id: p.id, label: p.label, branch_code: 'ALFSLL', created_at: p.created, joined: !!p.phone })) });
+      const p = pairOf(u.searchParams.get('id'));
+      if (!p) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'This scanner link has ended.' })); }
+      if (v === 'pull') { p.seen = Date.now(); const after = +u.searchParams.get('after') || 0; return send({ open: true, phone: !!p.phone, scans: S.scans.filter(x => x.pair === p.id && x.id > after && x.ok === null).map(x => ({ id: x.id, code: x.code })) }); }
+      const mine = S.scans.filter(x => x.pair === p.id);
+      return send({ open: Date.now() - p.seen < 90e3, label: p.label, count: mine.filter(x => x.ok).length, recent: mine.slice(-5).reverse().map(({ id, code, ok, msg }) => ({ id, code, ok, msg })) });
+    }
+    let b = ''; req.on('data', c => b += c); req.on('end', () => {
+      const j = JSON.parse(b || '{}');
+      if (j.action === 'open') { const p = { id: crypto.randomUUID(), label: j.label, created: new Date().toISOString(), seen: Date.now() }; S.pairs.push(p); return send({ id: p.id, label: p.label }); }
+      const p = pairOf(j.id);
+      if (!p) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'This scanner link has ended.' })); }
+      if (j.action === 'close') p.closed = true;
+      if (j.action === 'join') p.phone = true;
+      if (j.action === 'leave') p.phone = false;
+      if (j.action === 'scan') { const x = { id: ++S.seq, pair: p.id, code: String(j.code).trim(), ok: null, msg: null }; S.scans.push(x); return send({ scan_id: x.id }); }
+      if (j.action === 'answer') { const x = S.scans.find(y => y.id === +j.scan_id); if (x) { x.ok = j.ok; x.msg = j.msg; } }
+      send({ success: true });
+    });
+    return;
+  }
   if (u.pathname === '/api/notifications') {
     if (req.method === 'POST') return send({ success: true });
     const t = (m) => new Date(Date.now() - m * 6e4).toISOString();

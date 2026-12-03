@@ -28,6 +28,7 @@ import pickups from './_routes/pickups.js';
 import packing from './_routes/packing.js';
 import notifications from './_routes/notifications.js';
 import postalLookup from './_routes/postal-lookup.js';
+import scanner from './_routes/scanner.js';
 import profile from './_routes/profile.js';
 import status from './_routes/status.js';
 import summary from './_routes/summary.js';
@@ -61,6 +62,7 @@ const ROUTES = {
     login,
     'main-office': mainOffice,
     notifications,
+    scanner,
     pickups,
     packing,
     'postal-lookup': postalLookup,

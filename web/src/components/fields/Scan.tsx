@@ -6,6 +6,7 @@ import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, ty
 import { showDialog } from '../../lib/dialogs';
 import { beep } from '../../lib/toast';
 import { Icon } from '../Icon';
+import { PhoneScanButton } from './PhoneScan';
 
 type CameraOpts = { title?: string; continuous?: boolean; onScan: (code: string) => void };
 
@@ -87,22 +88,23 @@ export const ScanInput = forwardRef<HTMLInputElement, ScanProps>(function ScanIn
     useImperativeHandle(ref, () => input.current!);
     const { className = '', ...rest } = inputProps;
     const label = inputProps['aria-label'];
-    const open = () => camera({
-        title: label ? `Scan ${label}` : 'Scan barcode',
-        continuous,
-        onScan: (code) => {
-            const el = input.current!;
-            // set the value the way typing does, so React and the page see the change
-            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, code);
-            el.dispatchEvent(new Event('input', { bubbles: true }));
-            if (mode === 'fill') { beep(true); el.focus(); }
-            else if (typeof mode === 'function') mode(code);
-            else el.form?.requestSubmit();
-        }
-    });
+    // a code from the camera or the phone: put it in the box the way typing does, so React and the page see it
+    const put = (code: string) => {
+        const el = input.current;
+        if (!el) return;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, code);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        if (mode === 'fill') { beep(true); el.focus(); }
+        else if (typeof mode === 'function') mode(code);
+        else el.form?.requestSubmit();
+    };
+    const open = () => camera({ title: label ? `Scan ${label}` : 'Scan barcode', continuous, onScan: put });
+    // scan-after-scan boxes (loads, status update, warehouse receive) can also take codes from a phone
+    const phone = continuous && mode !== 'fill';
     return (
         <div className="relative flex-1 min-w-0">
-            <input {...rest} ref={input} className={`${className} !pr-14`} />
+            <input {...rest} ref={input} className={`${className} !pr-14 ${phone ? 'sm:!pr-[6.5rem]' : ''}`} />
+            {phone && <PhoneScanButton label={label || 'barcode'} onCode={put} />}
             <button type="button" onClick={open} aria-label="Scan with camera" title="Scan with camera"
                 className="absolute right-1.5 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-[#111827] text-white flex items-center justify-center hover:bg-[#E86D58] transition-colors">
                 <Icon name="camera" cls="w-[18px] h-[18px]" />
