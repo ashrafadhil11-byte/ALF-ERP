@@ -17,6 +17,7 @@ import { useLive } from '../lib/live';
 import { confirm } from '../lib/dialogs';
 import { markClean } from '../lib/guard';
 import { toast } from '../lib/toast';
+import { usePhone } from '../lib/usePhone';
 import './accounts.css';
 import { whatsapp } from '../lib/whatsapp';
 import { BankPickFor } from '../components/fields/BankPick';
@@ -135,6 +136,70 @@ function SaleLines({ d, sellable }: { d: any; sellable: any[] }) {
                 <input className="field" type="number" min="0" step="any" defaultValue="1" data-k="qty" aria-label="Qty" /><input className="field" type="number" min="0" step="0.001" defaultValue={sellable[0].sell_price} data-k="rate" aria-label="Price" />
                 <XBtn label="Remove" onClick={() => remove(k)} /></div>))}</div>
         <div className="flex justify-between items-center mt-2"><button type="button" className="btn btn-light btn-sm" onClick={() => push({})}><Icon name="plus" />Add item</button><span id="saTotal" className="text-sm font-extrabold">{total}</span></div>
+    </>;
+}
+
+// Phones: the counter sale as a small shop screen. Each item is a card — tap Add, then − / + (or type the
+// number); the price stays editable. Lines use the same data-sl / data-k fields as SaleLines, so saving is shared.
+function SaleLinesPhone({ d, sellable }: { d: any; sellable: any[] }) {
+    const [qty, setQty] = useState<Record<string, string>>({});
+    const [rate, setRate] = useState<Record<string, string>>({});
+    const rateOf = (p: any) => rate[p.id] ?? String(+p.sell_price);
+    const n = (p: any) => +(qty[p.id] || 0);
+    const setN = (p: any, v: number | string) => setQty(q => ({ ...q, [p.id]: String(Math.max(0, +v || 0) || (v === '' ? '' : 0)) }));
+    const total = sellable.reduce((t, p) => t + n(p) * (+rateOf(p) || 0), 0);
+    const count = sellable.reduce((t, p) => t + n(p), 0);
+    return <>
+        <div id="saLines" className="flex flex-col gap-2">{sellable.map(p => {
+            const on = qty[p.id] !== undefined && qty[p.id] !== '0';
+            return (
+                <div key={p.id} data-item={p.id} {...(on ? { 'data-sl': '' } : {})}
+                    className={`rounded-[1.25rem] p-3 border transition-colors ${on ? 'bg-[#FFF5F3] border-[#E86D58]/40' : 'bg-[#F8F8FA] border-transparent'}`}>
+                    <div className="flex items-center gap-3">
+                        <span className={`w-11 h-11 rounded-2xl flex items-center justify-center flex-shrink-0 ${on ? 'bg-[#E86D58] text-white' : 'bg-white text-[#E86D58]'}`}><Icon name="box" cls="w-5 h-5" /></span>
+                        <div className="min-w-0 flex-1">
+                            <p className="text-[13px] font-extrabold text-gray-900 leading-snug break-words">{p.name}</p>
+                            <p className="text-[11px] text-gray-500">{money(d.currency, rateOf(p))}{p.track_stock ? ` · ${+p.qty} ${p.unit} left` : ''}</p>
+                        </div>
+                        {on ? (
+                            <div className="flex items-center gap-1 bg-white rounded-full p-1 flex-shrink-0 shadow-sm">
+                                <button type="button" className="w-8 h-8 rounded-full bg-[#F4F4F6] text-lg font-extrabold leading-none" aria-label={`One less ${p.name}`} onClick={() => setN(p, n(p) - 1)}>−</button>
+                                <input data-k="qty" className="w-9 text-center text-sm font-extrabold bg-transparent outline-none tabular-nums" inputMode="decimal" aria-label={`How many ${p.name}`}
+                                    value={qty[p.id]} onChange={e => setQty(q => ({ ...q, [p.id]: e.target.value.replace(/[^\d.]/g, '') }))} onBlur={() => { if (!n(p)) setN(p, 0); }} />
+                                <button type="button" className="w-8 h-8 rounded-full bg-[#111827] text-white text-lg font-extrabold leading-none" aria-label={`One more ${p.name}`} onClick={() => setN(p, n(p) + 1)}>+</button>
+                            </div>
+                        ) : <button type="button" className="btn btn-dark btn-sm flex-shrink-0" data-add={p.id} onClick={() => setN(p, 1)}><Icon name="plus" />Add</button>}
+                    </div>
+                    {on && <div className="flex items-center justify-between gap-2 mt-2.5 pl-14">
+                        <input type="hidden" data-k="product_id" value={p.id} />
+                        <label className="flex items-center gap-2 text-[11px] font-bold text-gray-500">Price each
+                            <input data-k="rate" type="number" min="0" step="0.001" inputMode="decimal" className="field !h-9 !py-1 !px-3 !w-24 text-xs" aria-label={`Price of ${p.name}`}
+                                value={rateOf(p)} onChange={e => setRate(r => ({ ...r, [p.id]: e.target.value }))} /></label>
+                        <span className="text-xs font-extrabold text-gray-900 tabular-nums">{money(d.currency, n(p) * (+rateOf(p) || 0))}</span>
+                    </div>}
+                </div>);
+        })}</div>
+        <div className="mt-3 flex items-center justify-between gap-3 rounded-[1.25rem] bg-[#111827] text-white px-4 py-3">
+            <span className="text-xs font-bold text-white/70">{count ? `${count} item${count === 1 ? '' : 's'}` : 'Nothing added yet'}</span>
+            <span id="saTotal" className="text-lg font-extrabold tabular-nums">{`Total ${money(d.currency, total)}`}</span>
+        </div>
+    </>;
+}
+
+// Phones: payment as four big buttons. The real <select id> stays (hidden) so BankPickFor and saving read it as before.
+function PayChips({ id }: { id: string }) {
+    const [v, setV] = useState('cash');
+    const opts: [string, string][] = [['cash', 'Cash'], ['card', 'Card'], ['bank', 'Bank'], ['credit', 'Credit']];
+    const pick = (k: string) => {
+        setV(k);
+        const sel = document.getElementById(id) as HTMLSelectElement | null;
+        if (sel) { sel.value = k; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+    };
+    return <>
+        <select id={id} className="sr-only" tabIndex={-1} aria-hidden="true" value={v} onChange={e => setV(e.target.value)}>{opts.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+        <div className="grid grid-cols-4 gap-1.5 bg-[#F8F8FA] p-1.5 rounded-full" role="group" aria-label="Payment">
+            {opts.map(([k, l]) => <button key={k} type="button" className="opt py-2.5 rounded-full text-xs font-extrabold" data-pay={k} aria-pressed={v === k} onClick={() => pick(k)}>{l}</button>)}
+        </div>
     </>;
 }
 
@@ -257,6 +322,7 @@ export function Suppliers() {
 }
 
 function AccountsPage({ only }: { only?: string }) {
+    const phone = usePhone();
     const [ctx, setCtx] = useState<any>({ full: false, branches: [], my_branch: null, loaded: false });
     const ctxRef = useRef(ctx); ctxRef.current = ctx;
     const [tab, setTabS] = useState(() => only || new URLSearchParams(location.search).get('tab') || 'overview');
@@ -628,13 +694,20 @@ function AccountsPage({ only }: { only?: string }) {
         const d = await ensureMaterials();
         const sellable = d.products.filter((p: any) => p.active && +p.sell_price > 0);
         if (!sellable.length) return toast(false, 'Set a sell price on at least one packing material first.');
-        form('Counter sale', `Packing materials sold at ${curBranch()} (walk-in customers).`, <>
+        const customer = <>{field('saName', 'Customer', <input id="saName" className="field" placeholder="Walk-in" />)}{field('saPhone', 'Phone', <PhoneField ref={h => { phones.saPhone = h; }} country="OM" inputProps={{ id: 'saPhone', className: 'field', placeholder: 'Mobile number' }} />)}</>;
+        form('Counter sale', phone ? `Packing materials · ${curBranch()}` : `Packing materials sold at ${curBranch()} (walk-in customers).`, phone ? <>
+            <p className="sd-label mb-2">Tap what the customer is buying</p><SaleLinesPhone d={d} sellable={sellable} />
+            <p className="sd-label mt-5 mb-2">Payment</p><PayChips id="saPay" />
+            <div className="mt-3"><BankPickFor methodId="saPay" branch={curBranch} id="saBank" /></div>
+            <p className="sd-label mt-5 mb-2">Customer <span className="normal-case font-medium text-gray-400">(optional)</span></p>
+            <div className="grid grid-cols-1 gap-3">{customer}</div></> : <>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">{field('saName', 'Customer', <input id="saName" className="field" placeholder="Walk-in" />)}{field('saPhone', 'Phone', <PhoneField ref={h => { phones.saPhone = h; }} country="OM" inputProps={{ id: 'saPhone', className: 'field', placeholder: 'Mobile number' }} />)}
                 {field('saPay', 'Payment', <select id="saPay" className="field"><option value="cash">Cash</option><option value="card">Card</option><option value="bank">Bank</option><option value="credit">Credit</option></select>)}
                 <BankPickFor methodId="saPay" branch={curBranch} id="saBank" /></div>
             <p className="sd-label mt-5 mb-2">Items</p><SaleLines d={d} sellable={sellable} /></>,
         async () => {
-            const lines = [...document.querySelectorAll('#saLines [data-sl]')].map(x => ({ kind: 'material', product_id: (x.querySelector('[data-k=product_id]') as HTMLSelectElement).value, qty: (x.querySelector('[data-k=qty]') as HTMLInputElement).value, rate: (x.querySelector('[data-k=rate]') as HTMLInputElement).value }));
+            const lines = [...document.querySelectorAll('#saLines [data-sl]')].map(x => ({ kind: 'material', product_id: (x.querySelector('[data-k=product_id]') as HTMLSelectElement).value, qty: (x.querySelector('[data-k=qty]') as HTMLInputElement).value, rate: (x.querySelector('[data-k=rate]') as HTMLInputElement).value })).filter(l => +l.qty > 0);
+            if (!lines.length) { toast(false, 'Add at least one item.'); return false; }
             const r = await post({ action: 'invoice', branch: curBranch(), customer_name: val('saName') || 'Walk-in', customer_phone: phoneValue('saPhone'), pay_method: val('saPay'), pay_account: val('saBank'), lines });
             toast(true, `${r.invoice_no} — ${money(r.currency, r.total)}${r.payment ? ' paid' : ''}.`); cache.current.materials = null;
             setTimeout(() => openInvoice(r.id), 300);
