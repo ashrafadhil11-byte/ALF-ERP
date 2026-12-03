@@ -15,6 +15,8 @@ import { beep, toast } from '../lib/toast';
 import './delivery.css';
 import { whatsapp } from '../lib/whatsapp';
 import { trackLink } from '../lib/trackLink';
+import { usePhone } from '../lib/usePhone';
+import { PhoneHero } from '../components/PhoneHero';
 
 const AGENTS = ['Aramex', 'SMSA Express', 'DHL Express', 'FedEx', 'UPS', 'India Post', 'Blue Dart', 'DTDC', 'Delhivery', 'Professional Couriers', 'Pakistan Post', 'TCS', 'Leopards', 'Sundarban Courier', 'Nepal Post', 'Naqel', 'Oman Post'];
 type Tab = 'mine' | 'ready' | 'out' | 'done';
@@ -43,6 +45,7 @@ export function Delivery() {
     const [tab, setTab] = useState<Tab>('ready');
     const [q, setQ] = useState('');
     const pick = useRef<HTMLInputElement>(null);
+    const phone = usePhone();
     const dataRef = useRef(data); dataRef.current = data;
 
     useLive(() => load());   // reload when data changes (here, by Farah, another tab) — lib/live.ts
@@ -172,17 +175,18 @@ export function Delivery() {
     }
     const sent = (channel: string) => api('/api/delivery', { method: 'POST', body: { action: 'review_sent', awb: rv!.awb, channel } }).catch(() => {});
 
-    const cards = (list: any[]) => list.map((d: any) => {
+    const cards = (list: any[], stops = false) => list.map((d: any, i: number) => {
         const bk = d.bookings || {};
         const who = d.mode === 'agent' ? `${d.agent_name}${d.agent_ref ? ` · ${d.agent_ref}` : ''}` : d.driver_name;
         const phone = bk.consignee_phone, wa = bk.receiver_whatsapp || phone;
         return (
-            <article key={d.awb} className="bg-[#F8F8FA] rounded-[2rem] p-5 flex flex-col gap-3">
+            <article key={d.awb} data-run={d.awb} className={phone ? 'bg-white rounded-[1.75rem] p-4 flex flex-col gap-3 shadow-[0_10px_30px_-18px_rgba(17,24,39,0.35)] border border-gray-100' : 'bg-[#F8F8FA] rounded-[2rem] p-5 flex flex-col gap-3'}>
                 <div className="flex items-start justify-between gap-2">
-                    <div><p className="font-extrabold font-mono text-sm">{d.awb}</p><p className="text-[10px] text-gray-400 font-bold">{`${d.attempt > 1 ? `Attempt ${d.attempt} · ` : ''}${d.mode === 'agent' ? 'Agent' : 'Driver'}: ${who || '—'}`}</p></div>
-                    <span className="pill-tag pill-dark">{`${bk.pieces || 1} pc · ${bk.weight || 0} kg`}</span>
+                    {stops && <span className="w-9 h-9 rounded-full bg-[#E86D58] text-white text-sm font-extrabold flex items-center justify-center flex-shrink-0" aria-label={`Stop ${i + 1}`}>{i + 1}</span>}
+                    <div className="min-w-0 flex-1"><p className="font-extrabold font-mono text-sm truncate">{d.awb}</p><p className="text-[10px] text-gray-400 font-bold">{`${d.attempt > 1 ? `Attempt ${d.attempt} · ` : ''}${d.mode === 'agent' ? 'Agent' : 'Driver'}: ${who || '—'}`}</p></div>
+                    <span className="pill-tag pill-dark whitespace-nowrap flex-shrink-0">{`${bk.pieces || 1} pc · ${bk.weight || 0} kg`}</span>
                 </div>
-                <div className="bg-white rounded-2xl p-3 text-xs space-y-1.5">
+                <div className={`${phone ? 'bg-[#F8F8FA]' : 'bg-white'} rounded-2xl p-3 text-xs space-y-1.5`}>
                     <p className="font-extrabold">{bk.consignee || '—'}</p>
                     <p className="text-gray-500">{[bk.consignee_address, bk.dest_city].filter(Boolean).join(', ') || '—'}</p>
                     {bk.amount && /credit|cod|cash on/i.test(bk.payment_method || '') ? <p className="text-[#D55C48] font-bold">{`Collect: ${bk.amount}`}</p> : null}
@@ -290,7 +294,16 @@ export function Delivery() {
 
     return (
         <AppFrame after={popups}>
-            <div className="flex-1 overflow-y-auto pr-1 custom-scrollbar pb-24 lg:pb-4">
+            <div className="flex-1 overflow-y-auto pr-1 custom-scrollbar pb-40 lg:pb-4">
+                {phone ? (
+                    <div className="mb-5"><PhoneHero kicker={new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short' })} title={data.me?.is_driver && tab === 'mine' ? 'Your run' : 'Today'}
+                        action={<button id="reloadBtn" type="button" className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center flex-shrink-0 active:bg-white/20" aria-label="Refresh" onClick={() => load()}><Icon name="refresh" cls="w-4 h-4" /></button>}
+                        stats={[...(data.me?.is_driver ? [{ id: 'mine', n: loaded ? mine.length : undefined, label: 'My run', tone: 'text-[#FF9C8A]' }] : []),
+                            { id: 'ready', n: loaded ? data.ready.length : undefined, label: 'Ready' },
+                            { id: 'out', n: loaded ? data.out.length : undefined, label: 'Out', tone: 'text-sky-300' },
+                            { id: 'done', n: loaded ? data.done.length : undefined, label: 'Done', tone: 'text-emerald-300' }]}
+                        active={tab} onPick={id => setTab(id as Tab)} /></div>
+                ) : <>
                 <section className="flex flex-col sm:flex-row sm:items-center justify-between pb-6 mb-6 border-b border-gray-100 gap-4">
                     <div className="page-badge flex items-center gap-3.5 bg-[#F8F8FA] p-1.5 pr-5 rounded-full border border-gray-200/70 shadow-sm self-start">
                         <div className="w-10 h-10 rounded-full bg-[#111827] text-white flex items-center justify-center"><Icon name="truck" /></div>
@@ -314,12 +327,36 @@ export function Delivery() {
                         <button key={k} type="button" className={`tab px-4 py-2 rounded-full text-xs font-extrabold${k === 'mine' && !data.me?.is_driver ? ' hidden' : ''}`} data-tab={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{label + ' '}<span data-count={k}>{cnt(k)}</span></button>
                     ))}
                 </div>
+                </>}
 
                 <section data-panel="ready" className={`${tab === 'ready' ? '' : 'hidden '}space-y-4`}>
                     <form id="pickForm" className="flex flex-col sm:flex-row gap-2" onSubmit={submitPick}>
                         <ScanInput ref={pick} mode="submit" continuous inputProps={{ id: 'pickInput', className: 'field scan', placeholder: 'Scan AWB, or search name', autoComplete: 'off', 'aria-label': 'Scan or search', onInput: (e) => setQ((e.target as HTMLInputElement).value) }} />
-                        <button className="btn btn-dark">Select</button>
+                        <button className="btn btn-dark max-lg:!hidden">Select</button>
                     </form>
+                    {phone ? (loaded && (rows.length ? <>
+                        <div className="flex items-center justify-between px-1">
+                            <label className="flex items-center gap-2 text-[12px] font-extrabold text-gray-900"><input id="selAll" type="checkbox" className="w-4 h-4 accent-[#E86D58]" checked={rows.every((b: any) => sel.has(b.awb))} onChange={e => selAll(e.target.checked)} />Select all</label>
+                            <span className="text-[11px] font-bold text-gray-400">{`${rows.length} waiting`}</span>
+                        </div>
+                        <ul id="readyRows" className="flex flex-col gap-2.5">
+                            {rows.map((b: any) => {
+                                const on = sel.has(b.awb);
+                                return (
+                                    <li key={b.awb} data-ready={b.awb} className={`rounded-[1.5rem] p-3.5 flex items-start gap-3 transition-colors ${on ? 'bg-[#FFF5F3] ring-2 ring-[#E86D58]' : 'bg-white border border-gray-100 shadow-[0_10px_30px_-18px_rgba(17,24,39,0.35)]'}`}>
+                                        <button type="button" role="checkbox" aria-checked={on} aria-label={`Select ${b.awb}`} data-sel={b.awb} onClick={() => toggle(b.awb, !on)}
+                                            className={`w-7 h-7 mt-0.5 rounded-full flex-shrink-0 flex items-center justify-center border-2 transition-colors ${on ? 'bg-[#E86D58] border-[#E86D58] text-white' : 'border-gray-300 bg-white'}`}>{on && <Icon name="check" cls="w-4 h-4" />}</button>
+                                        <button type="button" className="min-w-0 flex-1 text-left" onClick={() => toggle(b.awb, !on)}>
+                                            <span className="block font-mono text-[14px] font-extrabold truncate">{b.awb}</span>
+                                            <span className="block text-[12px] font-bold text-gray-800 truncate">{b.consignee || '—'}</span>
+                                            <span className="block text-[11px] text-gray-400 truncate">{[b.dest_city, b.dest_country].filter(Boolean).join(', ') || '—'}</span>
+                                            <span className="flex mt-1.5"><Pill code={b.current_status_code} label={b.current_status} /></span>
+                                        </button>
+                                        <button type="button" className="btn btn-light btn-sm flex-shrink-0" data-collect={b.awb} onClick={() => openPod(b.awb, 'delivered', true)}><Icon name="userCheck" />Collected</button>
+                                    </li>);
+                            })}
+                        </ul>
+                    </> : <Empty icon="boxCheck" title={ql ? 'No match.' : 'Nothing waiting for delivery.'} hint={ql ? 'Check the number or clear the search.' : 'Shipments appear here when they arrive at your branch for delivery.'} />)) : (
                     <div className="bg-white rounded-[1.5rem] border border-gray-100 overflow-hidden">
                         <table className="rtable w-full text-xs">
                             <thead><tr className="text-[10px] text-gray-400 uppercase text-left border-b border-gray-100">
@@ -340,13 +377,32 @@ export function Delivery() {
                                 )) : <EmptyRow cols={6} icon="boxCheck" title={ql ? 'No match.' : 'Nothing waiting for delivery.'} hint={ql ? 'Check the number or clear the search.' : 'Shipments appear here when they arrive at your branch for delivery.'} />}
                             </tbody>
                         </table>
-                    </div>
+                    </div>)}
                 </section>
 
                 <section data-panel="out" className={tab === 'out' ? '' : 'hidden'}><div id="outCards" className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">{loaded && (data.out.length ? cards(data.out) : empty('No shipments are out for delivery.'))}</div></section>
-                <section data-panel="mine" className={tab === 'mine' ? '' : 'hidden'}><div id="mineCards" className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">{loaded && (mine.length ? cards(mine) : empty('Nothing assigned to you right now.'))}</div></section>
+                <section data-panel="mine" className={tab === 'mine' ? '' : 'hidden'}><div id="mineCards" className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">{loaded && (mine.length ? cards(mine, true) : empty('Nothing assigned to you right now.'))}</div></section>
 
                 <section data-panel="done" className={tab === 'done' ? '' : 'hidden'}>
+                    {phone ? (loaded && (data.done.length ? <div className="flex flex-col gap-2.5">
+                        <p className="px-1 text-[11px] font-bold text-gray-500">{`${data.done.filter((d: any) => d.status === 'delivered').length} delivered · ${data.done.filter((d: any) => d.status === 'failed').length} failed`}</p>
+                        <ul id="doneRows" className="flex flex-col gap-2.5">
+                            {data.done.map((d: any) => {
+                                const okd = d.status === 'delivered';
+                                return (
+                                    <li key={d.awb + d.attempt} className="bg-white border border-gray-100 rounded-[1.5rem] p-3.5 flex items-start gap-3 shadow-[0_10px_30px_-18px_rgba(17,24,39,0.35)]">
+                                        <span className={`w-10 h-10 rounded-2xl flex items-center justify-center flex-shrink-0 ${okd ? 'bg-emerald-50 text-emerald-600' : 'bg-[#FFF5F3] text-[#E86D58]'}`}><Icon name={okd ? 'checkCircle' : 'alert'} cls="w-5 h-5" /></span>
+                                        <div className="min-w-0 flex-1">
+                                            <p className="font-mono text-[14px] font-extrabold truncate">{d.awb}</p>
+                                            <p className="text-[11px] text-gray-500 truncate">{[okd ? 'Delivered' : 'Failed', d.mode === 'collection' ? 'Collected at branch' : d.driver_name || d.agent_name, fmtTime(d.completed_at), d.attempt > 1 && `Attempt ${d.attempt}`].filter(Boolean).join(' · ')}</p>
+                                            <p className="text-[11px] text-gray-700 mt-0.5 break-words">{(d.received_by || d.failure_reason || '—') + ' '}{d.pod_photo && <Icon name="camera" cls="w-3.5 h-3.5 inline text-gray-400" />}{' '}{d.pod_signature && <Icon name="edit" cls="w-3.5 h-3.5 inline text-gray-400" />}</p>
+                                        </div>
+                                        {okd && d.bookings?.review_token && <button type="button" className="btn btn-light btn-sm flex-shrink-0" data-review={d.awb}
+                                            onClick={() => openReview(d.awb, d.bookings.review_token, d.bookings.receiver_whatsapp || d.bookings.consignee_phone, d.bookings.consignee)}><Icon name="star" />{d.bookings?.reviewed_at ? 'Reviewed' : 'Review'}</button>}
+                                    </li>);
+                            })}
+                        </ul>
+                    </div> : <Empty icon="checkCircle" title="No deliveries done today yet." hint="Finished deliveries (with their proof) are listed here." />)) : (
                     <div className="bg-white rounded-[1.5rem] border border-gray-100 overflow-hidden">
                         <table className="rtable w-full text-xs">
                             <thead><tr className="text-[10px] text-gray-400 uppercase text-left border-b border-gray-100">
@@ -367,17 +423,29 @@ export function Delivery() {
                                 )) : <EmptyRow cols={6} icon="checkCircle" title="No deliveries done today yet." hint="Finished deliveries (with their proof) are listed here." />}
                             </tbody>
                         </table>
-                    </div>
+                    </div>)}
                 </section>
             </div>
 
+            {phone ? (sel.size > 0 && tab === 'ready' && (
+                <div id="selBar" className="fixed inset-x-0 z-40 px-4 pt-3 pb-3 bg-white/95 backdrop-blur border-t border-gray-100 shadow-[0_-12px_30px_-16px_rgba(0,0,0,0.2)]"
+                    style={{ bottom: 'calc(4rem + env(safe-area-inset-bottom, 0px))' }} data-step-bar>
+                    <div className="flex items-center gap-2 max-w-lg mx-auto">
+                        <div className="min-w-0 flex-1">
+                            <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Selected</p>
+                            <p className="text-sm font-extrabold text-gray-900 truncate leading-normal"><span id="selCount">{sel.size}</span>{` shipment${sel.size === 1 ? '' : 's'}`}</p>
+                        </div>
+                        <button id="selClear" type="button" className="btn btn-light !px-4" onClick={() => setSel(new Set())}>Clear</button>
+                        <button id="selSend" type="button" className="btn btn-coral !px-5" onClick={openDispatch}><Icon name="truck" />Send out</button>
+                    </div>
+                </div>)) :
             <div id="selBar" className={`${sel.size && tab === 'ready' ? '' : 'hidden '}absolute left-4 right-4 bottom-20 lg:bottom-6 z-20 bg-[#111827] text-white rounded-full shadow-2xl p-2 pl-5 flex items-center justify-between gap-3`}>
                 <span className="text-xs font-extrabold"><span id="selCount">{sel.size}</span> selected</span>
                 <div className="flex gap-2">
                     <button id="selClear" type="button" className="btn btn-sm !bg-white/10 !text-white" onClick={() => setSel(new Set())}>Clear</button>
                     <button id="selSend" type="button" className="btn btn-coral btn-sm" onClick={openDispatch}><Icon name="truck" />Send out</button>
                 </div>
-            </div>
+            </div>}
         </AppFrame>
     );
 }
