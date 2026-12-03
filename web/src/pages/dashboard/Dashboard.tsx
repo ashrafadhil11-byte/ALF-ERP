@@ -7,6 +7,7 @@ import { session } from '../../lib/session';
 import { useLive } from '../../lib/live';
 import { Loading, type Dash } from './ui';
 import { WIDGETS } from './widgets';
+import { MobileHome } from './MobileHome';
 import './dashboard.css';
 
 type Item = { id: string; size: string };
@@ -19,8 +20,22 @@ const parseSize = (s: string) => { const [cols, rows] = (s || '1x2').split('x').
 const roomy = 'flex-1 bg-white rounded-[2.5rem] shadow-[0_20px_60px_-15px_rgba(0,0,0,0.05)] p-6 lg:p-8 flex flex-col relative z-10 overflow-hidden border border-white';
 const readLS = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 
+const PHONE = '(max-width: 1023px)';
+function usePhone() {
+    const [on, setOn] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.(PHONE).matches);
+    useEffect(() => {
+        const m = window.matchMedia?.(PHONE);
+        if (!m) return;
+        const f = () => setOn(m.matches);
+        m.addEventListener('change', f);
+        return () => m.removeEventListener('change', f);
+    }, []);
+    return on;
+}
+
 export function Dashboard() {
     const role = session.role();
+    const phone = usePhone();
     const registry = WIDGETS.filter(w => !w.roles || w.roles.includes(role));
     const CACHE_KEY = 'alfarha_layout_v3_' + (readLS('cargo_user_role') || 'staff');
     const defaults = (): Layout => ({ items: registry.map(w => ({ id: w.id, size: w.defaultSize || '1x2' })), removed: [] });
@@ -208,6 +223,13 @@ export function Dashboard() {
                 </div>
             </div>
         </div>
+    );
+
+    // phones and tablets: the everyday jobs as tiles, no widgets (the bottom bar shows below 1024 px too)
+    if (phone) return (
+        <AppFrame mainClassName="flex-1 flex flex-col relative z-10">
+            <MobileHome access={{ role: dash?.me?.role || role, isCashier: session.isCashier(), isDriver: !!dash?.me?.is_driver }} />
+        </AppFrame>
     );
 
     return (

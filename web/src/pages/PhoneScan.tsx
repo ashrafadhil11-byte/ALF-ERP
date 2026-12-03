@@ -225,7 +225,7 @@ function Scanning({ pair, onEnd }: { pair: Pair; onEnd: (why?: string) => void }
             </ul>
 
             <form className="mx-4 mt-auto mb-[max(1rem,env(safe-area-inset-bottom))] pt-4 flex gap-2" onSubmit={(e) => { e.preventDefault(); send(typed); setTyped(''); }}>
-                <input className="field flex-1 font-mono uppercase" value={typed} onChange={e => setTyped(e.target.value)} placeholder="Or type a code" aria-label="Type a code" autoComplete="off" enterKeyHint="send" />
+                <input className="field flex-1 font-mono uppercase placeholder:normal-case placeholder:font-sans" value={typed} onChange={e => setTyped(e.target.value)} placeholder="Or type a code" aria-label="Type a code" autoComplete="off" enterKeyHint="send" />
                 <button className="btn btn-dark" disabled={!typed.trim()}>Send</button>
             </form>
         </div>
