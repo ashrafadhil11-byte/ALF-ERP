@@ -6,7 +6,8 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
-import { beep, toast } from '../../lib/toast';
+import { toast } from '../../lib/toast';
+import { checkInSound } from '../../lib/sounds';
 import { Icon, Svg } from '../Icon';
 import { PageLink } from '../PageLink';
 import { branchPcToken } from '../../lib/branchPc';
@@ -71,7 +72,7 @@ export function useCheckin() {
                 resume: `Back from break at ${hm(r.break_ended_at)}${r.break_over_min ? ` — ${r.break_over_min} min over` : ''}.`,
                 out: `Checked out at ${hm(r.check_out)}. Worked ${hrs(r.worked_min)}.`
             }[kind]);
-            beep(true);
+            checkInSound(kind);
             setBusy(false);
             await q.refetch();
             qc.invalidateQueries({ queryKey: ['attendance'], refetchType: 'active' });

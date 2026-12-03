@@ -5,6 +5,8 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { hrefFor, pageByFile, type PageFile } from '../../lib/pages';
 import { toast } from '../../lib/toast';
+import { notifySound } from '../../lib/sounds';
+import { systemNotify } from '../../lib/alerts';
 import type { IconName } from '../../lib/icons';
 import { Icon } from '../Icon';
 
@@ -47,6 +49,19 @@ export function Notifications() {
 
     // a fresh load brings the server's own unread state back
     useEffect(() => { setSeen(false); setReadAll(false); }, [q.dataUpdatedAt]);
+
+    // something new since the last load (not on the first load): the notification sound, and a system notification
+    const known = useRef<Set<string> | null>(null);
+    useEffect(() => {
+        const list = q.data?.items;
+        if (!list) return;
+        const key = (n: Note) => `${n.title}|${n.at}`;
+        const fresh = known.current ? list.filter(n => n.unread && !known.current!.has(key(n))) : [];
+        known.current = new Set(list.map(key));
+        if (!fresh.length) return;
+        notifySound();
+        if (document.hidden) systemNotify(fresh[0].title, fresh[0].body || '', noteHref(fresh[0].href), 'alf-notif');
+    }, [q.data]);
 
     const items = (q.data?.items || []).map(n => (readAll ? { ...n, unread: false } : n));
     const unread = seen ? 0 : q.data?.unread || 0;                  // badge: cleared as soon as the panel opens

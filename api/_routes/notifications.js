@@ -5,7 +5,8 @@
 // holds, returns…), customer reviews, carrier-sync errors, and the requests between locations:
 //   cash sent → the receiving location; cash received → the sender; payment requests → Main Office,
 //   paid / rejected → the branch; material requests → the warehouse, dispatched / rejected → the branch,
-//   received → the warehouse; cargo manifest received → the sender; a shared agent bill → each branch.
+//   received → the warehouse; cargo manifest received → the sender; a shared agent bill → each branch;
+//   leave asked → the branch's managers (head office: all), approved / rejected → the person who asked.
 // Your own actions are left out.
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { canMainOffice } from '../_lib/pin.js';
@@ -48,7 +49,7 @@ export default async function handler(req, res) {
     const money = (cur, v) => `${cur || ''} ${(+v || 0).toFixed(3)}`.trim();
 
     const isManager = isAdmin || session.role === 'branch_manager';
-    const [cashIn, cashDone, reqNew, reqDone, matNew, matSent, matGot, cargoDone, shares, pkMine, pkNew, sums] = await Promise.all([
+    const [cashIn, cashDone, reqNew, reqDone, matNew, matSent, matGot, cargoDone, shares, pkMine, pkNew, sums, lvNew, lvDone] = await Promise.all([
         inLocs('to_branch') ? get(`cash_transfers?status=eq.sent&sent_at=gte.${enc(since)}${inLocs('to_branch')}&select=id,transfer_no,from_branch,to_branch,currency,amount,sent_at,sent_by_name,reference&order=sent_at.desc&limit=20`) : none(),
         inLocs('from_branch') ? get(`cash_transfers?status=eq.received&received_at=gte.${enc(since)}${inLocs('from_branch')}&select=id,transfer_no,from_branch,to_branch,currency,amount,received_amount,received_at,received_by_name&order=received_at.desc&limit=20`) : none(),
         mo ? get(`payment_requests?status=eq.requested&requested_at=gte.${enc(since)}&select=id,request_no,branch_code,currency,amount,payee,reason,requested_at,requested_by_name&order=requested_at.desc&limit=20`) : none(),
@@ -62,12 +63,28 @@ export default async function handler(req, res) {
         emp.is_driver ? get(`pickup_requests?driver_id=eq.${enc(me)}&status=eq.assigned&assigned_at=gte.${enc(since)}&select=id,pickup_no,customer_name,address,city,pickup_date,slot,assigned_at&order=assigned_at.desc&limit=20`) : none(),
         isManager && (branch || isAdmin) ? get(`pickup_requests?status=eq.requested&created_at=gte.${enc(since)}${isAdmin && !branch ? '' : `&branch_code=eq.${enc(branch)}`}&select=id,pickup_no,branch_code,customer_name,city,pickup_date,slot,created_at,created_by_name&order=created_at.desc&limit=20`) : none(),
         // the evening summary: managers get their branch, head office the company total
-        isManager && (isAdmin || branch) ? get(`daily_summaries?created_at=gte.${enc(since)}&${isAdmin ? 'branch_code=is.null' : `branch_code=eq.${enc(branch)}`}&select=id,day,branch_code,data,created_at&order=day.desc&limit=7`) : none()
+        isManager && (isAdmin || branch) ? get(`daily_summaries?created_at=gte.${enc(since)}&${isAdmin ? 'branch_code=is.null' : `branch_code=eq.${enc(branch)}`}&select=id,day,branch_code,data,created_at&order=day.desc&limit=7`) : none(),
+        // leave: managers hear about requests waiting for them; staff about the answer to theirs
+        isManager && (isAdmin || branch) ? get(`leave_requests?status=eq.pending&requested_at=gte.${enc(since)}&employee_id=neq.${enc(me)}${isAdmin ? '' : `&branch_code=eq.${enc(branch)}`}&select=id,employee_id,branch_code,leave_type,from_date,to_date,days,reason,requested_at&order=requested_at.desc&limit=20`) : none(),
+        get(`leave_requests?employee_id=eq.${enc(me)}&status=in.(approved,rejected)&decided_at=gte.${enc(since)}&select=id,leave_type,from_date,to_date,days,status,decided_by,decided_at,decision_note&order=decided_at.desc&limit=10`)
     ]);
+    const lvNames = lvNew.length ? Object.fromEntries((await get(`employees?id=in.(${[...new Set(lvNew.map(l => l.employee_id))].map(enc).join(',')})&select=id,full_name`)).map(e => [e.id, e.full_name])) : {};
+    const span = (l) => l.from_date === l.to_date ? l.from_date : `${l.from_date} → ${l.to_date}`;
+    const LV = (t) => String(t || 'leave').replace(/_/g, ' ');
     const mine = (who) => Boolean(who) && who === myName;
     const recent = (iso) => iso && iso >= since;
     const SLOTS = { morning: 'morning', afternoon: 'afternoon', evening: 'evening', any: 'any time' };
     const between = [
+        ...lvNew.map(l => ({
+            id: `lv-${l.id}`, kind: 'request', at: l.requested_at, href: 'attendance.html?tab=leave',
+            title: `Leave request · ${lvNames[l.employee_id] || 'staff'}`,
+            body: [`${LV(l.leave_type)} · ${l.days} day${+l.days === 1 ? '' : 's'}`, span(l), isAdmin && l.branch_code, l.reason, 'approve or reject'].filter(Boolean).join(' · ')
+        })),
+        ...lvDone.filter(l => !mine(l.decided_by)).map(l => ({
+            id: `ld-${l.id}`, kind: l.status === 'approved' ? 'done' : 'warn', at: l.decided_at, href: 'attendance.html',
+            title: `Your leave was ${l.status} · ${span(l)}`,
+            body: [`${LV(l.leave_type)} · ${l.days} day${+l.days === 1 ? '' : 's'}`, l.decision_note, l.decided_by && `by ${l.decided_by}`].filter(Boolean).join(' · ')
+        })),
         ...sums.map(x => {
             const d = x.data || {}, got = Object.entries(d.received || {}).reduce((m, [k, v]) => { const c = k.split(' ')[0]; m[c] = (m[c] || 0) + +v; return m; }, {});
             const late = d.branch ? (!d.cash_closed && (d.bookings || Object.keys(d.received || {}).length) ? 'cash not closed' : '') : (d.cash_not_closed || []).length ? `cash not closed: ${d.cash_not_closed.join(', ')}` : '';

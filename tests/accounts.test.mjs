@@ -350,3 +350,38 @@ test('daybook: a card receipt into a Main Office bank shows at the branch with t
     const text = cashReport({ branch: 'X', date: '2026-12-01', currency: 'OMR', daybook: b, closing: null, split: false });
     assert.match(text, /Card · NBO: 12\.000/);
 });
+
+// ---------- round-off, branch selling price, Main Office daybook ----------
+test('payment: round-off goes to payment_record_round; without it the plain receipt', async () => {
+    const sent = [];
+    fake(MGR, { 'invoices?id=eq.5': () => [{ id: 5, branch_code: 'ALFSLL' }], 'rpc/payment_record': (u, o, b) => { sent.push([u.split('rpc/')[1], b]); return { id: 1, receipt_no: 'R1', round_off: 0.14 }; } });
+    let r = res();
+    await accounts(req('POST', { body: { action: 'payment', invoice_id: 5, amount: 21.5, method: 'cash', round_off: true } }), r);
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+    r = res();
+    await accounts(req('POST', { body: { action: 'payment', invoice_id: 5, amount: 21.5, method: 'cash' } }), r);
+    assert.deepEqual(sent.map(s => s[0]), ['payment_record_round', 'payment_record']);
+    assert.equal(sent[0][1].p_amount, 21.5);
+});
+
+test('branch price: a branch manager sets only their own selling price', async () => {
+    let up;
+    const calls = fake(MGR, { 'products?id=eq.3': () => [{ id: 3 }], 'branch_products?on_conflict': (u, o, b) => { up = b; return []; } });
+    const r = res();
+    await accounts(req('POST', { body: { action: 'branch_price', branch_code: 'ALFSLL', product_id: 3, sell_price: '1.250', reorder_level: '5' } }), r);
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+    assert.deepEqual(up, { branch_code: 'ALFSLL', product_id: 3, sell_price: 1.25, reorder_level: 5 });
+    assert.ok(!calls.some(c => c.url.includes('/products?') && c.opts.method === 'PATCH'));   // the shared item is not touched
+    const bad = res();
+    await accounts(req('POST', { body: { action: 'branch_price', branch_code: 'ALFSLL', product_id: 3, sell_price: '-1' } }), bad);
+    assert.equal(bad.code, 400);
+});
+
+test('daybook: Main Office sees branch card / transfer money that came into its banks (not in the drawer)', () => {
+    const b = buildDaybook({ opening: 10, expected: 10 }, [
+        { source: 'payment', source_id: 9, created_at: '2026-12-01T09:00:00Z', journal_lines: [L('1022', 12), L('1160', 0, 12)] }],
+        { payments: { 9: { receipt_no: 'RCT-9', method: 'card', bank: 'NBO', branch_code: 'ALFSLL', customer_name: 'Sam' } } });
+    assert.deepEqual(b.receipts.map(x => [x.method, x.bank, x.branch, x.amount]), [['card', 'NBO', 'ALFSLL', 12]]);
+    assert.equal(b.received.cash.amount, 0);
+    assert.equal(b.expected, 10);
+});

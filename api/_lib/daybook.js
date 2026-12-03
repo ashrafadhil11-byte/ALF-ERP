@@ -8,14 +8,14 @@
 //   other_in       cash that came in some other way (transfer received, a voided expense put back ...)
 //   expected       what should be in the drawer: opening + cash in − cash out
 
-const CASH = '1000', CARD = '1010', BANK = '1020', AR = '1100';
+const CASH = '1000', CARD = '1010', BANK = '1020', AR = '1100', FROM_BRANCHES = '1160';
 const METHOD_OF = { [CASH]: 'cash', [CARD]: 'card', [BANK]: 'bank' };
 const r3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
 
 // what each kind of cash movement is called on the daybook
 export const KIND_LABEL = {
     expense: 'Expenses', supplier_payment: 'Supplier payments', purchase: 'Purchases', cost: 'Load costs',
-    transfer: 'Transfers', void: 'Reversals', manual: 'Other', internal: 'Other', loyalty: 'Other', invoice: 'Other', stock: 'Other'
+    transfer: 'Transfers', void: 'Reversals', manual: 'Other', internal: 'Other', loyalty: 'Other', invoice: 'Other', stock: 'Other', roundoff: 'Other'
 };
 
 /** the cargo / packing share of an invoice: { cargo, materials } fractions that add up to 1 */
@@ -47,7 +47,13 @@ export function buildDaybook(day = {}, entries = [], { payments = {}, invoices =
             // card / bank lines, a bank of this branch, or a Main Office bank (then this branch's side is 2060).
             const p = payments[e.source_id] || {};
             const amount = r3(lines.filter(l => l.account_code === AR).reduce((s, l) => s + Number(l.credit) - Number(l.debit), 0));
-            if (!amount) continue;    // Main Office's side of a branch receipt
+            if (!amount) {
+                // Main Office's side of a branch receipt: card / transfer straight into a Main Office bank (not in the drawer)
+                const got = r3(lines.filter(l => l.account_code === FROM_BRANCHES).reduce((s, l) => s + Number(l.credit) - Number(l.debit), 0));
+                if (got) receipts.push({ at: e.created_at, ref: p.receipt_no || e.memo, invoice: null, customer: p.customer_name || null, branch: p.branch_code || null,
+                    method: p.method && p.method !== 'cash' ? p.method : 'bank', bank: p.bank || null, amount: got, cargo: got, materials: 0, by: e.created_by_name || null });
+                continue;
+            }
             const onCash = lines.some(l => l.account_code === CASH && Number(l.debit) > 0);
             const method = onCash ? 'cash' : (p.method && p.method !== 'cash' ? p.method : METHOD_OF[lines.find(l => Number(l.debit) > 0)?.account_code] || 'bank');
             const inv = invoices[p.invoice_id] || {};
@@ -109,4 +115,29 @@ export function countDenominations(currency, counts) {
         if (n > 0) { out[String(v)] = n; total += n * v; }
     }
     return Object.keys(out).length ? { counts: out, total: r3(total) } : null;
+}
+
+/** loads the day's entries and their documents, and puts a daybook (and the notes / coins list) on each currency day.
+ *  get(path) reads PostgREST; used by Accounts (branches) and Main Office. */
+export async function addDaybooks(get, branch, date, days) {
+    const enc = encodeURIComponent;
+    // every money movement of the day, receipts split into cargo / packing materials
+    const entries = await get(`journal_entries?branch_code=eq.${enc(branch)}&entry_date=eq.${enc(date)}&source=neq.closing&select=id,currency,source,source_id,memo,created_at,created_by_name,journal_lines(account_code,debit,credit)&order=created_at&limit=2000`);
+    const ids = (src) => [...new Set(entries.filter(e => e.source === src && e.source_id).map(e => e.source_id))];
+    const inList = (a) => a.map(enc).join(',');
+    const pIds = ids('payment'), xIds = ids('expense');
+    const [pays, banks] = await Promise.all([
+        pIds.length ? get(`payments?id=in.(${inList(pIds)})&select=id,receipt_no,method,customer_name,invoice_id,bank_account,branch_code`) : [],
+        get('money_accounts?select=account_code,name')
+    ]);
+    const bankName = Object.fromEntries(banks.map(m => [m.account_code, m.name]));
+    const iIds = [...new Set(pays.map(p => p.invoice_id).filter(Boolean))];
+    const [invs, exps] = await Promise.all([
+        iIds.length ? get(`invoices?id=in.(${inList(iIds)})&select=id,invoice_no,lines`) : [],
+        xIds.length ? get(`expenses?id=in.(${inList(xIds)})&select=id,expense_no,paid_to,notes,accounts(name)`) : []
+    ]);
+    const byId = (rows, f = r => r) => Object.fromEntries(rows.map(r => [r.id, f(r)]));
+    const refs = { payments: byId(pays, p => ({ ...p, bank: p.bank_account ? bankName[p.bank_account] || p.bank_account : null })), invoices: byId(invs), expenses: byId(exps, x => ({ ...x, account_name: x.accounts?.name || null })) };
+    for (const d of days) { d.daybook = buildDaybook(d, entries.filter(e => e.currency === d.currency), refs); d.notes_coins = DENOMINATIONS[String(d.currency).toUpperCase()] || null; }
+    return days;
 }

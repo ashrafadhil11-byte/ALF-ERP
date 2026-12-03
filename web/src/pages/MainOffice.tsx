@@ -16,6 +16,7 @@ import { api, ApiError } from '../lib/api';
 import { confirm } from '../lib/dialogs';
 import { toast } from '../lib/toast';
 import './warehouse.css';
+import { CashDay, CashReportDialog, cashReportOpen as buildCashReport, useCashSplit, type ReportOpen } from '../components/CashClose';
 
 const THREE = ['OMR', 'BHD', 'KWD', 'JOD', 'TND', 'LYD', 'IQD'];
 const KEY = 'alf_mo_token';
@@ -56,6 +57,8 @@ export function MainOffice() {
     const [status, setStatus] = useState<any>(null);
     const [phase, setPhase] = useState<'loading' | 'error' | 'noaccess' | 'nomo' | 'gate' | 'work'>('loading');
     const [loadErr, setLoadErr] = useState('');
+    const [report, setReport] = useState<ReportOpen | null>(null);
+    const [cashSplit, setCashSplit] = useCashSplit();
     const [mode, setMode] = useState<Mode>('enter');
     const [pins, setPins] = useState({ cur: '', pin: '', pin2: '' });
     const [gBusy, setGBusy] = useState(false);
@@ -198,14 +201,17 @@ export function MainOffice() {
         } catch (err) { toast(false, (err as Error).message); }
         finally { setBusy(false); }
     }
-    const closeDay = async (e: React.FormEvent) => {
-        e.preventDefault();
-        const date = view?.d?.date;
-        if (!await confirm({ title: `Close Main Office cash for ${day(date)}?`, message: 'Any difference is booked as cash over / short. This cannot be undone.', confirmText: 'Close day' })) return;
+    // same as a branch: confirm → close → the report (print, or send to the Accounts group / one person)
+    const closeDay = async (d: any, cur: string, counted: string, notes: string, denominations: Record<string, number> | null) => {
+        if (counted === '') return toast(false, 'Enter the cash you counted.');
+        const diff = Math.round((+counted - +(d.days?.[0]?.daybook?.expected ?? d.day.expected)) * 1000) / 1000;
+        if (!await confirm({ title: `Close Main Office ${cur} for ${day(d.date)}?`, message: `Counted ${money(+counted)}${diff ? ` — ${diff > 0 ? 'over' : 'short'} by ${fmt(Math.abs(diff))}, booked as cash over / short` : ' — matches the drawer'}. This cannot be undone.`, confirmText: 'Close day' })) return;
         try {
-            const r = await mo('/api/main-office', { method: 'POST', body: { action: 'cash_close', counted: f.counted, notes: f.cnotes, date } });
+            const r = await mo('/api/main-office', { method: 'POST', body: { action: 'cash_close', counted, notes, denominations, date: d.date } });
             toast(true, +r.difference ? `Closed with a difference of ${money(r.difference)}.` : 'Closed — cash matches.');
-            setF({}); show();
+            let me = ''; try { me = localStorage.getItem('cargo_user_name') || ''; } catch { /* private mode */ }
+            setReport(buildCashReport(d, cur, { counted: +counted, difference: r.difference, notes, denominations, closed_by_name: me }, cashSplit, true));
+            show();
         } catch (err) { toast(false, (err as Error).message); }
     };
     async function openSplit() {
@@ -353,19 +359,13 @@ export function MainOffice() {
     }
     function Cash(d: any) {
         const done = d.closings.find((c: any) => c.close_date === d.date);
-        return <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-            <form className="bg-[#F8F8FA] rounded-[2rem] p-5 space-y-3" onSubmit={closeDay}>
-                <div className="flex items-center justify-between"><span className="pill-tag pill-dark">{d.currency}</span><span className="text-[11px] font-bold text-gray-400">{day(d.date)}</span></div>
-                <div className="bg-white rounded-2xl p-4 text-xs space-y-1.5">
-                    <div className="flex justify-between"><span className="text-gray-500">{`Opening (last count${d.day.last_closed ? ' ' + day(d.day.last_closed) : ''})`}</span><span className="money font-bold">{fmt(d.day.opening)}</span></div>
-                    <div className="flex justify-between"><span className="text-gray-500">+ Cash in</span><span className="money font-bold text-emerald-600">{fmt(d.day.cash_in)}</span></div>
-                    <div className="flex justify-between"><span className="text-gray-500">− Cash out</span><span className="money font-bold text-[#D55C48]">{fmt(d.day.cash_out)}</span></div>
-                    <div className="flex justify-between border-t border-gray-100 pt-1.5"><span className="font-extrabold">Should be in the drawer</span><span className="money font-extrabold">{money(d.day.expected)}</span></div>
-                </div>
-                {done ? <p className="text-xs">{`Closed by ${done.closed_by_name || ''} · counted ${money(done.counted)} · difference ${fmt(done.difference)}`}</p>
-                    : <><div className="grid grid-cols-2 gap-2"><input type="number" step="0.001" min="0" className="field" placeholder="Counted" required aria-label="Counted cash" value={f.counted || ''} onChange={set('counted')} /><input className="field" placeholder="Note (optional)" aria-label="Note" value={f.cnotes || ''} onChange={set('cnotes')} /></div>
-                        <button className="btn btn-dark w-full"><Icon name="check" />{`Close Main Office cash for ${day(d.date)}`}</button></>}
-            </form>
+        const c = (d.days || [])[0];
+        return <div className="space-y-6">
+            <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-gray-500">Receipts</span>
+                <div className="flex gap-1 bg-[#F8F8FA] p-1 rounded-full w-fit">{([[true, 'Separate'], [false, 'Combined']] as const).map(([v, t]) =>
+                    <button key={t} type="button" className="opt px-3 py-1.5 rounded-full text-[11px] font-extrabold" data-split={v ? 'split' : 'combined'} aria-pressed={cashSplit === v} onClick={() => setCashSplit(v)}>{t}</button>)}</div></div>
+            {c && <CashDay key={`${c.currency}-${d.date}-${done ? 1 : 0}`} c={c} date={d.date} done={done} split={cashSplit}
+                onClose={(cur, counted, notes, den) => closeDay(d, cur, counted, notes, den)} onReport={() => setReport(buildCashReport(d, c.currency, done, cashSplit))} />}
             <div><p className="sd-label mb-2">History</p>
                 <Table heads={[['Date'], ['Expected', 'right'], ['Counted', 'right'], ['Difference', 'right'], ['By']]} empty="No closings yet.">
                     {d.closings.map((c: any) => <tr key={c.id}><td className="p-3 pl-4" data-label="Date">{day(c.close_date)}</td><td className="p-3 text-right money" data-label="Expected">{fmt(c.expected)}</td><td className="p-3 text-right money" data-label="Counted">{fmt(c.counted)}</td>
@@ -536,6 +536,7 @@ export function MainOffice() {
                     <div key={view?.n || 0} className="ui-fade">{pane}</div>
                 </div>
             </div>
+            {report && <CashReportDialog r={report} onClose={() => setReport(null)} />}
         </AppFrame>
     );
 }

@@ -220,11 +220,21 @@ http.createServer((req, res) => {
       return send({ shares: [{ branch: 'ALFSLL', basis: 55, share: 0.55, amount: a1 }, { branch: 'ALFSNY', basis: 30, share: 0.3, amount: a2 }, { branch: 'ALFHO', basis: 15, share: 0.15, amount: Math.round((amt - a1 - a2) * 1000) / 1000 }] }); }
     if (v === 'statement') return send({ lines: [['Opening balance (manual journal)', 18000, 0, 400], ['TRF-ALFHO-000006', 85, 0, 8], ['SPY-ALFSLL-000008 for CST-ALFSLL-000004 (ALFSLL)', 0, 320, 30], ['EXP-ALFTMT-000020 paid for ALFTMT', 0, 180, 5]]
       .map(([memo, dr, cr, h]) => ({ debit: dr, credit: cr, journal_entries: { entry_date: T(h).slice(0, 10), memo } })) });
-    if (v === 'cash') return send({ date: D(0), currency: 'OMR', day: { opening: 980, cash_in: 345.5, cash_out: 85, expected: 1240.5, last_closed: D(1) }, closings: [{ id: 2, close_date: D(1), expected: 980, counted: 980, difference: 0, closed_by_name: 'Adhil' }] });
+    if (v === 'cash') {
+      const dt = D(0), at = (h, m) => `${dt}T${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:00Z`, L = (a, dr, cr = 0) => ({ account_code: a, debit: dr, credit: cr });
+      const day = { opening: 980, cash_in: 345.5, cash_out: 85, expected: 1240.5, last_closed: D(1) };
+      const daybook = buildDaybook(day, [
+        { source: 'transfer', source_id: 14, created_at: at(6, 0), created_by_name: 'Adhil', memo: 'TRF-ALFSNY-000014 from ALFSNY', journal_lines: [L('1000', 345.5), L('1160', 0, 345.5)] },
+        { source: 'payment', source_id: 2, created_at: at(6, 40), created_by_name: 'Ali', journal_lines: [L('1022', 20), L('1160', 0, 20)] },
+        { source: 'expense', source_id: 9, created_at: at(9, 15), created_by_name: 'Adhil', memo: 'EXP-ALFHO-000009', journal_lines: [L('5200', 85), L('1000', 0, 85)] }],
+        { payments: { 2: { receipt_no: 'RCT-ALFSLL-000089', customer_name: 'Fathima S.', method: 'card', bank: 'NBO - AKOORTH', branch_code: 'ALFSLL' } },
+          expenses: { 9: { expense_no: 'EXP-ALFHO-000009', account_name: 'Rent', paid_to: 'Landlord', notes: 'December' } } });
+      return send({ branch: 'ALFHO', branch_name: 'Al-Farha Main Office', date: dt, currency: 'OMR', day, days: [{ currency: 'OMR', ...day, daybook, notes_coins: DENOMINATIONS.OMR }], closings: [{ id: 2, close_date: D(1), expected: 980, counted: 980, difference: 0, closed_by_name: 'Adhil' }] });
+    }
   }
   if (u.pathname === '/api/warehouse') {
     const tokOk = Boolean(req.headers['x-warehouse-token']);
-    if (req.method === 'POST') { const exp = new Date(performance.timeOrigin + performance.now() + 30 * 60e3).toISOString(); return send({ success: true, token: 'mock.' + Date.now(), expires_at: exp, purchase_no: 'PUR-CWH-000004' }); }
+    if (req.method === 'POST') { const exp = new Date(performance.timeOrigin + performance.now() + 30 * 60e3).toISOString(); return send({ success: true, token: 'mock.' + Date.now(), expires_at: exp, purchase_no: 'PUR-CWH-000004', request_no: 'SRQ-ALFSLL-000006', total: 7.5 }); }
     const v = u.searchParams.get('view') || 'status';
     if (v === 'status') return send({ access: true, warehouse: 'CWH', warehouse_name: 'Central Warehouse Muscat', currency: 'OMR', has_pin: false, locked_until: null, unlocked: tokOk });
     if (!tokOk) { res.statusCode = 423; return send({ error: 'Warehouse is locked — enter your PIN.' }); }
@@ -237,7 +247,7 @@ http.createServer((req, res) => {
       { id: 5, request_no: 'SRQ-ALFSLL-000005', warehouse: 'CWH', branch_code: 'ALFSLL', currency: 'OMR', status: 'requested', lines: [{ product_id: 1, name: 'Carton box large', unit: 'pcs', qty_requested: 40 }, { product_id: 2, name: 'Bubble roll', unit: 'roll', qty_requested: 3 }], total: 0, notes: 'Weekend rush', requested_at: new Date(now - 3600e3).toISOString(), requested_by: 'Fathima Salim' },
       { id: 4, request_no: 'SRQ-ALFSNY-000004', warehouse: 'CWH', branch_code: 'ALFSNY', currency: 'OMR', status: 'dispatched', lines: [{ product_id: 1, name: 'Carton box large', unit: 'pcs', qty_requested: 20, qty_sent: 20, unit_price: 0.75 }], total: 15, requested_at: new Date(now - 2 * 864e5).toISOString(), requested_by: 'Rashid', dispatched_at: new Date(now - 864e5).toISOString() }],
       stock: [{ product_id: 1, qty: 30, sell_price: 0.75 }, { product_id: 2, qty: 12, sell_price: 4.5 }] });
-    if (v === 'stock') return send({ currency: 'OMR', items: [{ id: 1, sku: 'CTN-L', name: 'Carton box large', unit: 'pcs', qty: 30, avg_cost: 0.5, sell_price: 0.75, reorder_level: 50 }, { id: 2, sku: 'BUB-R', name: 'Bubble roll', unit: 'roll', qty: 12, avg_cost: 3.2, sell_price: 4.5, reorder_level: 4 }],
+    if (v === 'stock') return send({ currency: 'OMR', branches: [{ branch_code: 'ALFSLL', branch_name: 'Salalah HQ' }, { branch_code: 'ALFSNY', branch_name: 'Sannayya' }], items: [{ id: 1, sku: 'CTN-L', name: 'Carton box large', unit: 'pcs', qty: 30, avg_cost: 0.5, sell_price: 0.75, reorder_level: 50 }, { id: 2, sku: 'BUB-R', name: 'Bubble roll', unit: 'roll', qty: 12, avg_cost: 3.2, sell_price: 4.5, reorder_level: 4 }],
       moves: [{ created_at: new Date(now - 864e5).toISOString(), products: { name: 'Carton box large' }, kind: 'transfer_out', qty: -20, note: 'SRQ-ALFSNY-000004 → ALFSNY', created_by_name: 'Adhil' }, { created_at: new Date(now - 3 * 864e5).toISOString(), products: { name: 'Carton box large' }, kind: 'purchase', qty: 50, note: 'PUR-CWH-000003', created_by_name: 'Adhil' }] });
     if (v === 'purchases') return send({ suppliers: [{ id: 1, name: 'Muscat Packaging LLC' }], purchases: [{ id: 3, purchase_no: 'PUR-CWH-000003', purchase_date: new Date(now - 3 * 864e5).toISOString().slice(0, 10), bill_ref: 'MP-2231', suppliers: { name: 'Muscat Packaging LLC' }, lines: [{ qty: 50, description: 'Carton box large' }], total: 25, balance: 25, currency: 'OMR', status: 'unpaid' }] });
   }

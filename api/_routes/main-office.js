@@ -21,6 +21,7 @@
 //        { action:'cash_close', counted, notes, date }
 import { requireSession, serviceHeaders } from '../_lib/auth.js';
 import { canMainOffice, mainOfficeOf, pinAction } from '../_lib/pin.js';
+import { addDaybooks, countDenominations } from '../_lib/daybook.js';
 
 const enc = encodeURIComponent;
 class UserError extends Error { constructor(m, s = 400) { super(m); this.status = s; } }
@@ -167,11 +168,14 @@ export default async function handler(req, res) {
             }
             if (q.view === 'cash') {
                 const date = /^\d{4}-\d{2}-\d{2}$/.test(String(q.date || '')) ? q.date : today();
+                const cur = mo.currency || 'OMR';
                 const [day, closings] = await Promise.all([
-                    rpc('cash_day', { p_branch: M, p_currency: mo.currency || 'OMR', p_date: date }),
+                    rpc('cash_day', { p_branch: M, p_currency: cur, p_date: date }),
                     get(`cash_closings?branch_code=eq.${enc(M)}&select=*&order=close_date.desc&limit=60`)
                 ]);
-                return res.status(200).json({ date, currency: mo.currency || 'OMR', day, closings });
+                // same shape as a branch's Close today's cash: one day per currency, each with its daybook
+                const days = await addDaybooks(get, M, date, [{ currency: cur, ...day }]);
+                return res.status(200).json({ branch: M, branch_name: mo.branch_name || M, date, currency: cur, day, days, closings });
             }
             throw new UserError('Unknown view.');
         }
@@ -225,7 +229,12 @@ export default async function handler(req, res) {
                 return res.status(200).json({ success: true, ...(await rpc('bank_account_edit', { p_code: String(b.account_code || ''), p_name: str(b.name, 80), p_bank: str(b.bank, 80),
                     p_account_no: str(b.account_no, 40), p_pos: typeof b.pos === 'boolean' ? b.pos : null, p_active: typeof b.active === 'boolean' ? b.active : null })) });
             case 'cash_close':
-                return res.status(200).json({ success: true, ...(await rpc('cash_close', { p_branch: M, p_currency: mo.currency || 'OMR', p_date: b.date || today(), p_counted: num(b.counted), p_notes: str(b.notes), p_user_name: userName })) });
+            {
+                // notes and coins counted: the total of the count is the counted cash
+                const cur = mo.currency || 'OMR';
+                const den = countDenominations(cur, b.denominations);
+                return res.status(200).json({ success: true, ...(await rpc('cash_close', { p_branch: M, p_currency: cur, p_date: b.date || today(), p_counted: den ? den.total : num(b.counted), p_notes: str(b.notes), p_user_name: userName, p_denominations: den ? den.counts : null })) });
+            }
             default: throw new UserError('Unknown action.');
         }
     } catch (err) {

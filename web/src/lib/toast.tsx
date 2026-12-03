@@ -1,5 +1,6 @@
 // Same as UI.toast / UI.beep: bottom-right messages, green for success (4.5 s), coral for problems (8 s).
 import { createStore, useStore } from './store';
+import { scanSound } from './sounds';
 
 type Toast = { id: number; ok: boolean; msg: string };
 const toasts = createStore<Toast[]>([]);
@@ -11,13 +12,8 @@ export function toast(ok: boolean, msg: string) {
     setTimeout(() => toasts.set(list => list.filter(t => t.id !== id)), ok ? 4500 : 8000);
 }
 
-/** Scanner feedback tone. */
-export function beep(ok: boolean) {
-    try {
-        const a = new AudioContext(), o = a.createOscillator();
-        o.frequency.value = ok ? 880 : 220; o.connect(a.destination); o.start(); o.stop(a.currentTime + 0.12);
-    } catch { /* no audio */ }
-}
+/** Scanner feedback tone (lib/sounds.ts): a short high beep, or two low buzzes for a problem. */
+export function beep(ok: boolean) { scanSound(ok); }
 
 export function Toaster() {
     const list = useStore(toasts);

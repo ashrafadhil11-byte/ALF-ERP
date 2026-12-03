@@ -9,7 +9,8 @@ import { api } from '../lib/api';
 import { useLive } from '../lib/live';
 import { confirm } from '../lib/dialogs';
 import { session } from '../lib/session';
-import { beep, toast } from '../lib/toast';
+import { toast } from '../lib/toast';
+import { checkInSound } from '../lib/sounds';
 import './attendance.css';
 import { branchPcToken } from '../lib/branchPc';
 import { BranchComputers } from '../components/BranchComputers';
@@ -59,7 +60,8 @@ function ModalHead({ title, sub, subId }: { title: string; sub?: string; subId?:
 export function Attendance() {
     const qc = useQueryClient();
     const isMgr = ['super_admin', 'head_office', 'branch_manager'].includes(session.role());
-    const [tab, setTab] = useState<Tab>('me');
+    // ?tab=leave (from a leave notification) opens the requests for managers
+    const [tab, setTab] = useState<Tab>(() => { try { return isMgr && new URLSearchParams(window.location.search).get('tab') === 'leave' ? 'leave' : 'me'; } catch { return 'me'; } });
     const [view, setView] = useState<{ tab: Tab; d: any; n: number } | null>(null);   // what the pane shows (kept until the next one is loaded)
     const [error, setError] = useState<string | null>(null);
     const [leaveCount, setLeaveCount] = useState('');
@@ -128,7 +130,7 @@ export function Attendance() {
             toast(true, ({ in: `Checked in at ${hm(rec.check_in)}${rec.late_min ? ` — ${rec.late_min} min late` : ''}.`, break: `Break started at ${hm(rec.break_started_at)}.`,
                 resume: `Back from break${rec.break_over_min ? ` — ${rec.break_over_min} min over` : ''}.`, out: `Checked out at ${hm(rec.check_out)}. Worked ${hrs(rec.worked_min)}.` } as Record<string, string>)[kind]);
             qc.invalidateQueries({ queryKey: ['attendance', 'status'] });   // the top-bar buttons follow
-            beep(true);
+            checkInSound(kind);
             show();
         } catch (e) { toast(false, (e as Error).message); setBusy(null); setGpsNote((e as Error).message); }
     }

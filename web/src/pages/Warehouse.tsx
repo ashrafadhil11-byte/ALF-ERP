@@ -205,11 +205,39 @@ export function Warehouse() {
         catch (err) { toast(false, (err as Error).message); }
     };
     const [itemOpen, setItemOpen] = useState(false);
-    const [it, setIt] = useState({ sku: '', unit: 'pcs', name: '', price: '' });
+    const [it, setIt] = useState<{ id?: number; sku: string; unit: string; name: string; price: string; active?: boolean }>({ sku: '', unit: 'pcs', name: '', price: '' });
+    // items are shared: every branch sees the same name, code and unit (each keeps its own stock and selling price)
     const saveItem = async (e: React.FormEvent) => {
         e.preventDefault();
-        try { await wh('/api/warehouse', { method: 'POST', body: { action: 'item', sku: it.sku, name: it.name, unit: it.unit, sell_price: it.price } }); setItemOpen(false); toast(true, 'Item added.'); show(); }
-        catch (err) { toast(false, (err as Error).message); }
+        try {
+            if (it.id) await wh('/api/warehouse', { method: 'POST', body: { action: 'item_edit', id: it.id, sku: it.sku, name: it.name, unit: it.unit, active: it.active !== false } });
+            else await wh('/api/warehouse', { method: 'POST', body: { action: 'item', sku: it.sku, name: it.name, unit: it.unit, sell_price: it.price } });
+            setItemOpen(false); toast(true, it.id ? 'Item saved — branches see the change.' : 'Item added.'); show();
+        } catch (err) { toast(false, (err as Error).message); }
+    };
+
+    // ---------- send stock to a branch without a request ----------
+    const [pushOpen, setPushOpen] = useState(false);
+    const [push, setPush] = useState({ branch: '', notes: '' });
+    const [pLines, setPLines] = useState<{ k: number; prod: string; qty: string; price: string }[]>([]);
+    const [pBusy, setPBusy] = useState(false);
+    const sendable = () => (data.current.stock?.items || []).filter((i: any) => i.active !== false && +i.qty > 0);
+    const pLine = () => { const i = sendable()[0]; return { k: Date.now() + Math.random(), prod: i ? String(i.id) : '', qty: '', price: i && +i.sell_price ? (+i.sell_price).toFixed(dp()) : '' }; };
+    const openPush = () => {
+        if (!sendable().length) return toast(false, 'Nothing in stock to send — make a purchase first.');
+        setPush({ branch: '', notes: '' }); setPLines([pLine()]); setPushOpen(true);
+    };
+    const pTotal = pLines.reduce((t, l) => t + (+l.qty || 0) * (+l.price || 0), 0);
+    const doPush = async (e: React.FormEvent) => {
+        e.preventDefault();
+        const lines = pLines.filter(l => l.prod && +l.qty > 0).map(l => ({ product_id: +l.prod, qty: +l.qty, unit_price: +l.price || undefined }));
+        if (!push.branch) return toast(false, 'Choose the branch.');
+        if (!lines.length) return toast(false, 'Enter the quantities to send.');
+        setPBusy(true);
+        try {
+            const r = await wh('/api/warehouse', { method: 'POST', body: { action: 'send', branch: push.branch, lines, notes: push.notes } });
+            setPushOpen(false); toast(true, `${r.request_no} sent to ${push.branch} — they receive it in Accounts → Stock.`); show();
+        } catch (err) { toast(false, (err as Error).message); } finally { setPBusy(false); }
     };
 
     // ---------- purchases ----------
@@ -281,18 +309,19 @@ export function Warehouse() {
         const value = d.items.reduce((t: number, i: any) => t + i.qty * i.avg_cost, 0);
         return <>
             <div className="flex flex-wrap justify-between items-center gap-3 mb-3"><p className="text-xs text-gray-500">Stock value at cost <b className="money text-gray-900">{money(value)}</b></p>
-                <button type="button" id="newItem" className="btn btn-dark btn-sm" onClick={() => { setIt({ sku: '', unit: 'pcs', name: '', price: '' }); setItemOpen(true); }}><Icon name="plus" />New item</button></div>
+                <div className="flex gap-2"><button type="button" id="pushStock" className="btn btn-coral btn-sm" onClick={openPush}><Icon name="truck" />Send stock to a branch</button>
+                    <button type="button" id="newItem" className="btn btn-dark btn-sm" onClick={() => { setIt({ sku: '', unit: 'pcs', name: '', price: '' }); setItemOpen(true); }}><Icon name="plus" />New item</button></div></div>
             <Table heads={[['Item'], ['In stock', 'right'], ['Avg cost', 'right'], ['Price to branches'], ['Reorder at'], ['']]} empty="No stock items yet. Add one, then make a purchase.">
                 {d.items.map((i: any) => {
                     const low = i.reorder_level && i.qty <= i.reorder_level;
                     return (
-                        <tr key={i.id} className={low ? 'low' : ''} data-item={i.id}>
-                            <td className="p-3 pl-4" data-label="Item"><b>{i.name}</b><span className="block text-[10px] text-gray-400 font-mono">{i.sku}</span></td>
+                        <tr key={i.id} className={`${low ? 'low' : ''} ${i.active === false ? 'opacity-50' : ''}`} data-item={i.id}>
+                            <td className="p-3 pl-4" data-label="Item"><b>{i.name}</b>{i.active === false && <span className="pill-tag pill-gray ml-1.5">Not in use</span>}<span className="block text-[10px] text-gray-400 font-mono">{i.sku}</span></td>
                             <td className="p-3 text-right font-extrabold" data-label="In stock">{i.qty + ' '}<span className="text-[10px] text-gray-400 font-medium">{i.unit}</span>{low ? <span className="block text-[10px] text-[#D55C48]">reorder</span> : null}</td>
                             <td className="p-3 text-right money" data-label="Avg cost">{money(i.avg_cost)}</td>
                             <td className="p-3" data-label="Price to branches"><SafeNumber value={i.sell_price} step="0.001" label={`Price to branches for ${i.name}`} format={(v) => v.toFixed(dp())} onSave={(v) => savePrice(i, { sell_price: v })} /></td>
                             <td className="p-3" data-label="Reorder at"><SafeNumber value={i.reorder_level || null} width="!w-20" label={`Reorder level for ${i.name}`} empty="Set" onSave={(v) => savePrice(i, { reorder_level: v })} /></td>
-                            <td className="p-3 pr-4 text-right whitespace-nowrap" data-label=""><button type="button" className="btn btn-light btn-sm" data-count onClick={() => count(i)}>Count</button></td></tr>
+                            <td className="p-3 pr-4 text-right whitespace-nowrap" data-label=""><button type="button" className="btn btn-light btn-sm mr-1.5" data-edit onClick={() => { setIt({ id: i.id, sku: i.sku, unit: i.unit, name: i.name, price: '', active: i.active !== false }); setItemOpen(true); }}>Edit</button><button type="button" className="btn btn-light btn-sm" data-count onClick={() => count(i)}>Count</button></td></tr>
                     );
                 })}
             </Table>
@@ -358,6 +387,37 @@ export function Warehouse() {
             </div>
         </Modal>
 
+        <Modal id="pushModal" open={pushOpen} onClose={() => setPushOpen(false)} panelClassName="max-w-2xl">
+            <div className="flex justify-between items-start pb-4 border-b border-gray-100 gap-4">
+                <div><h3 className="text-lg font-extrabold">Send stock to a branch</h3><p className="text-xs text-gray-400 mt-0.5">No request needed. Stock leaves the warehouse now; the branch receives it and owes the total (internal invoice).</p></div>
+                <CloseX />
+            </div>
+            <form id="pushForm" className="my-5 space-y-3 overflow-y-auto custom-scrollbar" onSubmit={doPush}>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div><label className="ui-label" htmlFor="pBranch">To branch <span className="req">*</span></label><select id="pBranch" className="field" required value={push.branch} onChange={e => setPush({ ...push, branch: e.target.value })}>
+                        <option value="">Choose…</option>{(data.current.stock?.branches || []).map((b: any) => <option key={b.branch_code} value={b.branch_code}>{`${b.branch_name || b.branch_code} (${b.branch_code})`}</option>)}</select></div>
+                    <div><label className="ui-label" htmlFor="pNotes">Note</label><input id="pNotes" className="field" placeholder="e.g. monthly top-up" value={push.notes} onChange={e => setPush({ ...push, notes: e.target.value })} /></div>
+                </div>
+                <div className="space-y-2">
+                    {pLines.map(l => {
+                        const item = sendable().find((i: any) => String(i.id) === l.prod);
+                        return <div key={l.k} className="grid grid-cols-12 gap-2 items-center bg-[#F8F8FA] rounded-2xl p-2" data-pl>
+                            <select className="field !py-2 col-span-12 sm:col-span-5" aria-label="Item" value={l.prod} onChange={e => { const i = sendable().find((x: any) => String(x.id) === e.target.value); setPLines(ls => ls.map(x => x.k === l.k ? { ...x, prod: e.target.value, price: i && +i.sell_price ? (+i.sell_price).toFixed(dp()) : '' } : x)); }}>
+                                {sendable().map((i: any) => <option key={i.id} value={i.id}>{`${i.name} — ${+i.qty} ${i.unit} in stock`}</option>)}
+                            </select>
+                            <input type="number" min="0" step="any" max={item ? +item.qty : undefined} className="field !py-2 col-span-4 sm:col-span-2" placeholder="Qty" aria-label="Qty to send" value={l.qty} onChange={e => setPLines(ls => ls.map(x => x.k === l.k ? { ...x, qty: e.target.value } : x))} />
+                            <input type="number" min="0" step="0.001" className="field !py-2 col-span-6 sm:col-span-4" placeholder="Price each to branch" aria-label="Price each to branch" value={l.price} onChange={e => setPLines(ls => ls.map(x => x.k === l.k ? { ...x, price: e.target.value } : x))} />
+                            <button type="button" className="icon-btn col-span-2 sm:col-span-1 justify-self-end" aria-label="Remove line" onClick={() => setPLines(ls => ls.length > 1 ? ls.filter(x => x.k !== l.k) : ls)}><Icon name="x" cls="w-3 h-3" /></button></div>;
+                    })}
+                </div>
+                <button type="button" className="btn btn-light btn-sm" onClick={() => setPLines(ls => [...ls, pLine()])}><Icon name="plus" />Add item</button>
+                <div className="flex justify-between items-center gap-3 pt-4 border-t border-gray-100">
+                    <span className="text-xs text-gray-500">Total to branch <b className="money text-gray-900">{pushOpen ? money(pTotal) : ''}</b></span>
+                    <button className="btn btn-coral" disabled={pBusy}>Send to branch</button>
+                </div>
+            </form>
+        </Modal>
+
         <Modal id="buyModal" open={buyOpen} onClose={() => setBuyOpen(false)} panelClassName="max-w-2xl">
             <div className="flex justify-between items-start pb-4 border-b border-gray-100 gap-4">
                 <div><h3 className="text-lg font-extrabold">Purchase into the warehouse</h3><p className="text-xs text-gray-400 mt-0.5">Stock goes up at the cost you paid.</p></div>
@@ -375,7 +435,7 @@ export function Warehouse() {
                     {bLines.map(l => (
                         <div key={l.k} className="grid grid-cols-12 gap-2 items-center bg-[#F8F8FA] rounded-2xl p-2" data-bl>
                             <select className="field !py-2 col-span-12 sm:col-span-6" data-prod aria-label="Item" value={l.prod} onChange={e => setBLines(ls => ls.map(x => x.k === l.k ? { ...x, prod: e.target.value } : x))}>
-                                {(data.current.stock?.items || []).map((i: any) => <option key={i.id} value={i.id}>{`${i.name} (${i.unit})`}</option>)}
+                                {(data.current.stock?.items || []).filter((i: any) => i.active !== false).map((i: any) => <option key={i.id} value={i.id}>{`${i.name} (${i.unit})`}</option>)}
                             </select>
                             <input type="number" min="0" step="any" className="field !py-2 col-span-4 sm:col-span-2" data-qty placeholder="Qty" aria-label="Qty" value={l.qty} onChange={e => setBLines(ls => ls.map(x => x.k === l.k ? { ...x, qty: e.target.value } : x))} />
                             <input type="number" min="0" step="0.001" className="field !py-2 col-span-6 sm:col-span-3" data-cost placeholder="Cost each" aria-label="Cost each" value={l.cost} onChange={e => setBLines(ls => ls.map(x => x.k === l.k ? { ...x, cost: e.target.value } : x))} />
@@ -392,15 +452,16 @@ export function Warehouse() {
 
         <Modal id="itemModal" open={itemOpen} onClose={() => setItemOpen(false)} panelClassName="max-w-md">
             <div className="flex justify-between items-start pb-4 border-b border-gray-100 gap-4">
-                <h3 className="text-lg font-extrabold">New stock item</h3>
+                <div><h3 className="text-lg font-extrabold">{it.id ? `Edit ${it.name}` : 'New stock item'}</h3><p className="text-xs text-gray-400 mt-0.5">Shared with every branch — each branch sets its own selling price.</p></div>
                 <CloseX />
             </div>
             <form id="itemForm" className="my-5 grid grid-cols-2 gap-3" onSubmit={saveItem}>
                 <div><label className="ui-label" htmlFor="iSku">Item code</label><input id="iSku" className="field" placeholder="CTN-L" required value={it.sku} onChange={e => setIt({ ...it, sku: e.target.value })} /></div>
                 <div><label className="ui-label" htmlFor="iUnit">Unit</label><input id="iUnit" className="field" value={it.unit} onChange={e => setIt({ ...it, unit: e.target.value })} /></div>
                 <div className="col-span-2"><label className="ui-label" htmlFor="iName">Name</label><input id="iName" className="field" placeholder="Carton box large" required value={it.name} onChange={e => setIt({ ...it, name: e.target.value })} /></div>
-                <div className="col-span-2"><label className="ui-label" htmlFor="iPrice">Price to branches</label><input id="iPrice" type="number" step="0.001" min="0" className="field" value={it.price} onChange={e => setIt({ ...it, price: e.target.value })} /></div>
-                <div className="col-span-2 flex justify-end"><button className="btn btn-coral">Add item</button></div>
+                {it.id ? <label className="col-span-2 flex items-center gap-2 text-xs font-bold"><input id="iActive" type="checkbox" className="w-4 h-4" checked={it.active !== false} onChange={e => setIt({ ...it, active: e.target.checked })} />In use (untick to hide it from requests and sales)</label>
+                    : <div className="col-span-2"><label className="ui-label" htmlFor="iPrice">Price to branches</label><input id="iPrice" type="number" step="0.001" min="0" className="field" value={it.price} onChange={e => setIt({ ...it, price: e.target.value })} /></div>}
+                <div className="col-span-2 flex justify-end"><button className="btn btn-coral">{it.id ? 'Save item' : 'Add item'}</button></div>
             </form>
         </Modal>
     </>;

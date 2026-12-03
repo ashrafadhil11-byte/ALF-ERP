@@ -10,7 +10,8 @@
 //   GET  ?view=requests | stock | purchases
 //   POST { action:'dispatch', id, lines } | { action:'reject', id, reason } | { action:'price', product_id, sell_price, reorder_level }
 //        | { action:'count', product_id, counted, note } | { action:'purchase', supplier_id?, pay_method, lines, bill_ref?, date? }
-//        | { action:'item', sku, name, unit, sell_price }
+//        | { action:'item', sku, name, unit, sell_price } | { action:'item_edit', id, sku, name, unit, active }
+//        | { action:'send', branch, lines:[{ product_id, qty, unit_price? }], notes? }   stock to a branch without a request
 //        | { action:'receive', awbs, pieces?, note? }   inbound: shipments sent to this warehouse arrive
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { warehouseOf, isSuperAdmin, pinAction } from '../_lib/pin.js';
@@ -96,13 +97,14 @@ export default async function handler(req, res) {
                 return res.status(200).json({ cargo, incoming });
             }
             if (q.view === 'stock') {
-                const [products, stock, moves] = await Promise.all([
-                    get('products?track_stock=is.true&active=is.true&select=id,sku,name,unit&order=name'),
+                const [products, stock, moves, branches] = await Promise.all([
+                    get('products?track_stock=is.true&select=id,sku,name,unit,active&order=active.desc,name'),
                     get(`branch_products?branch_code=eq.${enc(wh)}&select=*`),
-                    get(`stock_moves?branch_code=eq.${enc(wh)}&select=*,products(name,unit)&order=created_at.desc&limit=80`)
+                    get(`stock_moves?branch_code=eq.${enc(wh)}&select=*,products(name,unit)&order=created_at.desc&limit=80`),
+                    get('branches?branch_type=neq.warehouse&select=branch_code,branch_name&order=branch_name')
                 ]);
                 return res.status(200).json({
-                    currency: whRow.currency, moves,
+                    currency: whRow.currency, moves, branches: branches.filter(x => x.branch_code !== wh),
                     items: products.map(p => { const s = stock.find(x => x.product_id === p.id) || {}; return { ...p, qty: +s.qty || 0, avg_cost: +s.avg_cost || 0, sell_price: +s.sell_price || 0, reorder_level: +s.reorder_level || 0 }; })
                 });
             }
@@ -170,6 +172,30 @@ export default async function handler(req, res) {
                 if (!r.ok) throw new UserError(/duplicate|unique/i.test(out.message || '') ? `Item code ${sku} is already used.` : 'Could not save.');
                 await fetch(`${rest}/branch_products?on_conflict=branch_code,product_id`, { method: 'POST', headers: { ...serviceHeaders(), Prefer: 'resolution=merge-duplicates' }, body: JSON.stringify({ branch_code: wh, product_id: out[0].id, sell_price: num(b.sell_price) || 0 }) });
                 return res.status(200).json({ success: true, id: out[0].id });
+            }
+            case 'item_edit': {
+                // the item as every branch sees it (name, code, unit); stock and prices stay as they are
+                const id = Number(b.id);
+                if (!id) throw new UserError('Item not found.', 404);
+                const sku = String(b.sku || '').trim().toUpperCase().replace(/\s+/g, '-');
+                if (!/^[A-Z0-9-]{2,20}$/.test(sku)) throw new UserError('Item code: 2–20 letters, numbers or dashes.');
+                if (!str(b.name, 80)) throw new UserError('Enter the item name.');
+                const r = await fetch(`${rest}/products?id=eq.${id}&track_stock=is.true`, { method: 'PATCH', headers: { ...serviceHeaders(), Prefer: 'return=representation' },
+                    body: JSON.stringify({ sku, name: str(b.name, 80), unit: str(b.unit, 10) || 'pcs', active: b.active !== false }) });
+                const out = await r.json().catch(() => ({}));
+                if (!r.ok) throw new UserError(/duplicate|unique/i.test(out.message || '') ? `Item code ${sku} is already used.` : 'Could not save.');
+                if (!out.length) throw new UserError('Item not found.', 404);
+                return res.status(200).json({ success: true });
+            }
+            case 'send': {
+                // stock to a branch without a request: made and dispatched in one go; the branch receives it as usual
+                const to = String(b.branch || '').trim().toUpperCase();
+                if (!to || to === wh) throw new UserError('Choose the branch to send to.');
+                const lines = (Array.isArray(b.lines) ? b.lines : []).slice(0, 60)
+                    .map(l => ({ product_id: Number(l.product_id), qty: num(l.qty), ...(num(l.unit_price) > 0 ? { unit_price: num(l.unit_price) } : {}) }))
+                    .filter(l => l.product_id && l.qty > 0);
+                if (!lines.length) throw new UserError('Add at least one item with a quantity.');
+                return res.status(200).json({ success: true, ...(await rpc('stock_send', { p_warehouse: wh, p_branch: to, p_lines: lines, p_notes: str(b.notes, 200) || null, p_user_name: userName })) });
             }
             default: throw new UserError('Unknown action.');
         }

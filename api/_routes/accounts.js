@@ -12,7 +12,7 @@
 //                | rate_save | rate_delete | account_save | journal, ... }
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { pickCard, priceFor, quoteShipment, cleanLines, PAY_MAP, pickPayAccount } from '../_lib/accounts.js';
-import { buildDaybook, countDenominations, DENOMINATIONS } from '../_lib/daybook.js';
+import { addDaybooks, countDenominations } from '../_lib/daybook.js';
 
 const enc = encodeURIComponent;
 const FULL = ADMIN_ROLES;                         // super_admin, head_office
@@ -222,24 +222,7 @@ export default async function handler(req, res) {
                 const currencies = [...new Set([br.currency || 'OMR', ...used.map(u => u.currency)])];
                 const days = await Promise.all(currencies.map(async c => ({ currency: c, ...(await rpc('cash_day', { p_branch: b, p_currency: c, p_date: date })) })));
                 const closings = await get(`cash_closings?branch_code=eq.${enc(b)}&select=*&order=close_date.desc,currency&limit=60`);
-                // the daybook: every money movement of the day, receipts split into cargo / packing materials
-                const entries = await get(`journal_entries?branch_code=eq.${enc(b)}&entry_date=eq.${enc(date)}&source=neq.closing&select=id,currency,source,source_id,memo,created_at,created_by_name,journal_lines(account_code,debit,credit)&order=created_at&limit=2000`);
-                const ids = (src) => [...new Set(entries.filter(e => e.source === src && e.source_id).map(e => e.source_id))];
-                const inList = (a) => a.map(enc).join(',');
-                const pIds = ids('payment'), xIds = ids('expense');
-                const [pays, banks] = await Promise.all([
-                    pIds.length ? get(`payments?id=in.(${inList(pIds)})&select=id,receipt_no,method,customer_name,invoice_id,bank_account`) : [],
-                    get('money_accounts?select=account_code,name')
-                ]);
-                const bankName = Object.fromEntries(banks.map(m => [m.account_code, m.name]));
-                const iIds = [...new Set(pays.map(p => p.invoice_id).filter(Boolean))];
-                const [invs, exps] = await Promise.all([
-                    iIds.length ? get(`invoices?id=in.(${inList(iIds)})&select=id,invoice_no,lines`) : [],
-                    xIds.length ? get(`expenses?id=in.(${inList(xIds)})&select=id,expense_no,paid_to,notes,accounts(name)`) : []
-                ]);
-                const byId = (rows, f = r => r) => Object.fromEntries(rows.map(r => [r.id, f(r)]));
-                const refs = { payments: byId(pays, p => ({ ...p, bank: p.bank_account ? bankName[p.bank_account] || p.bank_account : null })), invoices: byId(invs), expenses: byId(exps, x => ({ ...x, account_name: x.accounts?.name || null })) };
-                for (const d of days) { d.daybook = buildDaybook(d, entries.filter(e => e.currency === d.currency), refs); d.notes_coins = DENOMINATIONS[String(d.currency).toUpperCase()] || null; }
+                await addDaybooks(get, b, date, days);
                 return res.status(200).json({ branch: b, branch_name: br.branch_name || b, date, days, closings });
             }
             if (view === 'rates' || view === 'pricing') {
@@ -364,7 +347,7 @@ export default async function handler(req, res) {
             }
             case 'payment': {
                 const inv = own((await get(`invoices?id=eq.${enc(b.invoice_id)}&select=id,branch_code`))[0]);
-                const out = await rpc('payment_record', { p_invoice_id: inv.id, p_amount: num(b.amount), p_method: PAY_MAP[b.method] || b.method, p_reference: b.reference || null, p_user_name: userName,
+                const out = await rpc(b.round_off === true ? 'payment_record_round' : 'payment_record', { p_invoice_id: inv.id, p_amount: num(b.amount), p_method: PAY_MAP[b.method] || b.method, p_reference: b.reference || null, p_user_name: userName,
                     p_account: await bankFor(inv.branch_code, b.method, b.pay_account) });
                 return res.status(200).json({ success: true, ...out });
             }
@@ -525,6 +508,19 @@ export default async function handler(req, res) {
                     });
                 }
                 return res.status(200).json({ success: true, id });
+            }
+            case 'branch_price': {
+                // each branch decides its own selling price for packing materials (and when to reorder); nothing else changes
+                const branch = writeBranch(b.branch_code);
+                const id = Number(b.product_id);
+                if (!id || !(await get(`products?id=eq.${id}&select=id`)).length) throw new UserError('Item not found.', 404);
+                const price = num(b.sell_price);
+                if (price === null || price < 0) throw new UserError('Enter the selling price (0 = not sold here).');
+                const row = { branch_code: branch, product_id: id, sell_price: price };
+                if (b.reorder_level !== undefined && b.reorder_level !== '') row.reorder_level = Math.max(0, num(b.reorder_level) || 0);
+                const r = await fetch(`${rest}/branch_products?on_conflict=branch_code,product_id`, { method: 'POST', headers: { ...serviceHeaders(), Prefer: 'resolution=merge-duplicates' }, body: JSON.stringify(row) });
+                if (!r.ok) throw new UserError('Could not save.');
+                return res.status(200).json({ success: true });
             }
             case 'supplier_save': {
                 if (!str(b.name, 80)) throw new UserError('Enter the supplier name.');

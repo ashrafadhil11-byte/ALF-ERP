@@ -133,3 +133,19 @@ test('transfers: boxes sent / boxes received are passed to the database', async 
     assert.deepEqual(calls.find(c => c.url.includes('transfer_inbound')).body.p_pieces, { A1: [1] });
     assert.deepEqual(r.body.results[0].missing, [2]);
 });
+
+test('notifications: leave requests reach the branch manager; the answer reaches the person who asked', async () => {
+    const calls = fake({ id: 'u1', role: 'branch_manager', branch: 'ALFSNY', full_name: 'Mgr', notif_seen_at: '2026-11-16T10:00:00Z' }, {
+        '/rest/v1/leave_requests?status=eq.pending': () => [{ id: 4, employee_id: 'u7', branch_code: 'ALFSNY', leave_type: 'annual', from_date: '2026-12-10', to_date: '2026-12-12', days: 3, reason: 'Family', requested_at: '2026-11-16T11:00:00Z' }],
+        '/rest/v1/leave_requests?employee_id=eq.u1': () => [{ id: 2, leave_type: 'sick', from_date: '2026-11-20', to_date: '2026-11-20', days: 1, status: 'approved', decided_by: 'Boss', decided_at: '2026-11-16T12:00:00Z' }],
+        '/rest/v1/employees?id=in.(u7)': () => [{ id: 'u7', full_name: 'Rashid' }]
+    });
+    const r = res();
+    await notifications(req('GET'), r);
+    const t = r.body.items.map(n => n.title);
+    assert.ok(t.includes('Leave request · Rashid'), JSON.stringify(t));
+    assert.ok(t.includes('Your leave was approved · 2026-11-20'));
+    assert.equal(r.body.items.find(n => n.title.startsWith('Leave request')).href, 'attendance.html?tab=leave');
+    const q = calls.find(c => c.url.includes('leave_requests?status=eq.pending')).url;
+    assert.ok(q.includes('branch_code=eq.ALFSNY') && q.includes('employee_id=neq.u1'));
+});

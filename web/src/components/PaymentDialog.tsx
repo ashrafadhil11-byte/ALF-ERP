@@ -7,6 +7,7 @@ import { Icon } from './Icon';
 import { api } from '../lib/api';
 import { toast } from '../lib/toast';
 import { BankPick } from './fields/BankPick';
+import { RoundOff } from './fields/RoundOff';
 
 export type Money = { status: 'paid' | 'partial' | 'unpaid' | 'none'; invoice: { id: number; invoice_no: string; currency: string; total: number; paid: number; balance: number } | null };
 const METHODS: [string, string][] = [['cash', 'Cash'], ['card', 'Card'], ['bank_transfer', 'Bank transfer']];
@@ -40,6 +41,7 @@ export function PaymentDialog({ awb, onClose }: { awb: string; onClose: () => vo
     const [method, setMethod] = useState('cash');
     const [reference, setReference] = useState('');
     const [bank, setBank] = useState('');
+    const [round, setRound] = useState(false);
     const [branch, setBranch] = useState('');
     const [busy, setBusy] = useState(false);
 
@@ -56,7 +58,7 @@ export function PaymentDialog({ awb, onClose }: { awb: string; onClose: () => vo
         if (!inv && !(+charge > 0)) return toast(false, 'Enter the charge for this shipment.');
         setBusy(true);
         try {
-            const r = await api<{ money: Money; receipt: { receipt_no: string } | null }>('/api/bookings', { method: 'POST', body: { action: 'payment', awb, amount: amount || 0, method, reference, pay_account: method === 'cash' ? undefined : bank, charge: inv ? undefined : charge } });
+            const r = await api<{ money: Money; receipt: { receipt_no: string } | null }>('/api/bookings', { method: 'POST', body: { action: 'payment', awb, amount: amount || 0, method, reference, pay_account: method === 'cash' ? undefined : bank, charge: inv ? undefined : charge, round_off: inv && round ? true : undefined } });
             toast(true, r.receipt ? `Received ${cur} ${(+amount).toFixed(3)} — receipt ${r.receipt.receipt_no}${r.money.status === 'paid' ? ' · paid in full' : ''}` : 'Invoice created — not paid yet.');
             onClose();
         } catch (e2) { toast(false, (e2 as Error).message); }
@@ -82,7 +84,7 @@ export function PaymentDialog({ awb, onClose }: { awb: string; onClose: () => vo
                         <input id="payAmount" className="field num flex-1" type="number" min="0" step="0.001" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} placeholder={inv ? 'Amount' : '0 = not paid yet'} />
                         <button type="button" className="btn btn-light btn-sm" onClick={() => setAmount((inv ? inv.balance : +charge || 0).toFixed(3))}>Paid in full</button>
                     </div>
-                    {inv && +amount > 0 && +amount < inv.balance - 0.0005 && <p className="text-[11px] font-bold text-amber-600 mt-1">{`Part payment — ${cur} ${(inv.balance - +amount).toFixed(3)} will still be due`}</p>}</div>
+                    {inv && <RoundOff currency={cur} total={inv.total} balance={inv.balance} amount={+amount || 0} value={round} onChange={setRound} />}</div>
                 <div><span className="ui-label">Paid by</span>
                     <div className="grid grid-cols-3 gap-2" role="radiogroup">{METHODS.map(([k, label]) =>
                         <button key={k} type="button" role="radio" aria-checked={method === k} data-method={k} onClick={() => setMethod(k)}
