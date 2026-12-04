@@ -102,6 +102,40 @@ test('notifications: cash, payment requests and confirmations go to the right pe
     assert.ok(calls.some(c => c.url.includes('cash_transfers?status=eq.sent') && c.url.includes('to_branch=in.(ALFSNY,ALFHO)')));
 });
 
+test('notifications: one opened is read, the others stay new; Clear all hides what came before', async () => {
+    const now = Date.now(), at = (min) => new Date(now - min * 60e3).toISOString();
+    const CASHIER = { id: ME, role: 'staff', branch: 'ALFSNY', full_name: 'Ali', is_cashier: true,
+        notif_read: ['cs-1'], notif_seen_at: at(60), notif_cleared_at: at(30) };
+    const routes = {
+        'branches?branch_type=eq.main_office': () => [{ branch_code: 'ALFHO' }],
+        'cash_transfers?status=eq.sent': () => [
+            { id: 1, transfer_no: 'TRF-1', from_branch: 'ALFSLL', to_branch: 'ALFHO', currency: 'OMR', amount: 85, sent_at: at(5), sent_by_name: 'Salim' },
+            { id: 2, transfer_no: 'TRF-2', from_branch: 'ALFSLL', to_branch: 'ALFHO', currency: 'OMR', amount: 10, sent_at: at(10), sent_by_name: 'Salim' },
+            { id: 3, transfer_no: 'TRF-3', from_branch: 'ALFSLL', to_branch: 'ALFHO', currency: 'OMR', amount: 20, sent_at: at(45), sent_by_name: 'Salim' }]
+    };
+    let calls = fake(CASHIER, routes);
+    let r = res();
+    await notifications(req('GET'), r);
+    const byId = Object.fromEntries(r.body.items.map(i => [i.id, i]));
+    assert.equal(byId['cs-1'].unread, false, 'opened: read');
+    assert.equal(byId['cs-2'].unread, true, 'not opened: still new');
+    assert.ok(!byId['cs-3'], 'from before Clear all: not listed');
+    assert.equal(r.body.unread, 1);
+    // opening one saves its id first, without losing the others
+    r = res();
+    await notifications(req('POST', { body: { action: 'read', id: 'cs-2' } }), r);
+    assert.equal(r.code, 200);
+    assert.deepEqual(calls.find(c => c.method === 'PATCH').body, { notif_read: ['cs-2', 'cs-1'] });
+    r = res();
+    await notifications(req('POST', { body: { action: 'read', id: 'x; drop' } }), r);
+    assert.equal(r.code, 400);
+    calls = fake(CASHIER, routes);
+    r = res();
+    await notifications(req('POST', { body: { action: 'clear' } }), r);
+    const saved = calls.find(c => c.method === 'PATCH').body;
+    assert.ok(saved.notif_cleared_at && saved.notif_seen_at && Array.isArray(saved.notif_read) && !saved.notif_read.length);
+});
+
 test('notifications: a branch user does not see Main Office payment requests', async () => {
     const calls = fake(STAFF, {});
     const r = res();

@@ -11,7 +11,7 @@ import { disablePush, enablePush, pushState, syncPush, testPush, type PushState 
 import type { IconName } from '../../lib/icons';
 import { Icon } from '../Icon';
 
-type Note = { kind: string; title: string; body?: string; href: string; at: string; unread?: boolean };
+type Note = { id?: string; kind: string; title: string; body?: string; href: string; at: string; unread?: boolean };
 type Resp = { items?: Note[]; unread?: number };
 /** "consolidation.html?tab=inbound" (relative to the old /admin/ pages) → where that page lives now */
 const noteHref = (href: string) => {
@@ -43,13 +43,15 @@ export const ago = (iso: string) => {
 export function Notifications() {
     const q = useQuery({ queryKey: ['notifications'], queryFn: () => api<Resp>('/api/notifications'), refetchInterval: 60_000, staleTime: 0 });
     const [open, setOpen] = useState(false);
-    const [seen, setSeen] = useState(false);          // panel opened since the last load: badge cleared
-    const [readAll, setReadAll] = useState(false);    // panel closed after opening: dots cleared
+    // what this person did since the last load, shown at once (the server has it too; a fresh load brings its state back)
+    const [readIds, setReadIds] = useState<Set<string>>(new Set());   // opened one by one
+    const [allRead, setAllRead] = useState(false);                    // Mark all as read
+    const [cleared, setCleared] = useState(false);                    // Clear all
     const btn = useRef<HTMLButtonElement>(null);
     const panel = useRef<HTMLDivElement>(null);
 
     // a fresh load brings the server's own unread state back
-    useEffect(() => { setSeen(false); setReadAll(false); }, [q.dataUpdatedAt]);
+    useEffect(() => { setReadIds(new Set()); setAllRead(false); setCleared(false); }, [q.dataUpdatedAt]);
 
     // something new since the last load (not on the first load): the notification sound, and a system notification
     const known = useRef<Set<string> | null>(null);
@@ -64,18 +66,24 @@ export function Notifications() {
         if (document.hidden) systemNotify(fresh[0].title, fresh[0].body || '', noteHref(fresh[0].href), 'alf-notif');
     }, [q.data]);
 
-    const items = (q.data?.items || []).map(n => (readAll ? { ...n, unread: false } : n));
-    const unread = seen ? 0 : q.data?.unread || 0;                  // badge: cleared as soon as the panel opens
-    const subUnread = readAll ? 0 : q.data?.unread || 0;             // heading + dots: cleared once the panel closes
+    // a notification stays new until it is opened (or Mark all as read); Clear all empties the list
+    const items = cleared ? [] : (q.data?.items || []).map(n => (allRead || (n.id && readIds.has(n.id)) ? { ...n, unread: false } : n));
+    const unread = items.filter(n => n.unread).length;
+    const subUnread = unread;
+    const post = (body: Record<string, unknown>) => api('/api/notifications', { method: 'POST', body }).catch(() => {});
 
-    const toggle = (v: boolean) => {
-        setOpen(v);
-        if (v && unread) {
-            setSeen(true);
-            api('/api/notifications', { method: 'POST', body: { action: 'seen' } }).catch(() => {});
-        }
-        if (!v) setTimeout(() => setReadAll(true), 250);
+    const toggle = (v: boolean) => setOpen(v);
+    const openNote = async (e: React.MouseEvent, n: Note) => {
+        if (!n.unread || !n.id || e.ctrlKey || e.metaKey || e.shiftKey) return;   // already read, or opening in a new tab
+        e.preventDefault();
+        const href = (e.currentTarget as HTMLAnchorElement).href;
+        setReadIds(s => new Set(s).add(n.id!));
+        // save "read" before leaving the page (at most a second's wait)
+        await Promise.race([post({ action: 'read', id: n.id }), new Promise(r => setTimeout(r, 1000))]);
+        location.assign(href);
     };
+    const markAll = (e: React.MouseEvent) => { e.stopPropagation(); setAllRead(true); post({ action: 'seen' }); };
+    const clearAll = (e: React.MouseEvent) => { e.stopPropagation(); setCleared(true); post({ action: 'clear' }); };
 
     // a device with phone alerts on keeps the server current; a tap on a "N more notifications" alert opens the panel
     useEffect(() => {
@@ -121,14 +129,18 @@ export function Notifications() {
                 className={`notif-panel fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-24 sm:top-14 sm:w-[380px] z-[60] bg-white rounded-[1.75rem] border border-gray-100 shadow-[0_24px_60px_-12px_rgba(17,24,39,.25)] overflow-hidden${open ? ' open' : ''}`}>
                 <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-gray-100">
                     <div><p className="text-sm font-extrabold">Notifications</p><p id="notifSub" className="text-[10px] text-gray-400 font-bold">{subUnread ? `${subUnread} new · last 7 days` : 'Last 7 days'}</p></div>
-                    <button type="button" className="icon-btn" title="Refresh" onClick={refresh}><Icon name="refresh" cls="w-3.5 h-3.5" /></button>
+                    <div className="flex items-center gap-1.5">
+                        {unread > 0 && <button type="button" className="btn btn-light btn-sm" data-mark-all onClick={markAll}>Mark all read</button>}
+                        {items.length > 0 && <button type="button" className="btn btn-light btn-sm" data-clear-all onClick={clearAll}>Clear all</button>}
+                        <button type="button" className="icon-btn" title="Refresh" onClick={refresh}><Icon name="refresh" cls="w-3.5 h-3.5" /></button>
+                    </div>
                 </div>
                 <div id="notifList" className="max-h-[60vh] overflow-y-auto custom-scrollbar p-2">
                     {!q.data && !q.isError ? <p className="p-8 text-center text-xs text-gray-400">Loading…</p>
                         : items.length ? items.map((n, i) => {
                             const k = KIND[n.kind] || KIND.carrier;
                             return (
-                                <a key={i} href={noteHref(n.href)} className={`flex gap-3 p-3 rounded-2xl hover:bg-[#F8F8FA] transition-colors ${n.unread ? 'bg-[#FFF5F3]/60' : ''}`}>
+                                <a key={n.id || i} href={noteHref(n.href)} onClick={e => openNote(e, n)} className={`flex gap-3 p-3 rounded-2xl hover:bg-[#F8F8FA] transition-colors ${n.unread ? 'bg-[#FFF5F3]/60' : ''}`}>
                                     <span className={`w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 ${k.tone}`}><Icon name={k.icon} cls="w-4 h-4" /></span>
                                     <span className="min-w-0 flex-1">
                                         <span className="flex items-start justify-between gap-2"><span className="text-xs font-extrabold leading-snug">{n.title}</span>

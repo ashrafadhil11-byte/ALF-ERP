@@ -1,6 +1,8 @@
 // File: api/_routes/notifications.js — the bell in the top bar.
-//   GET                     { items:[{ id, kind, title, body, at, href, unread }], unread }
-//   POST { action:'seen' }  marks everything up to now as read for this user
+//   GET                          { items:[{ id, kind, title, body, at, href, unread }], unread }
+//   POST { action:'read', id }   this one was opened: read
+//   POST { action:'seen' }       Mark all as read (everything up to now)
+//   POST { action:'clear' }      Clear all: nothing up to now is listed again (052)
 // Built from live data (no separate queue): incoming transfer manifests, exceptions (failed delivery,
 // holds, returns…), customer reviews, carrier-sync errors, and the requests between locations:
 //   cash sent → the receiving location; cash received → the sender; payment requests → Main Office,
@@ -14,19 +16,32 @@ import { canMainOffice } from '../_lib/pin.js';
 const enc = encodeURIComponent;
 const DAYS = 7;
 const LIMIT = 40;
+const READ_KEEP = 300;   // opened notifications remembered per person
 
 export default async function handler(req, res) {
     const session = await requireSession(req, res);
     if (!session) return;
     const rest = `${process.env.SUPABASE_URL}/rest/v1`;
+    const e = session.employee || {};
+    const save = (body) => fetch(`${rest}/employees?id=eq.${enc(session.user.id)}`, { method: 'PATCH', headers: serviceHeaders(), body: JSON.stringify(body) });
     if (req.method === 'POST') {
-        if ((req.body || {}).action !== 'seen') return res.status(400).json({ error: 'Unknown action.' });
-        await fetch(`${rest}/employees?id=eq.${enc(session.user.id)}`, { method: 'PATCH', headers: serviceHeaders(), body: JSON.stringify({ notif_seen_at: new Date().toISOString() }) });
+        const b = req.body || {}, now = new Date().toISOString();
+        if (b.action === 'seen') await save({ notif_seen_at: now });
+        else if (b.action === 'clear') await save({ notif_cleared_at: now, notif_seen_at: now, notif_read: [] });
+        else if (b.action === 'read') {
+            const id = String(b.id || '').slice(0, 60);
+            if (!/^[a-z]{2}-[\w.-]+$/i.test(id)) return res.status(400).json({ error: 'Which notification?' });
+            const read = Array.isArray(e.notif_read) ? e.notif_read.filter(x => x !== id) : [];
+            await save({ notif_read: [id, ...read].slice(0, READ_KEEP) });
+        } else return res.status(400).json({ error: 'Unknown action.' });
         return res.status(200).json({ success: true });
     }
     if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
-    const seen = session.employee?.notif_seen_at ? new Date(session.employee.notif_seen_at).getTime() : 0;
-    const items = (await notificationItems(session)).map(n => ({ ...n, unread: new Date(n.at).getTime() > seen }));
+    const time = (t) => (t ? new Date(t).getTime() : 0);
+    const seen = time(e.notif_seen_at), cleared = time(e.notif_cleared_at);
+    const read = new Set(Array.isArray(e.notif_read) ? e.notif_read : []);
+    const items = (await notificationItems(session)).filter(n => time(n.at) > cleared)
+        .map(n => ({ ...n, unread: time(n.at) > seen && !read.has(n.id) }));
     return res.status(200).json({ items, unread: items.filter(n => n.unread).length });
 }
 
