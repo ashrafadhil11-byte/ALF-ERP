@@ -540,7 +540,8 @@ function AccountsPage({ only }: { only?: string }) {
     const takePayment = async (id: any) => {
         try {
             const round = document.getElementById('pAmtRound')?.dataset.round === '1';
-            const r = await post({ action: 'payment', invoice_id: id, amount: val('pAmt'), method: val('pMethod'), reference: val('pRef'), pay_account: val('pBank'), card_fee_pct: val('pBankFee'), round_off: round || undefined });
+            const roundBig = round && document.getElementById('pAmtRound')?.dataset.roundBig === '1';
+            const r = await post({ action: 'payment', invoice_id: id, amount: val('pAmt'), method: val('pMethod'), reference: val('pRef'), pay_account: val('pBank'), card_fee_pct: val('pBankFee'), round_off: round || undefined, round_off_big: roundBig || undefined });
             toast(true, `${r.receipt_no}: ${money(r.currency, r.amount)} received${+r.round_off ? ` · ${money(r.currency, r.round_off)} rounded off, paid in full` : ''}.`);
             await openInvoice(id); if (tabRef.current !== 'overview') show(false);
         } catch (e) { toast(false, (e as Error).message); }

@@ -20,25 +20,29 @@ export function DialogHost() {
     return <>{list.map(d => <div key={d.id} style={{ display: 'contents' }}>{d.node}</div>)}</>;
 }
 
-type ConfirmOpts = { title: string; message: ReactNode; confirmText?: string; danger?: boolean };
+type ConfirmOpts = { title: string; message: ReactNode; confirmText?: string; danger?: boolean; warn?: boolean };
 
 /** Styled confirm dialog (same look and keys as UI.confirm). Resolves true / false. */
-export function confirm({ title, message, confirmText = 'Confirm', danger = false }: ConfirmOpts): Promise<boolean> {
+export function confirm({ title, message, confirmText = 'Confirm', danger = false, warn = false }: ConfirmOpts): Promise<boolean> {
     return new Promise((resolve) => {
-        const close = showDialog(() => <ConfirmDialog title={title} message={message} confirmText={confirmText} danger={danger} done={(v) => { close(); resolve(v); }} />);
+        const close = showDialog(() => <ConfirmDialog title={title} message={message} confirmText={confirmText} danger={danger} warn={warn} done={(v) => { close(); resolve(v); }} />);
     });
 }
 
-function ConfirmDialog({ title, message, confirmText, danger, done }: Required<ConfirmOpts> & { done: (v: boolean) => void }) {
+function ConfirmDialog({ title, message, confirmText, danger, warn, done }: Required<ConfirmOpts> & { done: (v: boolean) => void }) {
     const ok = useRef<HTMLButtonElement>(null);
-    useEffect(() => { ok.current?.focus(); }, []);
+    const no = useRef<HTMLButtonElement>(null);
+    // a warning starts on Cancel, so Enter does not confirm it by accident
+    useEffect(() => { (warn ? no : ok).current?.focus(); }, [warn]);
     return (
-        <div className="ui-modal open" data-confirm="1" onClick={(e) => { if (e.target === e.currentTarget) done(false); }}>
+        <div className={`ui-modal open${warn ? ' cf-warn' : ''}`} data-confirm="1" onClick={(e) => { if (e.target === e.currentTarget) done(false); }}>
             <div className="panel max-w-md" role="dialog" aria-modal="true" aria-labelledby="cfTitle">
-                <h3 id="cfTitle" className="text-lg font-extrabold text-gray-900">{title}</h3>
-                <p className="text-sm text-gray-500 mt-2 leading-relaxed">{message}</p>
+                {warn && <span className="cf-warn-icon" aria-hidden="true"><span className="cf-warn-ring"></span>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className="w-7 h-7 relative"><path d="M12 3 2.5 20h19L12 3z" /><path d="M12 10v4.5M12 17.5h.01" /></svg></span>}
+                <h3 id="cfTitle" className={`text-lg font-extrabold text-gray-900${warn ? ' text-center' : ''}`}>{title}</h3>
+                <div className={`text-sm text-gray-500 mt-2 leading-relaxed${warn ? ' text-center' : ''}`}>{message}</div>
                 <div className="flex justify-end gap-2 mt-6">
-                    <button type="button" data-v="0" className="btn btn-light" onClick={() => done(false)}>Cancel</button>
+                    <button type="button" data-v="0" ref={no} className="btn btn-light" onClick={() => done(false)}>Cancel</button>
                     <button type="button" data-v="1" ref={ok} className={`btn ${danger ? 'btn-coral' : 'btn-dark'}`} onClick={() => done(true)}>{confirmText}</button>
                 </div>
             </div>

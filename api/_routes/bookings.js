@@ -146,7 +146,7 @@ export default async function handler(req, res) {
             const booking = await findBooking(body.awb);
             const branch = await loadBranch(booking.branch_code);
             try {
-                const out = await bookingPayment({ booking, branch, userName, amount: body.amount, method: body.method, reference: body.reference, charge: body.charge, account: body.pay_account, roundOff: body.round_off === true, cardFee: body.card_fee_pct });
+                const out = await bookingPayment({ booking, branch, userName, amount: body.amount, method: body.method, reference: body.reference, charge: body.charge, account: body.pay_account, roundOff: body.round_off === true, roundOffBig: body.round_off_big === true, cardFee: body.card_fee_pct });
                 return res.status(200).json({ success: true, ...out });
             } catch (e) { throw new UserError(e.message, e.status || 400); }
         }

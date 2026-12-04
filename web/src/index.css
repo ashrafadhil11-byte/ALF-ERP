@@ -65,3 +65,19 @@ main > .overflow-y-auto { padding-bottom: 6.5rem !important; }
 }
 @keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .ui-modal.open > .panel { animation: none !important; } }
+
+/* Warning confirm (lib/dialogs confirm({ warn: true })): the panel pops in with a small shake, the icon pulses */
+.cf-warn > .panel { animation: cf-pop .42s cubic-bezier(.2, .9, .3, 1.25) both, cf-shake .5s ease .42s both; }
+.cf-warn-icon { position: relative; display: flex; align-items: center; justify-content: center; width: 4rem; height: 4rem; margin: 0 auto 1rem;
+    border-radius: 9999px; background: #FFF1EE; color: #D55C48; animation: cf-bounce .6s cubic-bezier(.2, .9, .3, 1.4) .1s both; }
+.cf-warn-ring { position: absolute; inset: 0; border-radius: 9999px; border: 2px solid #E86D58; animation: cf-ring 1.6s ease-out .4s infinite; }
+@keyframes cf-pop { from { opacity: 0; transform: translateY(12px) scale(.92); } to { opacity: 1; transform: none; } }
+@keyframes cf-shake { 0%, 100% { transform: none; } 20% { transform: translateX(-6px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(3px); } }
+@keyframes cf-bounce { from { transform: scale(0); } to { transform: scale(1); } }
+@keyframes cf-ring { from { transform: scale(1); opacity: .7; } to { transform: scale(1.6); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .cf-warn > .panel, .cf-warn-icon, .cf-warn-ring { animation: none !important; } }
+@media (max-width: 1023px) {
+    /* phones: the warning slides up like every sheet, then shakes */
+    .ui-modal.cf-warn.open > .panel { animation: sheet-up .28s cubic-bezier(.2, .9, .3, 1) both, cf-shake .5s ease .3s both !important; }
+}
+@media (prefers-reduced-motion: reduce) { .ui-modal.cf-warn.open > .panel { animation: none !important; } }

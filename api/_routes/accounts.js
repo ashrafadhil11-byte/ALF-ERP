@@ -353,7 +353,9 @@ export default async function handler(req, res) {
             case 'payment': {
                 const inv = own((await get(`invoices?id=eq.${enc(b.invoice_id)}&select=id,branch_code`))[0]);
                 const out = await rpc(b.round_off === true ? 'payment_record_round' : 'payment_record', { p_invoice_id: inv.id, p_amount: num(b.amount), p_method: PAY_MAP[b.method] || b.method, p_reference: b.reference || null, p_user_name: userName,
-                    p_account: await bankFor(inv.branch_code, b.method, b.pay_account) });
+                    p_account: await bankFor(inv.branch_code, b.method, b.pay_account),
+                    // a round-off above the small-difference limit, confirmed on screen ("there is a big difference")
+                    ...(b.round_off === true && b.round_off_big === true ? { p_big: true } : {}) });
                 if ((PAY_MAP[b.method] || b.method) === 'card') out.card = await applyCardFee(rpc, out, b.card_fee_pct, userName);
                 return res.status(200).json({ success: true, ...out });
             }

@@ -385,6 +385,15 @@ test('payment: round-off goes to payment_record_round; without it the plain rece
     await accounts(req('POST', { body: { action: 'payment', invoice_id: 5, amount: 21.5, method: 'cash' } }), r);
     assert.deepEqual(sent.map(s => s[0]), ['payment_record_round', 'payment_record']);
     assert.equal(sent[0][1].p_amount, 21.5);
+    assert.equal(sent[0][1].p_big, undefined);              // a normal round-off keeps the small-difference limit
+    // a big difference, confirmed on screen: the database is told so
+    r = res();
+    await accounts(req('POST', { body: { action: 'payment', invoice_id: 5, amount: 15, method: 'cash', round_off: true, round_off_big: true } }), r);
+    assert.equal(sent[2][1].p_big, true);
+    // "big" alone (no round-off) changes nothing
+    r = res();
+    await accounts(req('POST', { body: { action: 'payment', invoice_id: 5, amount: 15, method: 'cash', round_off_big: true } }), r);
+    assert.deepEqual([sent[3][0], sent[3][1].p_big], ['payment_record', undefined]);
 });
 
 test('branch price: a branch manager sets only their own selling price', async () => {

@@ -7,7 +7,7 @@ import { Icon } from './Icon';
 import { api } from '../lib/api';
 import { toast } from '../lib/toast';
 import { BankPick } from './fields/BankPick';
-import { RoundOff } from './fields/RoundOff';
+import { RoundOff, isBigRoundOff } from './fields/RoundOff';
 
 export type Money = { status: 'paid' | 'partial' | 'unpaid' | 'none'; invoice: { id: number; invoice_no: string; currency: string; total: number; paid: number; balance: number } | null };
 const METHODS: [string, string][] = [['cash', 'Cash'], ['card', 'Card'], ['bank_transfer', 'Bank transfer']];
@@ -59,7 +59,7 @@ export function PaymentDialog({ awb, onClose }: { awb: string; onClose: () => vo
         if (!inv && !(+charge > 0)) return toast(false, 'Enter the charge for this shipment.');
         setBusy(true);
         try {
-            const r = await api<{ money: Money; receipt: { receipt_no: string } | null }>('/api/bookings', { method: 'POST', body: { action: 'payment', awb, amount: amount || 0, method, reference, pay_account: method === 'cash' ? undefined : bank, card_fee_pct: method === 'card' && fee !== '' ? fee : undefined, charge: inv ? undefined : charge, round_off: inv && round ? true : undefined } });
+            const r = await api<{ money: Money; receipt: { receipt_no: string } | null }>('/api/bookings', { method: 'POST', body: { action: 'payment', awb, amount: amount || 0, method, reference, pay_account: method === 'cash' ? undefined : bank, card_fee_pct: method === 'card' && fee !== '' ? fee : undefined, charge: inv ? undefined : charge, round_off: inv && round ? true : undefined, round_off_big: inv && round && isBigRoundOff(cur, inv.total, inv.balance, +amount || 0) ? true : undefined } });
             toast(true, r.receipt ? `Received ${cur} ${(+amount).toFixed(3)} — receipt ${r.receipt.receipt_no}${r.money.status === 'paid' ? ' · paid in full' : ''}` : 'Invoice created — not paid yet.');
             onClose();
         } catch (e2) { toast(false, (e2 as Error).message); }

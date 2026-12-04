@@ -220,7 +220,7 @@ export async function applyCardFee(call, payment, pct, userName) {
     return call('payment_card_fee', { p_payment_id: payment.id, p_pct: p, p_user_name: userName });
 }
 
-export async function bookingPayment({ booking, branch, userName, amount, method, reference, charge, account, required = true, roundOff = false, cardFee = null }) {
+export async function bookingPayment({ booking, branch, userName, amount, method, reference, charge, account, required = true, roundOff = false, roundOffBig = false, cardFee = null }) {
     let money = await bookingMoney(booking.awb);
     if (!money.invoice) {
         const c = r3(charge);
@@ -239,7 +239,7 @@ export async function bookingPayment({ booking, branch, userName, amount, method
         if (!['cash', 'card', 'bank'].includes(m)) throw Object.assign(new Error('Choose cash, card or bank transfer.'), { status: 400 });
         const acct = pickPayAccount(m === 'cash' ? [] : await receiveAccounts(branch.branch_code), m, account, required);
         // round-off: the small leftover is written off and the invoice is paid in full (payment_record_round)
-        receipt = await rpcCall(roundOff ? 'payment_record_round' : 'payment_record', { p_invoice_id: money.invoice.id, p_amount: amt, p_method: m, p_reference: String(reference || '').trim().slice(0, 80) || null, p_user_name: userName, p_account: acct });
+        receipt = await rpcCall(roundOff ? 'payment_record_round' : 'payment_record', { p_invoice_id: money.invoice.id, p_amount: amt, p_method: m, p_reference: String(reference || '').trim().slice(0, 80) || null, p_user_name: userName, p_account: acct, ...(roundOff && roundOffBig ? { p_big: true } : {}) });
         if (m === 'card') { const fee = await applyCardFee(rpcCall, receipt, cardFee, userName); if (fee) receipt = { ...receipt, card_fee: fee.card_fee, card_fee_pct: fee.card_fee_pct }; }
         money = await bookingMoney(booking.awb);
     }
