@@ -22,7 +22,11 @@ export default async function handler(req, res) {
     const session = await requireSession(req, res);
     if (!session) return;
     const rest = `${process.env.SUPABASE_URL}/rest/v1`;
-    const e = session.employee || {};
+    // read / cleared marks straight from the database: the signed-in session is kept for a few minutes (auth.js),
+    // so its copy of these would be old right after a Clear all
+    const marks = await fetch(`${rest}/employees?id=eq.${enc(session.user.id)}&select=notif_seen_at,notif_cleared_at,notif_read`, { headers: serviceHeaders() })
+        .then(r => (r.ok ? r.json() : [])).catch(() => []);
+    const e = marks[0] || session.employee || {};
     const save = (body) => fetch(`${rest}/employees?id=eq.${enc(session.user.id)}`, { method: 'PATCH', headers: serviceHeaders(), body: JSON.stringify(body) });
     if (req.method === 'POST') {
         const b = req.body || {}, now = new Date().toISOString();

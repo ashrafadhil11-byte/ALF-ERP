@@ -136,6 +136,23 @@ test('notifications: one opened is read, the others stay new; Clear all hides wh
     assert.ok(saved.notif_cleared_at && saved.notif_seen_at && Array.isArray(saved.notif_read) && !saved.notif_read.length);
 });
 
+test('notifications: Clear all holds right away, even while the signed-in session still has the old marks', async () => {
+    const now = Date.now(), at = (min) => new Date(now - min * 60e3).toISOString();
+    const OLD = { id: ME, role: 'staff', branch: 'ALFSNY', full_name: 'Ali', is_cashier: true, notif_read: [], notif_seen_at: null, notif_cleared_at: null };
+    const calls = fake(OLD, {
+        'branches?branch_type=eq.main_office': () => [{ branch_code: 'ALFHO' }],
+        'cash_transfers?status=eq.sent': () => [{ id: 1, transfer_no: 'TRF-1', from_branch: 'ALFSLL', to_branch: 'ALFHO', currency: 'OMR', amount: 85, sent_at: at(5), sent_by_name: 'Salim' }]
+    });
+    const base = globalThis.fetch;
+    // the database already has the Clear all from a minute ago
+    globalThis.fetch = async (u, o) => String(u).includes('select=notif_seen_at') ? { ok: true, status: 200, json: async () => [{ notif_read: [], notif_seen_at: at(1), notif_cleared_at: at(1) }] } : base(u, o);
+    const r = res();
+    await notifications(req('GET'), r);
+    assert.equal(r.body.items.length, 0);
+    assert.equal(r.body.unread, 0);
+    assert.ok(calls.length > 0);
+});
+
 test('notifications: a branch user does not see Main Office payment requests', async () => {
     const calls = fake(STAFF, {});
     const r = res();
