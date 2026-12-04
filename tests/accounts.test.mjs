@@ -295,6 +295,25 @@ test('cash_close: the note / coin count is saved and its total is the counted ca
     assert.deepEqual(sent.p_denominations, { 20: 2, 1: 1 });
 });
 
+test('cash_reopen: only an admin can reopen a closing; the branch, day and name go to cash_reopen', async () => {
+    let sent = null;
+    const routes = { 'rpc/cash_reopen': (u, o, b) => { sent = b; return { reopened: 2, date: b.p_date, difference_undone: -269.9 }; }, 'branches?': (u) => u.includes('main_office') ? [{ branch_code: 'ALFHO' }] : [{ branch_code: 'ALFSLL', currency: 'OMR' }] };
+    fake(MGR, routes);
+    let r = res();
+    await accounts(req('POST', { body: { action: 'cash_reopen', branch: 'ALFSLL', currency: 'OMR', date: '2026-12-04' } }), r);
+    assert.equal(r.code, 403);
+    assert.equal(sent, null);
+    fake(ADMIN, routes);
+    r = res();
+    await accounts(req('POST', { body: { action: 'cash_reopen', branch: 'ALFSLL', currency: 'OMR', date: 'today' } }), r);
+    assert.equal(r.code, 400);
+    r = res();
+    await accounts(req('POST', { body: { action: 'cash_reopen', branch: 'ALFSLL', currency: 'OMR', date: '2026-12-04' } }), r);
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+    assert.deepEqual(sent, { p_branch: 'ALFSLL', p_currency: 'OMR', p_date: '2026-12-04', p_user_name: 'Boss' });
+    assert.equal(r.body.reopened, 2);
+});
+
 test('cash report: separate or combined cargo / packing, counted, difference, notes and coins', () => {
     const daybook = buildDaybook(DAY, ENTRIES, REFS);
     const closing = { counted: 41, difference: -0.25, notes: 'short coin', closed_by_name: 'Ali', denominations: { 20: 2, 1: 1 } };

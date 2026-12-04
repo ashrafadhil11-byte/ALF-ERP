@@ -229,7 +229,7 @@ http.createServer((req, res) => {
         { source: 'expense', source_id: 9, created_at: at(9, 15), created_by_name: 'Adhil', memo: 'EXP-ALFHO-000009', journal_lines: [L('5200', 85), L('1000', 0, 85)] }],
         { payments: { 2: { receipt_no: 'RCT-ALFSLL-000089', customer_name: 'Fathima S.', method: 'card', bank: 'NBO - AKOORTH', branch_code: 'ALFSLL' } },
           expenses: { 9: { expense_no: 'EXP-ALFHO-000009', account_name: 'Rent', paid_to: 'Landlord', notes: 'December' } } });
-      return send({ branch: 'ALFHO', branch_name: 'Al-Farha Main Office', date: dt, currency: 'OMR', day, days: [{ currency: 'OMR', ...day, daybook, notes_coins: DENOMINATIONS.OMR }], closings: [{ id: 2, close_date: D(1), expected: 980, counted: 980, difference: 0, closed_by_name: 'Adhil' }] });
+      return send({ branch: 'ALFHO', branch_name: 'Al-Farha Main Office', date: dt, currency: 'OMR', day, days: [{ currency: 'OMR', ...day, daybook, notes_coins: DENOMINATIONS.OMR }], closings: [{ id: 2, close_date: D(1), expected: 980, counted: 980, difference: 0, closed_by_name: 'Adhil' }], can_reopen: role === 'super_admin' || role === 'head_office' });
     }
   }
   if (u.pathname === '/api/warehouse') {
@@ -471,6 +471,7 @@ http.createServer((req, res) => {
       if (j.action==='cash_send') return send({ success:true, transfer_no:'TRF-'+(j.branch||'ALFSNY')+'-000016', status: j.to_account==='1000' ? 'sent' : 'received' });
       if (j.action==='pay_request') return send({ success:true, request_no:'PRQ-'+(j.branch||'ALFSNY')+'-000003' });
       if (j.action==='cash_close') return send({ success:true, difference: (+j.counted - 41.25).toFixed(3), cargo: +(+j.counted - 16.75).toFixed(3), materials: 16.75 });
+      if (j.action==='cash_reopen') { if (!(role === 'super_admin' || role === 'head_office')) { res.statusCode=403; return send({ error:'Only an admin can reopen a cash closing.' }); } return send({ success:true, reopened:2, date:j.date, difference_undone:-1.25 }); }
       if (j.action==='cash_send_split') return send({ success:true, cargo: +j.cargo ? { transfer_no:'TRF-'+j.branch+'-000016' } : null, materials: +j.materials ? { transfer_no:'TRF-'+j.branch+'-000017' } : null });
       if (j.action==='journal') { const d=(j.lines||[]).reduce((s,l)=>s+(+l.debit||0)-(+l.credit||0),0); if (Math.abs(d)>0.0005) { res.statusCode=400; return send({ error:'Journal does not balance.' }); } }
       send({ success:true }); }); return; }

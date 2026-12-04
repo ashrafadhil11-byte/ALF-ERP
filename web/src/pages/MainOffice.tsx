@@ -220,6 +220,15 @@ export function MainOffice() {
             show();
         } catch (err) { toast(false, (err as Error).message); }
     };
+    // admins: the last closed day opens again (its over / short is reversed), to be counted and closed again
+    const reopenDay = async (d: any, cur: string) => {
+        if (!await confirm({ title: `Reopen Main Office ${cur} for ${day(d.date)}?`, message: 'The closing is removed and its over / short is reversed, so the day can be counted and closed again. Only the last closed day can be reopened.', confirmText: 'Reopen', danger: true })) return;
+        try {
+            await mo('/api/main-office', { method: 'POST', body: { action: 'cash_reopen', date: d.date } });
+            toast(true, 'Reopened. Count the drawer and close the day again.');
+            show();
+        } catch (err) { toast(false, (err as Error).message); }
+    };
     async function openSplit() {
         try {
             const o = await mo('/api/main-office?view=split_options');
@@ -371,7 +380,8 @@ export function MainOffice() {
                 <div className="flex gap-1 bg-[#F8F8FA] p-1 rounded-full w-fit">{([[true, 'Separate'], [false, 'Combined']] as const).map(([v, t]) =>
                     <button key={t} type="button" className="opt px-3 py-1.5 rounded-full text-[11px] font-extrabold" data-split={v ? 'split' : 'combined'} aria-pressed={cashSplit === v} onClick={() => setCashSplit(v)}>{t}</button>)}</div></div>
             {c && <CashDay key={`${c.currency}-${d.date}-${done ? 1 : 0}`} c={c} date={d.date} done={done} split={cashSplit}
-                onClose={(cur, counted, notes, den) => closeDay(d, cur, counted, notes, den)} onReport={() => setReport(buildCashReport(d, c.currency, done, cashSplit))} />}
+                onClose={(cur, counted, notes, den) => closeDay(d, cur, counted, notes, den)} onReport={() => setReport(buildCashReport(d, c.currency, done, cashSplit))}
+                onReopen={d.can_reopen && done ? () => reopenDay(d, c.currency) : undefined} />}
             <div><p className="sd-label mb-2">History</p>
                 <Table heads={[['Date'], ['Expected', 'right'], ['Counted', 'right'], ['Difference', 'right'], ['By']]} empty="No closings yet.">
                     {d.closings.map((c: any) => <tr key={`${c.close_date}-${c.id}`}><td className="p-3 pl-4" data-label="Date">{day(c.close_date)}</td><td className="p-3 text-right money" data-label="Expected">{fmt(c.expected)}</td><td className="p-3 text-right money" data-label="Counted">{fmt(c.counted)}</td>

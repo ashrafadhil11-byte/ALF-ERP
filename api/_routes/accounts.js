@@ -8,7 +8,7 @@
 // GET  ?view=booking_options&branch&dest      packages, extra charges, materials, commodities (any role)
 // GET  ?view=pricing | materials | purchases | parties | costs | profit | inventory | requests | internal   (branch manager +)
 // GET  ?view=overview|invoices|invoice&id|payments|expenses|balances|cash&date|rates|ledger&from&to|journal   [&branch]
-// POST { action: invoice | payment | invoice_void | payment_void | expense | expense_void | cash_close
+// POST { action: invoice | payment | invoice_void | payment_void | expense | expense_void | cash_close | cash_reopen (admins)
 //                | rate_save | rate_delete | account_save | journal, ... }
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { pickCard, priceFor, quoteShipment, cleanLines, PAY_MAP, pickPayAccount, applyCardFee } from '../_lib/accounts.js';
@@ -439,6 +439,13 @@ export default async function handler(req, res) {
                 const den = countDenominations(b.currency, b.denominations);
                 // one count for the whole drawer: the packing part closes at its book amount, the rest is the cargo cash
                 const out = await rpc('cash_close_all', { p_branch: writeBranch(b.branch), p_currency: b.currency, p_date: b.date || today(), p_counted: den ? den.total : num(b.counted), p_notes: b.notes || null, p_user_name: userName, p_denominations: den ? den.counts : null });
+                return res.status(200).json({ success: true, ...out });
+            }
+            case 'cash_reopen': {
+                // admins only: the last closed day of a branch opens again (049), to be closed again
+                if (!full) throw new UserError('Only an admin can reopen a cash closing.', 403);
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.date || ''))) throw new UserError('Choose the day to reopen.');
+                const out = await rpc('cash_reopen', { p_branch: writeBranch(b.branch), p_currency: b.currency, p_date: b.date, p_user_name: userName });
                 return res.status(200).json({ success: true, ...out });
             }
             case 'rate_save': {

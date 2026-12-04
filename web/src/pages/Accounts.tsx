@@ -841,6 +841,16 @@ function AccountsPage({ only }: { only?: string }) {
         } catch (err) { toast(false, (err as Error).message); }
     };
 
+    // admins: the last closed day opens again (its over / short is reversed), to be counted and closed again
+    const reopenCash = async (d: any, cur: string) => {
+        if (!await confirm({ title: `Reopen ${cur} cash for ${day(d.date)}?`, message: 'The closing is removed and its over / short is reversed, so the day can be counted and closed again. Cash already sent to Main Office stays sent. Only the last closed day can be reopened.', confirmText: 'Reopen', danger: true })) return;
+        try {
+            await post({ action: 'cash_reopen', branch: curBranch(), currency: cur, date: d.date });
+            toast(true, 'Reopened. Count the drawer and close the day again.');
+            show();
+        } catch (err) { toast(false, (err as Error).message); }
+    };
+
     // ---------- drawing ----------
     const table = (head: [string, string?][], rows: ReactNode[], empty: string) => (
         <div className="bg-white rounded-[1.5rem] border border-gray-100 overflow-hidden"><table className="rtable w-full text-xs">
@@ -941,7 +951,8 @@ function AccountsPage({ only }: { only?: string }) {
                 <><span className="text-[11px] font-bold text-gray-500 self-center">Cargo &amp; packing</span>
                     {opts([['split', 'Separate'], ['combined', 'Combined']], 'data-split', cashSplit ? 'split' : 'combined', k => setCashSplit(k === 'split'))}</>)}
                 <div className="space-y-4 mb-6">{d.days.map((c: any) => <CashDay key={`${c.currency}-${date}`} c={c} date={date} done={closed(c.currency)} split={cashSplit}
-                    onClose={(cur, counted, notes, den) => closeCash(d, cur, counted, notes, den)} onReport={() => openCashReport(d, c.currency, closed(c.currency))} />)}</div><p className="sd-label mb-2">History</p>
+                    onClose={(cur, counted, notes, den) => closeCash(d, cur, counted, notes, den)} onReport={() => openCashReport(d, c.currency, closed(c.currency))}
+                    onReopen={ctx.full && closed(c.currency) ? () => reopenCash(d, c.currency) : undefined} />)}</div><p className="sd-label mb-2">History</p>
                 {table([['Date'], ['Currency'], ['Expected', 'right'], ['Counted', 'right'], ['Difference', 'right'], ['By']], d.closings.map((c: any, i: number) => (
                     <tr key={i}><td className="p-3 pl-4" data-label="Date">{day(c.close_date)}</td><td className="p-3" data-label="Currency">{c.currency}</td>
                         <td className="p-3 text-right money" data-label="Expected">{fmt(c.currency, c.expected)}</td><td className="p-3 text-right money" data-label="Counted">{fmt(c.currency, c.counted)}</td>

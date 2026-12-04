@@ -19,7 +19,8 @@
 //        { action:'bank_add', branch, name, bank, account_no, pos }      pos = has a card machine (takes card payments)
 //        { action:'bank_edit', account_code, name, bank, account_no, pos, active }
 //        { action:'cash_close', counted, notes, date }
-import { requireSession, serviceHeaders } from '../_lib/auth.js';
+//        { action:'cash_reopen', date }                             admins: the last closed day opens again
+import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { canMainOffice, mainOfficeOf, pinAction } from '../_lib/pin.js';
 import { addDaybooks, countDenominations, keepsMaterials, mergeClosings } from '../_lib/daybook.js';
 import { cardFeePct } from '../_lib/accounts.js';
@@ -180,7 +181,7 @@ export default async function handler(req, res) {
                 ]);
                 // same shape as a branch's Close today's cash: one day per currency, each with its daybook
                 const days = await addDaybooks(get, M, date, [{ currency: cur, ...day, ...(split ? { materials_day: mat } : {}) }]);
-                return res.status(200).json({ branch: M, branch_name: mo.branch_name || M, date, materials_drawer: split, currency: cur, day, days, closings: (split ? mergeClosings(closings) : closings).slice(0, 60) });
+                return res.status(200).json({ branch: M, branch_name: mo.branch_name || M, date, materials_drawer: split, currency: cur, day, days, closings: (split ? mergeClosings(closings) : closings).slice(0, 60), can_reopen: ADMIN_ROLES.includes(session.role) });
             }
             throw new UserError('Unknown view.');
         }
@@ -246,6 +247,12 @@ export default async function handler(req, res) {
                 const cur = mo.currency || 'OMR';
                 const den = countDenominations(cur, b.denominations);
                 return res.status(200).json({ success: true, ...(await rpc('cash_close_all', { p_branch: M, p_currency: cur, p_date: b.date || today(), p_counted: den ? den.total : num(b.counted), p_notes: str(b.notes), p_user_name: userName, p_denominations: den ? den.counts : null })) });
+            }
+            case 'cash_reopen': {
+                // admins only: the last closed day opens again (049), to be closed again
+                if (!ADMIN_ROLES.includes(session.role)) throw new UserError('Only an admin can reopen a cash closing.', 403);
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.date || ''))) throw new UserError('Choose the day to reopen.');
+                return res.status(200).json({ success: true, ...(await rpc('cash_reopen', { p_branch: M, p_currency: mo.currency || 'OMR', p_date: b.date, p_user_name: userName })) });
             }
             default: throw new UserError('Unknown action.');
         }

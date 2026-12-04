@@ -36,7 +36,7 @@ export function useCashSplit() {
 // ---------- Close today's cash: the daybook of one currency, the note / coin count and the close button ----------
 const hhmm = (v?: string | null) => v ? new Date(v).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '';
 export type CashClose = (cur: string, counted: string, notes: string, denominations: Record<string, number> | null) => void;
-export function CashDay({ c, date, done, split, onClose, onReport }: { c: any; date: string; done: any; split: boolean; onClose: CashClose; onReport: () => void }) {
+export function CashDay({ c, date, done, split, onClose, onReport, onReopen }: { c: any; date: string; done: any; split: boolean; onClose: CashClose; onReport: () => void; onReopen?: () => void }) {
     const b = c.daybook || {}, cur = c.currency, r = b.received || {};
     const sp = b.split;   // one closing for the whole drawer: cargo cash and packing materials cash shown apart (047)
     const notes: number[] = c.notes_coins || [];
@@ -105,6 +105,7 @@ export function CashDay({ c, date, done, split, onClose, onReport }: { c: any; d
                 {savedDen.length > 0 && <div className="border-t border-gray-100 pt-1.5">{savedDen.map(([v, k]) => <div key={v} className="flex justify-between text-[11px] text-gray-500"><span>{`${v} × ${k}`}</span><span className="money">{fmt(cur, +v * +(k as number))}</span></div>)}</div>}
                 {done.notes && <p className="text-gray-500">{done.notes}</p>}
                 <button type="button" className="btn btn-dark w-full !mt-3" onClick={onReport}><Icon name="clipboard" />Print / send report</button>
+                {onReopen && <button type="button" className="btn btn-light w-full" data-reopen onClick={onReopen}><Icon name="refresh" />Reopen closing</button>}
             </div>
             : <form className="bg-white border border-gray-100 rounded-[1.75rem] p-4 space-y-3 shadow-[0_10px_30px_-18px_rgba(17,24,39,0.35)]" onSubmit={submit}>
                 <p className="text-[15px] font-extrabold text-gray-900">Count the drawer</p>
@@ -174,6 +175,7 @@ export function CashDay({ c, date, done, split, onClose, onReport }: { c: any; d
                 {savedDen.length > 0 && <div className="border-t border-gray-100 pt-1.5">{savedDen.map(([v, k]) => <div key={v} className="flex justify-between text-[11px] text-gray-500"><span>{`${v} × ${k}`}</span><span className="money">{fmt(cur, +v * +(k as number))}</span></div>)}</div>}
                 {done.notes && <p className="text-gray-500">{done.notes}</p>}
                 <button type="button" className="btn btn-light w-full !mt-3" onClick={onReport}><Icon name="clipboard" />Print / send report</button>
+                {onReopen && <button type="button" className="btn btn-light w-full" data-reopen onClick={onReopen}><Icon name="refresh" />Reopen closing</button>}
             </div>
             : <form className="bg-white rounded-2xl p-4 space-y-3" onSubmit={submit}>
                 {notes.length > 0 && <><p className="sd-label">Notes and coins</p>
