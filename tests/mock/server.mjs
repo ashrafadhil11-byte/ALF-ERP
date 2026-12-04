@@ -182,7 +182,7 @@ http.createServer((req, res) => {
       if (j.action === 'unlock' || j.action === 'set_pin') return send({ success: true, token: 'mock.' + Date.now(), expires_at: exp });
       if (!tokOk) { res.statusCode = 423; return send({ error: 'Main Office is locked — enter your PIN.' }); }
       const out = { receive: { transfer_no: 'TRF-ALFSNY-000014', difference: +j.received - 85 }, pay_request: { request_no: 'PRQ-ALFTMT-000003', expense_no: 'EXP-ALFTMT-000021' }, pay_bill: { payment_no: 'SPY-ALFSLL-000009', amount: +j.amount },
-        expense: { expense_no: 'EXP-ALFHO-000012' }, transfer: { transfer_no: 'TRF-ALFHO-000007', status: j.to_branch !== 'ALFHO' && j.to_account === '1000' ? 'sent' : 'received' }, bank_add: { account_code: '1023' }, bill_split: { bill_no: 'CST-ALFHO-000003', total: (j.shares || []).reduce((t, x) => t + +x.amount, 0) }, cash_close: { difference: (+j.counted - 1240.5).toFixed(3) } }[j.action] || {};
+        expense: { expense_no: 'EXP-ALFHO-000012' }, transfer: { transfer_no: 'TRF-ALFHO-000007', status: j.to_branch !== 'ALFHO' && j.to_account === '1000' ? 'sent' : 'received' }, bank_add: { account_code: '1023' }, bill_split: { bill_no: 'CST-ALFHO-000003', total: (j.shares || []).reduce((t, x) => t + +x.amount, 0) }, cash_close: { difference: (+j.counted - 1240.5).toFixed(3) }, balance_set: { account_code: j.account_code, was: 18350.75, balance: +j.amount, difference: +(+j.amount - 18350.75).toFixed(3) } }[j.action] || {};
       send({ success: true, ...out }); }); return; }
     const v = u.searchParams.get('view') || 'status';
     if (v === 'status') return send({ access: true, main_office: MO, has_pin: false, locked_until: null, unlocked: tokOk });
@@ -208,7 +208,7 @@ http.createServer((req, res) => {
       transfers: [{ id: 14, transfer_no: 'TRF-ALFSNY-000014', transfer_date: D(0), from_branch: 'ALFSNY', from_name: 'Al-Farha Cargo Sannayya', from_account: '1000', to_branch: 'ALFHO', to_name: 'Al-Farha Main Office', to_account: '1000', currency: 'OMR', amount: 85, status: 'sent', reference: 'Bag 22' },
         { id: 13, transfer_no: 'TRF-ALFSLL-000013', transfer_date: D(0), from_branch: 'ALFSLL', from_name: 'Al-Farha Cargo Salalah', from_account: '1000', to_branch: 'ALFHO', to_name: 'Al-Farha Main Office', to_account: '1000', currency: 'OMR', amount: 262, received_amount: 260.5, status: 'received' },
         { id: 6, transfer_no: 'TRF-ALFHO-000006', transfer_date: D(1), from_branch: 'ALFHO', from_name: 'Al-Farha Main Office', from_account: '1000', to_branch: 'ALFHO', to_name: 'Al-Farha Main Office', to_account: '1021', currency: 'OMR', amount: 85, received_amount: 85, status: 'received', reference: 'Deposit slip 4471' }] });
-    if (v === 'accounts') return send({ main_office: MO, branches, accounts: [
+    if (v === 'accounts') return send({ main_office: MO, branches, can_set_balance: role === 'super_admin', accounts: [
       { branch_code: 'ALFHO', branch_name: 'Al-Farha Main Office', account_code: '1000', name: 'Main Office Cash', kind: 'cash', currency: 'OMR', balance: 1240.5 },
       { branch_code: 'ALFHO', branch_name: 'Al-Farha Main Office', account_code: '1021', name: 'Bank Muscat — current', kind: 'bank', bank_name: 'Bank Muscat', account_no: '0412-118822-001', currency: 'OMR', balance: 18350.75 },
       { branch_code: 'ALFHO', branch_name: 'Al-Farha Main Office', account_code: '1022', name: 'NBO — savings', kind: 'bank', bank_name: 'National Bank of Oman', account_no: '7781-0021', currency: 'OMR', balance: 5200 },

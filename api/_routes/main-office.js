@@ -19,9 +19,10 @@
 //        { action:'bank_add', branch, name, bank, account_no, pos }      pos = has a card machine (takes card payments)
 //        { action:'bank_edit', account_code, name, bank, account_no, pos, active }
 //        { action:'cash_close', counted, notes, date }
+//        { action:'balance_set', branch, account_code, amount, notes }  super admin: set the real balance of a drawer / bank
 //        { action:'cash_reopen', date }                             admins: the last closed day opens again
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
-import { canMainOffice, mainOfficeOf, pinAction } from '../_lib/pin.js';
+import { canMainOffice, isSuperAdmin, mainOfficeOf, pinAction } from '../_lib/pin.js';
 import { addDaybooks, countDenominations, keepsMaterials, mergeClosings } from '../_lib/daybook.js';
 import { cardFeePct } from '../_lib/accounts.js';
 
@@ -140,7 +141,8 @@ export default async function handler(req, res) {
                         ...(mo.materials_drawer || balances[`${M}|1001`] ? [{ branch_code: M, account_code: '1001', name: 'Main Office Packing materials cash', kind: 'cash', currency: mo.currency, active: true }] : []),
                         ...accts.map(a => ({ ...a, kind: 'bank' }))
                     ].map(a => ({ ...a, branch_name: br[a.branch_code] || a.branch_code, balance: balances[`${a.branch_code}|${a.account_code}`] ?? 0 })),
-                    branches: (await get('branches?select=branch_code,branch_name,branch_type&order=branch_name'))
+                    branches: (await get('branches?select=branch_code,branch_name,branch_type&order=branch_name')),
+                    can_set_balance: isSuperAdmin(session)
                 });
             }
             if (q.view === 'statement') {
@@ -247,6 +249,14 @@ export default async function handler(req, res) {
                 const cur = mo.currency || 'OMR';
                 const den = countDenominations(cur, b.denominations);
                 return res.status(200).json({ success: true, ...(await rpc('cash_close_all', { p_branch: M, p_currency: cur, p_date: b.date || today(), p_counted: den ? den.total : num(b.counted), p_notes: str(b.notes), p_user_name: userName, p_denominations: den ? den.counts : null })) });
+            }
+            case 'balance_set': {
+                // super admin only: what is really in a cash drawer / bank account now; the difference goes to Owner's equity (051)
+                if (!isSuperAdmin(session)) throw new UserError('Only the super admin can set a balance.', 403);
+                const amount = num(b.amount);
+                if (amount === null || String(b.amount ?? '').trim() === '') throw new UserError('Enter the real balance.');
+                const branch = String(b.branch || M).toUpperCase();
+                return res.status(200).json({ success: true, ...(await rpc('balance_set', { p_branch: branch, p_account: String(b.account_code || ''), p_amount: amount, p_notes: str(b.notes), p_user_name: userName })) });
             }
             case 'cash_reopen': {
                 // admins only: the last closed day opens again (049), to be closed again

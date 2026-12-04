@@ -22,7 +22,7 @@ const r3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
 // what each kind of cash movement is called on the daybook
 export const KIND_LABEL = {
     expense: 'Expenses', supplier_payment: 'Supplier payments', purchase: 'Purchases', cost: 'Load costs',
-    transfer: 'Transfers', void: 'Reversals', manual: 'Other', internal: 'Other', loyalty: 'Other', invoice: 'Other', stock: 'Other', roundoff: 'Other'
+    transfer: 'Transfers', void: 'Reversals', opening: 'Balance set', manual: 'Other', internal: 'Other', loyalty: 'Other', invoice: 'Other', stock: 'Other', roundoff: 'Other'
 };
 
 /** the cargo / packing share of an invoice: { cargo, materials } fractions that add up to 1 */

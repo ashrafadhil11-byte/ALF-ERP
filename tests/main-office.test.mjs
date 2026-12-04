@@ -105,3 +105,22 @@ test('only the super admin can make someone a Main Office cashier', async () => 
     const r = res(); await users(req('PATCH', { body: { id, is_cashier: true } }), r);
     assert.equal(r.code, 403);
 });
+
+test('balance_set: only the super admin sets a real balance; the account, amount and name go to balance_set', async () => {
+    let sent = null;
+    const routes = { 'rpc/balance_set': (u, o, b) => { sent = b; return { account_code: b.p_account, was: 78.3, balance: b.p_amount, difference: 21.7 }; } };
+    const unlock = async () => { const r = res(); await mainOffice(req('POST', { body: { action: 'unlock', pin: '4826' } }), r); return { 'x-office-token': r.body.token }; };
+    fake(cashier, routes);
+    let h = await unlock();
+    let r = res(); await mainOffice(req('POST', { body: { action: 'balance_set', account_code: '1021', amount: '100' }, headers: h }), r);
+    assert.equal(r.code, 403);
+    assert.equal(sent, null);
+    fake(boss, routes);
+    h = await unlock();
+    r = res(); await mainOffice(req('POST', { body: { action: 'balance_set', account_code: '1021', amount: '' }, headers: h }), r);
+    assert.equal(r.code, 400);
+    r = res(); await mainOffice(req('POST', { body: { action: 'balance_set', account_code: '1021', amount: '100', notes: 'statement 4 Dec' }, headers: h }), r);
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+    assert.deepEqual(sent, { p_branch: 'HO', p_account: '1021', p_amount: 100, p_notes: 'statement 4 Dec', p_user_name: 'Boss' });
+    assert.equal(r.body.difference, 21.7);
+});

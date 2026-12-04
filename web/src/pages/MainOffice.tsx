@@ -29,7 +29,7 @@ type Mode = 'enter' | 'set' | 'change';
 type Tab = 'overview' | 'approvals' | 'payments' | 'expenses' | 'transfers' | 'accounts' | 'cash';
 const TABS: [Tab, string][] = [['overview', 'Overview'], ['approvals', 'Approvals'], ['payments', 'Payments'], ['expenses', 'Expenses'], ['transfers', 'Transfers'], ['accounts', 'Cash & bank'], ['cash', 'Cash closing']];
 type Money = { account_code: string; name: string; kind: string; bank_name?: string; account_no?: string; balance: number };
-type Dlg = { kind: 'receive' | 'pay_request' | 'reject' | 'pay_bill' | 'expense' | 'transfer' | 'bank' | 'statement' | 'void' | 'split'; data?: any };
+type Dlg = { kind: 'receive' | 'pay_request' | 'reject' | 'pay_bill' | 'expense' | 'transfer' | 'bank' | 'statement' | 'void' | 'split' | 'balance'; data?: any };
 const COST_TYPES: [string, string][] = [['freight', 'Freight (airline / shipping line)'], ['customs', 'Customs & clearance'], ['trucking', 'Trucking / transport'], ['handling', 'Handling / terminal'], ['other', 'Other']];
 
 function Table({ heads, children, empty }: { heads: [string, ('right' | undefined)?][]; children: ReactNode[]; empty: string }) {
@@ -184,6 +184,9 @@ export function MainOffice() {
                 const toBranch = f.to_branch || status.main_office.branch_code;
                 const r = await post({ action: 'transfer', from_account: f.from_account, to_branch: toBranch, to_account: f.to_account, amount: f.amount, reference: f.reference, notes: f.notes, date: f.date });
                 toast(true, r.status === 'sent' ? `${r.transfer_no} sent — the branch confirms when the cash arrives.` : `${r.transfer_no} done.`);
+            } else if (k === 'balance') {
+                const r = await post({ action: 'balance_set', branch: d.branch_code, account_code: d.account_code, amount: f.amount, notes: f.notes });
+                toast(true, +r.difference ? `${d.name}: balance set to ${money(r.balance, d.currency)}.` : `${d.name} already shows ${money(r.balance, d.currency)}. Nothing changed.`);
             } else if (k === 'bank') {
                 if (d?.account_code) {
                     await post({ action: 'bank_edit', account_code: d.account_code, name: f.name, bank: f.bank, account_no: f.account_no, pos: f.pos === 'yes', card_fee_pct: f.pos === 'yes' ? f.fee ?? '' : undefined, active: f.active !== 'no' });
@@ -369,7 +372,7 @@ export function MainOffice() {
                     <td className="p-3" data-label="Bank">{a.kind === 'cash' ? 'Cash' : [a.bank_name, a.account_no].filter(Boolean).join(' · ') || '—'}
                         {a.pos && <span className="pill-tag pill-green ml-1.5">{`Card machine${+a.card_fee_pct ? ` · ${+a.card_fee_pct}% charge` : ''}`}</span>}{a.kind !== 'cash' && a.active === false && <span className="pill-tag pill-gray ml-1.5">Not in use</span>}</td>
                     <td className="p-3 text-right money font-extrabold" data-label="Balance">{money(a.balance, a.currency)}</td>
-                    <td className="p-3 pr-4 text-right whitespace-nowrap" data-label="">{a.kind !== 'cash' && <button type="button" className="btn btn-light btn-sm mr-1.5" onClick={() => openDlg('bank', a, { branch: a.branch_code, name: a.name || '', bank: a.bank_name || '', account_no: a.account_no || '', pos: a.pos ? 'yes' : '', fee: a.card_fee_pct != null ? String(+a.card_fee_pct) : '', active: a.active === false ? 'no' : 'yes' })}>Edit</button>}<button type="button" className="btn btn-light btn-sm" onClick={() => statement(a)}>Statement</button></td></tr>)}
+                    <td className="p-3 pr-4 text-right whitespace-nowrap" data-label="">{a.kind !== 'cash' && <button type="button" className="btn btn-light btn-sm mr-1.5" onClick={() => openDlg('bank', a, { branch: a.branch_code, name: a.name || '', bank: a.bank_name || '', account_no: a.account_no || '', pos: a.pos ? 'yes' : '', fee: a.card_fee_pct != null ? String(+a.card_fee_pct) : '', active: a.active === false ? 'no' : 'yes' })}>Edit</button>}<button type="button" className="btn btn-light btn-sm" onClick={() => statement(a)}>Statement</button>{d.can_set_balance && <button type="button" className="btn btn-light btn-sm ml-1.5" data-set-balance onClick={() => openDlg('balance', a, { amount: '', notes: '' })}>Set balance</button>}</td></tr>)}
             </Table></>;
     }
     function Cash(d: any) {
@@ -427,6 +430,14 @@ export function MainOffice() {
                 {field('fDate', 'Date', <input id="fDate" type="date" className="field" max={iso()} value={f.date || ''} onChange={set('date')} />)}
                 {field('fRef', 'Reference', <input id="fRef" className="field" placeholder="Deposit slip / cheque no." value={f.reference || ''} onChange={set('reference')} />)}
                 {field('fNotes', 'Notes', <input id="fNotes" className="field" value={f.notes || ''} onChange={set('notes')} />, 'sm:col-span-2')}</div>, 'Transfer'];
+        }
+        if (k === 'balance') {
+            const a = dlg.data, now = +a.balance || 0, diff = f.amount === '' || f.amount == null ? null : Math.round((+f.amount - now) * 1000) / 1000;
+            return [`Set balance · ${a.name}`, "Enter what is really in this account now (bank statement, or the cash counted). The ERP balance moves to it with one entry dated today; the difference goes to Owner's equity. It shows on the statement and today's daybook.", <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="sm:col-span-2 flex justify-between bg-[#F8F8FA] rounded-2xl p-3 text-xs"><span className="text-gray-500">Balance in the ERP now</span><span className="money font-extrabold">{money(now, a.currency)}</span></div>
+                {field('fBal', 'Real balance now', <input id="fBal" type="number" step="0.001" inputMode="decimal" className="field" required autoFocus value={f.amount ?? ''} onChange={set('amount')} />)}
+                {field('fBalNotes', 'Notes', <input id="fBalNotes" className="field" placeholder="e.g. bank statement 4 Dec" value={f.notes || ''} onChange={set('notes')} />)}
+                {diff !== null && <p className="sm:col-span-2 text-xs" data-balance-diff>{diff === 0 ? 'Same as the ERP: nothing will change.' : `${diff > 0 ? 'Adds' : 'Takes off'} ${money(Math.abs(diff), a.currency)}.`}</p>}</div>, 'Set balance'];
         }
         if (k === 'bank') {
             const v = view?.d || {};
