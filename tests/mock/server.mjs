@@ -1,7 +1,7 @@
 // Local preview: serves ALF-ERP static files + fake /api responses (sample data only). Run: node tests/mock/server.mjs  → http://localhost:5178
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildDaybook, DENOMINATIONS } from '../../api/_lib/daybook.js';
+import { buildDaybook, mergeDaybooks, DENOMINATIONS } from '../../api/_lib/daybook.js';
 // The sample data is dated relative to "now". The clock is frozen (same moment as tests/visual/capture.mjs) so
 // screenshots repeat exactly; run with MOCK_NOW=real for a live clock, or MOCK_NOW=<ISO time> for another moment.
 if (process.env.MOCK_NOW !== 'real') {
@@ -451,7 +451,8 @@ http.createServer((req, res) => {
   if (u.pathname === '/api/accounts' && req.method === 'GET' && u.searchParams.get('view') === 'money') {
     const b = u.searchParams.get('branch') || 'ALFSNY', T = (h) => new Date(Date.now() - h * 36e5).toISOString();
     return send({ branch: b, main_office: { branch_code: 'ALFHO', branch_name: 'Al-Farha Main Office', currency: 'OMR' },
-      money: [{ account_code: '1000', name: 'Cash', kind: 'cash', currency: 'OMR', balance: 214.25 }, ...(b === 'ALFSLL' ? [{ account_code: '1023', name: 'Bank Dhofar — Salalah', kind: 'bank', currency: 'OMR', balance: 640 }] : [])],
+      materials_drawer: b === 'ALFSLL',
+      money: [{ account_code: '1000', name: 'Cash', kind: 'cash', currency: 'OMR', balance: 214.25 }, ...(b === 'ALFSLL' ? [{ account_code: '1001', name: 'Cash — packing materials', kind: 'cash', currency: 'OMR', balance: 16.75 }, { account_code: '1023', name: 'Bank Dhofar — Salalah', kind: 'bank', currency: 'OMR', balance: 640 }] : [])],
       office: { branch_code: b, owes: 35.5, in_transit: 85, currency: 'OMR' },
       destinations: [{ account_code: '1000', name: 'Main Office Cash' }, { account_code: '1021', name: 'Bank Muscat — current (Bank Muscat)' }],
       categories: [['5200', 'Rent'], ['5300', 'Fuel & local transport'], ['5400', 'Utilities & phone'], ['5900', 'Other expenses']].map(([code, name]) => ({ code, name })),
@@ -469,7 +470,8 @@ http.createServer((req, res) => {
       if (j.action==='expense') return send({ success:true, expense_no:'EXP-ALFSLL-000012' });
       if (j.action==='cash_send') return send({ success:true, transfer_no:'TRF-'+(j.branch||'ALFSNY')+'-000016', status: j.to_account==='1000' ? 'sent' : 'received' });
       if (j.action==='pay_request') return send({ success:true, request_no:'PRQ-'+(j.branch||'ALFSNY')+'-000003' });
-      if (j.action==='cash_close') return send({ success:true, difference: (+j.counted - 41.25).toFixed(3) });
+      if (j.action==='cash_close') return send({ success:true, difference: (+j.counted - 41.25).toFixed(3), cargo: +(+j.counted - 16.75).toFixed(3), materials: 16.75 });
+      if (j.action==='cash_send_split') return send({ success:true, cargo: +j.cargo ? { transfer_no:'TRF-'+j.branch+'-000016' } : null, materials: +j.materials ? { transfer_no:'TRF-'+j.branch+'-000017' } : null });
       if (j.action==='journal') { const d=(j.lines||[]).reduce((s,l)=>s+(+l.debit||0)-(+l.credit||0),0); if (Math.abs(d)>0.0005) { res.statusCode=400; return send({ error:'Journal does not balance.' }); } }
       send({ success:true }); }); return; }
     const branches = [{branch_code:'ALFSLL',branch_name:'Salalah HQ',currency:'OMR'},{branch_code:'ALFSNY',branch_name:'Sannayya',currency:'OMR'},{branch_code:'ALFKNR',branch_name:'Kannur',currency:'INR'}];
@@ -496,11 +498,15 @@ http.createServer((req, res) => {
         { source:'payment', source_id:2, created_at:at(6,40), created_by_name:'Ali', journal_lines:[L('2060',20), L('1100',0,20)] },
         { source:'expense', source_id:7, created_at:at(8,5), created_by_name:'Ali', memo:'EXP-ALFSLL-000012', journal_lines:[L('5300',8.5), L('1000',0,8.5)] },
         { source:'payment', source_id:3, created_at:at(10,20), created_by_name:'Ali', journal_lines:[L('1000',13.15), L('1100',0,13.15)] } ];
-      const daybook = buildDaybook(day, entries, {
+      // Salalah keeps packing materials cash apart: the packing part of each cash receipt moved 1000 -> 1001
+      const split = u.searchParams.get('branch') === 'ALFSLL';
+      if (split) entries.push({ source:'payment', source_id:1, created_at:at(5,10), journal_lines:[L('1001',3.6), L('1000',0,3.6)] }, { source:'payment', source_id:3, created_at:at(10,20), journal_lines:[L('1001',13.15), L('1000',0,13.15)] });
+      const refs = {
         payments: { 1:{ receipt_no:'RCT-ALFSLL-000088', customer_name:'Abdul Rahman', invoice_id:98 }, 2:{ receipt_no:'RCT-ALFSLL-000089', customer_name:'Fathima S.', invoice_id:97, method:'card', bank:'NBO - AKOORTH' }, 3:{ receipt_no:'RCT-ALFSLL-000090', customer_name:'Walk-in', invoice_id:101 } },
         invoices: { 98:{ invoice_no:'INV-ALFSLL-000098', lines:[{ kind:'freight', amount:18 }, { kind:'material', amount:3.6 }] }, 97:{ invoice_no:'INV-ALFSLL-000097', lines:[{ kind:'freight', amount:48 }] }, 101:{ invoice_no:'INV-ALFSLL-000101', lines:[{ kind:'material', amount:13.15 }] } },
-        expenses: { 7:{ expense_no:'EXP-ALFSLL-000012', account_name:'Fuel & local transport', paid_to:'Shell', notes:'Van fuel' } } });
-      return send({ branch: u.searchParams.get('branch'), branch_name:'Salalah HQ', date: dt, days: [{ currency:'OMR', ...day, daybook, notes_coins: DENOMINATIONS.OMR }],
+        expenses: { 7:{ expense_no:'EXP-ALFSLL-000012', account_name:'Fuel & local transport', paid_to:'Shell', notes:'Van fuel' } } };
+      const daybook = split ? mergeDaybooks(buildDaybook({ ...day, expected: 24.5 }, entries, refs), buildDaybook({ opening: 0, expected: 16.75 }, entries, refs, 'materials')) : buildDaybook(day, entries, refs);
+      return send({ branch: u.searchParams.get('branch'), branch_name:'Salalah HQ', date: dt, materials_drawer: split, days: [{ currency:'OMR', ...day, daybook, notes_coins: DENOMINATIONS.OMR }],
         closings: [{ close_date:T(1).slice(0,10), currency:'OMR', expected:15.2, counted:15, difference:-0.2, closed_by_name:'Ali', denominations:{ '10':1, '5':1 } }] });
     }
     if (v === 'rates') return send({ destinations:[{country_code:'IN',country_name:'India'},{country_code:'NP',country_name:'Nepal'}], cargo_types:[{code:'1',name:'Air'},{code:'2',name:'Sea'}],

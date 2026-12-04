@@ -9,7 +9,7 @@ const METHOD: Record<string, string> = { card: 'Card', bank: 'Bank transfer' };
 
 export type ReportInput = {
     branch: string; date: string; currency: string; daybook: any;
-    closing?: { counted?: number; difference?: number; notes?: string | null; closed_by_name?: string | null; denominations?: Record<string, number> | null } | null;
+    closing?: { counted?: number; difference?: number; cargo_counted?: number; materials_counted?: number; notes?: string | null; closed_by_name?: string | null; denominations?: Record<string, number> | null } | null;
     split: boolean;
 };
 
@@ -37,8 +37,11 @@ export function cashReport({ branch, date, currency: c, daybook: b, closing, spl
     line(groups.length ? '  Total' : '  None', b.cash_out_total);
     L.push('');
     L.push(`*Should be in the drawer: ${amt(c, b.expected)}*`);
+    // one closing for the whole drawer (047): the two parts, shown apart
+    if (b.split) { line('  Cargo cash', b.split.cargo?.expected); line('  Packing materials cash', b.split.materials?.expected); }
     if (closing) {
         line('Counted', closing.counted);
+        if (b.split && closing.cargo_counted != null) { line('  Cargo cash', closing.cargo_counted); line('  Packing materials cash', closing.materials_counted); }
         const d = Number(closing.difference) || 0;
         L.push(`Difference: ${d ? (d > 0 ? 'over ' : 'short ') + amt(c, Math.abs(d)) : 'none'}`);
     }

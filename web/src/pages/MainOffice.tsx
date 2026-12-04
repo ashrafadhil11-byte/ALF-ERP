@@ -128,11 +128,10 @@ export function MainOffice() {
     }
 
     // ---------- tabs ----------
-    const cashDrawer = useRef<'cash' | 'materials'>('cash');   // Cash closing: the cash drawer or the packing materials drawer
     const VIEW: Record<Tab, string> = { overview: 'overview', approvals: 'approvals', payments: 'bills', expenses: 'expenses', transfers: 'transfers', accounts: 'accounts', cash: 'cash' };
     async function show(t: Tab = tabRef.current) {
         try {
-            const d = await mo(`/api/main-office?view=${VIEW[t]}${t === 'cash' ? `&drawer=${cashDrawer.current}` : ''}`);
+            const d = await mo(`/api/main-office?view=${VIEW[t]}`);
             if (t === 'overview') setPending(d.pending.transfers + d.pending.requests);
             if (t === 'approvals') setPending(d.transfers.length + d.requests.length);
             setPaneErr(null); setView(v => ({ tab: t, d, n: (v?.n || 0) + 1 }));
@@ -212,12 +211,12 @@ export function MainOffice() {
     const closeDay = async (d: any, cur: string, counted: string, notes: string, denominations: Record<string, number> | null) => {
         if (counted === '') return toast(false, 'Enter the cash you counted.');
         const diff = Math.round((+counted - +(d.days?.[0]?.daybook?.expected ?? d.day.expected)) * 1000) / 1000;
-        if (!await confirm({ title: `Close Main Office ${d.drawer === 'materials' ? 'packing materials cash' : cur} for ${day(d.date)}?`, message: `Counted ${money(+counted)}${diff ? ` — ${diff > 0 ? 'over' : 'short'} by ${fmt(Math.abs(diff))}, booked as cash over / short` : ' — matches the drawer'}. This cannot be undone.`, confirmText: 'Close day' })) return;
+        if (!await confirm({ title: `Close Main Office ${cur} for ${day(d.date)}?`, message: `Counted ${money(+counted)}${diff ? ` — ${diff > 0 ? 'over' : 'short'} by ${fmt(Math.abs(diff))}, booked as ${d.materials_drawer ? 'cargo ' : ''}cash over / short` : ' — matches the drawer'}.${d.materials_drawer ? ' Packing materials cash closes at its book amount, the rest is cargo cash.' : ''} This cannot be undone.`, confirmText: 'Close day' })) return;
         try {
-            const r = await mo('/api/main-office', { method: 'POST', body: { action: 'cash_close', counted, notes, denominations, date: d.date, drawer: d.drawer || 'cash' } });
+            const r = await mo('/api/main-office', { method: 'POST', body: { action: 'cash_close', counted, notes, denominations, date: d.date } });
             toast(true, +r.difference ? `Closed with a difference of ${money(r.difference)}.` : 'Closed — cash matches.');
             let me = ''; try { me = localStorage.getItem('cargo_user_name') || ''; } catch { /* private mode */ }
-            setReport(buildCashReport(d, cur, { counted: +counted, difference: r.difference, notes, denominations, closed_by_name: me }, cashSplit, true));
+            setReport(buildCashReport(d, cur, { counted: +counted, difference: r.difference, notes, denominations, closed_by_name: me, ...(d.materials_drawer ? { cargo_counted: r.cargo, materials_counted: r.materials } : {}) }, cashSplit, true));
             show();
         } catch (err) { toast(false, (err as Error).message); }
     };
@@ -368,17 +367,14 @@ export function MainOffice() {
         const done = d.closings.find((c: any) => c.close_date === d.date);
         const c = (d.days || [])[0];
         return <div className="space-y-6">
-            {(d.materials_drawer || d.drawer === 'materials') && <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-gray-500">Drawer</span>
-                <div className="flex gap-1 bg-[#F8F8FA] p-1 rounded-full w-fit">{([['cash', 'Cash'], ['materials', 'Packing materials']] as const).map(([v, t]) =>
-                    <button key={v} type="button" className="opt px-3 py-1.5 rounded-full text-[11px] font-extrabold" data-drawer={v} aria-pressed={(d.drawer || 'cash') === v} onClick={() => { cashDrawer.current = v; show('cash'); }}>{t}</button>)}</div></div>}
             <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-gray-500">Receipts</span>
                 <div className="flex gap-1 bg-[#F8F8FA] p-1 rounded-full w-fit">{([[true, 'Separate'], [false, 'Combined']] as const).map(([v, t]) =>
                     <button key={t} type="button" className="opt px-3 py-1.5 rounded-full text-[11px] font-extrabold" data-split={v ? 'split' : 'combined'} aria-pressed={cashSplit === v} onClick={() => setCashSplit(v)}>{t}</button>)}</div></div>
-            {c && <CashDay key={`${c.currency}-${d.date}-${d.drawer}-${done ? 1 : 0}`} c={c} date={d.date} done={done} split={cashSplit}
+            {c && <CashDay key={`${c.currency}-${d.date}-${done ? 1 : 0}`} c={c} date={d.date} done={done} split={cashSplit}
                 onClose={(cur, counted, notes, den) => closeDay(d, cur, counted, notes, den)} onReport={() => setReport(buildCashReport(d, c.currency, done, cashSplit))} />}
             <div><p className="sd-label mb-2">History</p>
                 <Table heads={[['Date'], ['Expected', 'right'], ['Counted', 'right'], ['Difference', 'right'], ['By']]} empty="No closings yet.">
-                    {d.closings.map((c: any) => <tr key={c.id}><td className="p-3 pl-4" data-label="Date">{day(c.close_date)}</td><td className="p-3 text-right money" data-label="Expected">{fmt(c.expected)}</td><td className="p-3 text-right money" data-label="Counted">{fmt(c.counted)}</td>
+                    {d.closings.map((c: any) => <tr key={`${c.close_date}-${c.id}`}><td className="p-3 pl-4" data-label="Date">{day(c.close_date)}</td><td className="p-3 text-right money" data-label="Expected">{fmt(c.expected)}</td><td className="p-3 text-right money" data-label="Counted">{fmt(c.counted)}</td>
                         <td className={`p-3 text-right money font-extrabold ${+c.difference ? 'text-[#D55C48]' : 'text-emerald-600'}`} data-label="Difference">{fmt(c.difference)}</td><td className="p-3 pr-4" data-label="By">{c.closed_by_name || ''}</td></tr>)}
                 </Table></div>
         </div>;

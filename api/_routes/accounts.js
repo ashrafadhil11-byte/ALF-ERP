@@ -12,7 +12,7 @@
 //                | rate_save | rate_delete | account_save | journal, ... }
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { pickCard, priceFor, quoteShipment, cleanLines, PAY_MAP, pickPayAccount, applyCardFee } from '../_lib/accounts.js';
-import { addDaybooks, countDenominations, drawerOf } from '../_lib/daybook.js';
+import { addDaybooks, countDenominations, keepsMaterials, mergeClosings } from '../_lib/daybook.js';
 
 const enc = encodeURIComponent;
 const FULL = ADMIN_ROLES;                         // super_admin, head_office
@@ -223,11 +223,14 @@ export default async function handler(req, res) {
                 const br = await branchRow(b);
                 const used = await get(`journal_entries?branch_code=eq.${enc(b)}&select=currency&limit=1000`);
                 const currencies = [...new Set([br.currency || 'OMR', ...used.map(u => u.currency)])];
-                const drawer = drawerOf(q.drawer);   // cash | materials (packing materials cash)
-                const days = await Promise.all(currencies.map(async c => ({ currency: c, ...(await rpc('cash_day', { p_branch: b, p_currency: c, p_date: date, p_drawer: drawer })) })));
-                const closings = await get(`cash_closings?branch_code=eq.${enc(b)}&drawer=eq.${drawer}&select=*&order=close_date.desc,currency&limit=60`);
-                await addDaybooks(get, b, date, days, drawer);
-                return res.status(200).json({ branch: b, branch_name: br.branch_name || b, date, drawer, materials_drawer: !!br.materials_drawer, days, closings });
+                // one closing for the whole drawer; where packing materials cash is kept apart, both parts are shown
+                const split = await keepsMaterials(get, b, br);
+                const days = await Promise.all(currencies.map(async c => ({ currency: c,
+                    ...(await rpc('cash_day', { p_branch: b, p_currency: c, p_date: date, p_drawer: 'cash' })),
+                    ...(split ? { materials_day: await rpc('cash_day', { p_branch: b, p_currency: c, p_date: date, p_drawer: 'materials' }) } : {}) })));
+                const closings = await get(`cash_closings?branch_code=eq.${enc(b)}${split ? '' : '&drawer=eq.cash'}&select=*&order=close_date.desc,currency,drawer&limit=120`);
+                await addDaybooks(get, b, date, days);
+                return res.status(200).json({ branch: b, branch_name: br.branch_name || b, date, materials_drawer: split, days, closings: (split ? mergeClosings(closings) : closings).slice(0, 60) });
             }
             if (view === 'rates' || view === 'pricing') {
                 const [cards, dests, cargo, packages, charges, commodities] = await Promise.all([
@@ -389,6 +392,16 @@ export default async function handler(req, res) {
                 return res.status(200).json({ success: true, ...out });
             }
             // ---------- the branch's money and Main Office (send cash, confirm a float, ask Main Office to pay) ----------
+            case 'cash_send_split': {
+                // packing materials cash kept apart: cargo cash -> Main Office Cash and packing materials cash -> Main Office
+                // packing materials cash, two transfers in one go (confirmed on screen first)
+                const br = await branchRow(writeBranch(b.branch));
+                if (!moCode) throw new UserError('There is no Main Office yet.');
+                return res.status(200).json({ success: true, ...(await rpc('cash_send_split', {
+                    p_branch: br.branch_code, p_cargo: num(b.cargo) || 0, p_materials: num(b.materials) || 0,
+                    p_reference: b.reference || null, p_notes: b.notes || null, p_date: b.date || null, p_user_name: userName
+                })) });
+            }
             case 'cash_send': {
                 const br = await branchRow(writeBranch(b.branch));
                 if (!moCode) throw new UserError('There is no Main Office yet.');
@@ -424,7 +437,8 @@ export default async function handler(req, res) {
             case 'cash_close': {
                 // notes and coins counted: the total of the count is the counted cash
                 const den = countDenominations(b.currency, b.denominations);
-                const out = await rpc('cash_close', { p_branch: writeBranch(b.branch), p_currency: b.currency, p_date: b.date || today(), p_counted: den ? den.total : num(b.counted), p_notes: b.notes || null, p_user_name: userName, p_denominations: den ? den.counts : null, p_drawer: drawerOf(b.drawer) });
+                // one count for the whole drawer: the packing part closes at its book amount, the rest is the cargo cash
+                const out = await rpc('cash_close_all', { p_branch: writeBranch(b.branch), p_currency: b.currency, p_date: b.date || today(), p_counted: den ? den.total : num(b.counted), p_notes: b.notes || null, p_user_name: userName, p_denominations: den ? den.counts : null });
                 return res.status(200).json({ success: true, ...out });
             }
             case 'rate_save': {

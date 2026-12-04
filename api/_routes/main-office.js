@@ -21,7 +21,7 @@
 //        { action:'cash_close', counted, notes, date }
 import { requireSession, serviceHeaders } from '../_lib/auth.js';
 import { canMainOffice, mainOfficeOf, pinAction } from '../_lib/pin.js';
-import { addDaybooks, countDenominations, drawerOf } from '../_lib/daybook.js';
+import { addDaybooks, countDenominations, keepsMaterials, mergeClosings } from '../_lib/daybook.js';
 import { cardFeePct } from '../_lib/accounts.js';
 
 const enc = encodeURIComponent;
@@ -171,14 +171,16 @@ export default async function handler(req, res) {
             if (q.view === 'cash') {
                 const date = /^\d{4}-\d{2}-\d{2}$/.test(String(q.date || '')) ? q.date : today();
                 const cur = mo.currency || 'OMR';
-                const drawer = drawerOf(q.drawer);   // cash | materials (packing materials cash)
-                const [day, closings] = await Promise.all([
-                    rpc('cash_day', { p_branch: M, p_currency: cur, p_date: date, p_drawer: drawer }),
-                    get(`cash_closings?branch_code=eq.${enc(M)}&drawer=eq.${drawer}&select=*&order=close_date.desc&limit=60`)
+                // one closing for the whole drawer; packing materials cash shown apart where it is kept
+                const split = await keepsMaterials(get, M, mo);
+                const [day, mat, closings] = await Promise.all([
+                    rpc('cash_day', { p_branch: M, p_currency: cur, p_date: date, p_drawer: 'cash' }),
+                    split ? rpc('cash_day', { p_branch: M, p_currency: cur, p_date: date, p_drawer: 'materials' }) : null,
+                    get(`cash_closings?branch_code=eq.${enc(M)}${split ? '' : '&drawer=eq.cash'}&select=*&order=close_date.desc,drawer&limit=120`)
                 ]);
                 // same shape as a branch's Close today's cash: one day per currency, each with its daybook
-                const days = await addDaybooks(get, M, date, [{ currency: cur, ...day }], drawer);
-                return res.status(200).json({ branch: M, branch_name: mo.branch_name || M, date, drawer, materials_drawer: !!mo.materials_drawer, currency: cur, day, days, closings });
+                const days = await addDaybooks(get, M, date, [{ currency: cur, ...day, ...(split ? { materials_day: mat } : {}) }]);
+                return res.status(200).json({ branch: M, branch_name: mo.branch_name || M, date, materials_drawer: split, currency: cur, day, days, closings: (split ? mergeClosings(closings) : closings).slice(0, 60) });
             }
             throw new UserError('Unknown view.');
         }
@@ -243,7 +245,7 @@ export default async function handler(req, res) {
                 // notes and coins counted: the total of the count is the counted cash
                 const cur = mo.currency || 'OMR';
                 const den = countDenominations(cur, b.denominations);
-                return res.status(200).json({ success: true, ...(await rpc('cash_close', { p_branch: M, p_currency: cur, p_date: b.date || today(), p_counted: den ? den.total : num(b.counted), p_notes: str(b.notes), p_user_name: userName, p_denominations: den ? den.counts : null, p_drawer: drawerOf(b.drawer) })) });
+                return res.status(200).json({ success: true, ...(await rpc('cash_close_all', { p_branch: M, p_currency: cur, p_date: b.date || today(), p_counted: den ? den.total : num(b.counted), p_notes: str(b.notes), p_user_name: userName, p_denominations: den ? den.counts : null })) });
             }
             default: throw new UserError('Unknown action.');
         }

@@ -38,6 +38,7 @@ const hhmm = (v?: string | null) => v ? new Date(v).toLocaleTimeString('en-GB', 
 export type CashClose = (cur: string, counted: string, notes: string, denominations: Record<string, number> | null) => void;
 export function CashDay({ c, date, done, split, onClose, onReport }: { c: any; date: string; done: any; split: boolean; onClose: CashClose; onReport: () => void }) {
     const b = c.daybook || {}, cur = c.currency, r = b.received || {};
+    const sp = b.split;   // one closing for the whole drawer: cargo cash and packing materials cash shown apart (047)
     const notes: number[] = c.notes_coins || [];
     const [count, setCount] = useState<Record<string, string>>({});
     const [counted, setCounted] = useState('');
@@ -82,12 +83,16 @@ export function CashDay({ c, date, done, split, onClose, onReport }: { c: any; d
                     <div className="flex items-center justify-between gap-2"><span className="text-[11px] font-bold text-white/60">{day(date)}</span><span className="rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-extrabold">{cur}</span></div>
                     <p className="text-[11px] font-bold text-white/60 mt-3">Should be in the drawer</p>
                     <p className="text-[30px] font-extrabold tracking-tight leading-tight tabular-nums break-all">{money(cur, b.expected)}</p>
+                    {sp && <div className="grid grid-cols-2 gap-2 mt-3" data-split-drawer>
+                        {stat('Cargo cash', sp.cargo?.expected, 'text-white')}
+                        {stat('Packing materials cash', sp.materials?.expected, 'text-amber-200')}
+                    </div>}
                     <div className="grid grid-cols-3 gap-2 mt-3">
                         {stat(b.last_closed ? 'Opening' : 'Opening', b.opening)}
                         {stat('Cash in', (+r.cash?.amount || 0) + (+b.other_in_total || 0), 'text-emerald-300')}
                         {stat('Paid out', b.cash_out_total, 'text-[#FF9C8A]')}
                     </div>
-                    {split && +r.cash?.amount > 0 && <p className="text-[10px] text-white/55 mt-2.5">{`Cash in · cargo ${fmt(cur, r.cash?.cargo)} · packing ${fmt(cur, r.cash?.materials)}`}</p>}
+                    {(split || sp) && +r.cash?.amount > 0 && <p className="text-[10px] text-white/55 mt-2.5">{`Cash in · cargo ${fmt(cur, r.cash?.cargo)} · packing ${fmt(cur, r.cash?.materials)}`}</p>}
                     {notInDrawer > 0 && <p className="text-[10px] text-white/55 mt-1">{`Card & bank (not in the drawer) ${fmt(cur, notInDrawer)}`}</p>}
                 </div>
             </div>
@@ -95,6 +100,7 @@ export function CashDay({ c, date, done, split, onClose, onReport }: { c: any; d
             {done ? <div className="bg-white border border-gray-100 rounded-[1.75rem] p-4 text-xs space-y-1.5 shadow-[0_10px_30px_-18px_rgba(17,24,39,0.35)]">
                 <span className={`pill-tag ${+done.difference === 0 ? 'pill-green' : 'pill-amber'}`}>{`Closed by ${done.closed_by_name || ''}`}</span>
                 {row('Counted', done.counted)}
+                {sp && done.cargo_counted != null && <>{row('Cargo cash', done.cargo_counted, '', true)}{row('Packing materials cash', done.materials_counted, '', true)}</>}
                 <div className="flex justify-between"><span className="text-gray-500">Difference</span><span className={`money font-extrabold ${+done.difference ? 'text-[#D55C48]' : 'text-emerald-600'}`}>{fmt(cur, done.difference)}</span></div>
                 {savedDen.length > 0 && <div className="border-t border-gray-100 pt-1.5">{savedDen.map(([v, k]) => <div key={v} className="flex justify-between text-[11px] text-gray-500"><span>{`${v} × ${k}`}</span><span className="money">{fmt(cur, +v * +(k as number))}</span></div>)}</div>}
                 {done.notes && <p className="text-gray-500">{done.notes}</p>}
@@ -153,6 +159,7 @@ export function CashDay({ c, date, done, split, onClose, onReport }: { c: any; d
                 {row('− Cash paid out', b.cash_out_total, 'text-[#D55C48]')}
                 {Object.entries(b.cash_out_groups || {}).map(([g, v]) => <Fragment key={g}>{row(g, v, '', true)}</Fragment>)}
                 <div className="flex justify-between border-t border-gray-100 pt-1.5"><span className="font-extrabold">Should be in the drawer</span><span className="money font-extrabold">{money(cur, b.expected)}</span></div>
+                {sp && <div data-split-drawer>{row('Cargo cash', sp.cargo?.expected, '', true)}{row('Packing materials cash', sp.materials?.expected, '', true)}</div>}
                 {(+r.card?.amount > 0 || +r.bank?.amount > 0) && <div className="border-t border-gray-100 pt-1.5 space-y-1">
                     <p className="text-[10px] text-gray-400 uppercase font-extrabold">Not in the drawer</p>
                     {(b.by_bank || []).length ? b.by_bank.map((x: any) => <Fragment key={x.method + x.bank}>{row(`${x.method === 'card' ? 'Card' : 'Bank transfer'}${x.bank ? ' · ' + x.bank : ''}`, x.amount, '', true)}</Fragment>)
@@ -162,6 +169,7 @@ export function CashDay({ c, date, done, split, onClose, onReport }: { c: any; d
             {done ? <div className="bg-white rounded-2xl p-4 text-xs space-y-1.5">
                 <span className={`pill-tag ${+done.difference === 0 ? 'pill-green' : 'pill-amber'}`}>{`Closed by ${done.closed_by_name || ''}`}</span>
                 {row('Counted', done.counted)}
+                {sp && done.cargo_counted != null && <>{row('Cargo cash', done.cargo_counted, '', true)}{row('Packing materials cash', done.materials_counted, '', true)}</>}
                 <div className="flex justify-between"><span className="text-gray-500">Difference</span><span className={`money font-extrabold ${+done.difference ? 'text-[#D55C48]' : 'text-emerald-600'}`}>{fmt(cur, done.difference)}</span></div>
                 {savedDen.length > 0 && <div className="border-t border-gray-100 pt-1.5">{savedDen.map(([v, k]) => <div key={v} className="flex justify-between text-[11px] text-gray-500"><span>{`${v} × ${k}`}</span><span className="money">{fmt(cur, +v * +(k as number))}</span></div>)}</div>}
                 {done.notes && <p className="text-gray-500">{done.notes}</p>}

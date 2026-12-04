@@ -359,8 +359,7 @@ function AccountsPage({ only }: { only?: string }) {
         cash: async () => {
             if (!curBranch()) return { none: true };
             const date = cache.current.cashDate || F.current.to;
-            const drawer = cache.current.cashDrawer === 'materials' ? 'materials' : 'cash';
-            return { ...(await api(`/api/accounts?view=cash&branch=${encodeURIComponent(curBranch())}&date=${date}&drawer=${drawer}`)), date };
+            return { ...(await api(`/api/accounts?view=cash&branch=${encodeURIComponent(curBranch())}&date=${date}`)), date };
         },
         balances: () => api(`/api/accounts?view=balances&${qs()}`),
         pricing: async () => { const d = await api(`/api/accounts?view=pricing&${qs()}`); cache.current.rates = d; return d; },
@@ -768,7 +767,36 @@ function AccountsPage({ only }: { only?: string }) {
     };
     // ---------- the branch and Main Office: send cash, confirm a float, ask Main Office to pay ----------
     const moneyName = (d: any, code: string) => code === '1000' ? 'Cash' : (d.money.find((m: any) => m.account_code === code) || {}).name || 'Bank';
-    const sendCash = (d: any) => form('Send cash to Main Office', `From ${curBranch()}. It leaves your cash at once; Main Office confirms what arrives. This is not an expense.`,
+    // a branch that keeps packing materials cash apart: both amounts on one form, a summary to confirm, then each goes
+    // to its own Main Office account (cargo cash → Main Office Cash, packing materials cash → Main Office packing materials cash)
+    const sendCashSplit = (d: any) => {
+        const bal = (code: string) => +((d.money.find((m: any) => m.account_code === code) || {}).balance || 0);
+        const cur = (d.money.find((m: any) => m.account_code === '1000') || {}).currency || '';
+        const pre = (v: number) => v > 0 ? String(Math.round(v * 1000) / 1000) : '';
+        form('Send cash to Main Office', `From ${curBranch()}. Cargo cash and packing materials cash are sent separately; Main Office confirms what arrives. This is not an expense.`,
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" data-send-split>
+                {field('scCargo', `Cargo cash (balance ${money(cur, bal('1000'))})`, <input id="scCargo" type="number" min="0" step="0.001" className="field" defaultValue={pre(bal('1000'))} placeholder="0" />)}
+                {field('scMat', `Packing materials cash (balance ${money(cur, bal('1001'))})`, <input id="scMat" type="number" min="0" step="0.001" className="field" defaultValue={pre(bal('1001'))} placeholder="0" />)}
+                {field('scDate', 'Date', <input id="scDate" type="date" className="field" defaultValue={iso(new Date())} max={iso(new Date())} />)}
+                {field('scRef', 'Reference', <input id="scRef" className="field" placeholder="Bag / slip no., carried by" />)}
+                <div className="sm:col-span-2">{field('scNotes', 'Notes', <input id="scNotes" className="field" />)}</div></div>,
+            async () => {
+                const cargo = Math.max(0, +val('scCargo') || 0), mat = Math.max(0, +val('scMat') || 0);
+                if (!cargo && !mat) { toast(false, 'Enter an amount above zero.'); return false; }
+                const line = (label: string, to: string, v: number) => <div className="flex justify-between gap-4 py-2 border-b border-gray-100 last:border-0">
+                    <span className="text-left"><b className="block text-gray-900">{label}</b><span className="text-[11px] text-gray-400">{`→ ${to}`}</span></span>
+                    <span className={`money font-extrabold ${v ? 'text-gray-900' : 'text-gray-300'}`}>{v ? money(cur, v) : 'not sent'}</span></div>;
+                const ok = await confirm({ title: 'Send both amounts separately?', confirmText: 'Yes, send', message: <div className="text-left" data-send-summary>
+                    {line('Cargo cash', 'Main Office Cash', cargo)}
+                    {line('Packing materials cash', 'Main Office Packing materials cash', mat)}
+                    <div className="flex justify-between gap-4 pt-2"><span className="font-extrabold text-gray-900">Total leaving the drawer</span><span className="money font-extrabold text-gray-900">{money(cur, cargo + mat)}</span></div>
+                    <p className="text-[11px] text-gray-400 mt-2">Each is sent as its own transfer. Main Office confirms each one when it arrives.</p></div> });
+                if (!ok) return false;
+                const r = await post({ action: 'cash_send_split', branch: curBranch(), cargo, materials: mat, date: val('scDate'), reference: val('scRef'), notes: val('scNotes') });
+                toast(true, `Sent: ${[r.cargo && `cargo cash ${r.cargo.transfer_no}`, r.materials && `packing materials cash ${r.materials.transfer_no}`].filter(Boolean).join(' and ')} — waiting for Main Office to confirm.`);
+            }, 'Send');
+    };
+    const sendCash = (d: any) => d.materials_drawer ? sendCashSplit(d) : form('Send cash to Main Office', `From ${curBranch()}. It leaves your cash at once; Main Office confirms what arrives. This is not an expense.`,
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {field('scFrom', 'From', <select id="scFrom" className="field">{d.money.map((m: any) => <option key={m.account_code} value={m.account_code}>{`${m.account_code === '1000' ? 'Cash drawer' : m.name} — ${money(m.currency, m.balance)}`}</option>)}</select>)}
             {field('scTo', 'To', <select id="scTo" className="field">{d.destinations.map((x: any) => <option key={x.account_code} value={x.account_code}>{x.name}</option>)}</select>)}
@@ -803,12 +831,12 @@ function AccountsPage({ only }: { only?: string }) {
     const openCashReport = (d: any, cur: string, closing: any, justClosed = false) => setCashReportOpen(buildCashReport(d, cur, closing, cashSplit, justClosed));
     const closeCash = async (d: any, cur: string, counted: string, notes: string, denominations: Record<string, number> | null) => {
         if (counted === '') return toast(false, 'Enter the cash you counted.');
-        if (!await confirm({ title: `Close ${cur} ${d.drawer === 'materials' ? 'packing materials cash' : 'cash'} for ${day(d.date)}?`, message: 'Any difference is booked as cash over / short. This cannot be undone.', confirmText: 'Close day' })) return;
+        if (!await confirm({ title: `Close ${cur} cash for ${day(d.date)}?`, message: d.materials_drawer ? 'One count for the whole drawer: packing materials cash closes at its book amount, the rest is cargo cash. Any difference is booked as cargo cash over / short. This cannot be undone.' : 'Any difference is booked as cash over / short. This cannot be undone.', confirmText: 'Close day' })) return;
         try {
-            const r = await post({ action: 'cash_close', branch: curBranch(), currency: cur, date: d.date, counted, notes, denominations, drawer: d.drawer || 'cash' });
+            const r = await post({ action: 'cash_close', branch: curBranch(), currency: cur, date: d.date, counted, notes, denominations });
             toast(true, +r.difference ? `Closed with a difference of ${fmt(cur, r.difference)}.` : 'Closed — cash matches.');
             let me = ''; try { me = localStorage.getItem('cargo_user_name') || ''; } catch { /* private mode */ }
-            openCashReport(d, cur, { counted: +counted, difference: r.difference, notes, denominations, closed_by_name: me }, true);
+            openCashReport(d, cur, { counted: +counted, difference: r.difference, notes, denominations, closed_by_name: me, ...(d.materials_drawer ? { cargo_counted: r.cargo, materials_counted: r.materials } : {}) }, true);
             show();
         } catch (err) { toast(false, (err as Error).message); }
     };
@@ -882,7 +910,7 @@ function AccountsPage({ only }: { only?: string }) {
             return <>{toolbar(<p className="text-xs text-gray-500">{'Cash and bank of '}<b>{me}</b>{'. Money sent to Main Office is a transfer, never an expense.'}</p>,
                 <>{addBtn('Send cash to Main Office', () => sendCash(d), 'btn btn-coral', 'cash')}{addBtn('Ask Main Office to pay', () => askPay(d), 'btn btn-light')}</>)}
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
-                    {d.money.map((m: any) => <div key={m.account_code} className="bg-[#F8F8FA] rounded-[1.5rem] p-4"><p className="sd-label">{m.account_code === '1000' ? 'Cash drawer' : m.name}</p><p className="text-xl font-extrabold money">{money(m.currency, m.balance)}</p></div>)}
+                    {d.money.map((m: any) => <div key={m.account_code} className="bg-[#F8F8FA] rounded-[1.5rem] p-4"><p className="sd-label">{m.account_code === '1000' ? (d.materials_drawer ? 'Cargo cash' : 'Cash drawer') : m.account_code === '1001' ? 'Packing materials cash' : m.name}</p><p className="text-xl font-extrabold money">{money(m.currency, m.balance)}</p></div>)}
                     <div className="bg-[#F8F8FA] rounded-[1.5rem] p-4"><p className="sd-label">With Main Office</p><p className={`text-xl font-extrabold money ${+o.owes > 0 ? 'text-[#D55C48]' : 'text-emerald-600'}`}>{+o.owes > 0 ? `owe ${money(o.currency, o.owes)}` : `sent ${money(o.currency, -o.owes)}`}</p><p className="text-[10px] text-gray-400 mt-0.5">{+o.in_transit ? `${money(o.currency, o.in_transit)} on the way` : 'costs paid for you, less cash sent'}</p></div>
                 </div>
                 {incoming.length > 0 && <><p className="sd-label mb-2">Cash from Main Office — confirm what arrived</p><div className="mb-6">{table([['Transfer'], ['Sent'], ['Amount', 'right'], ['']], incoming.map((t: any) => (
@@ -909,11 +937,10 @@ function AccountsPage({ only }: { only?: string }) {
             if (d.none) return emptyBox('Pick a branch in the Branch box above to close its cash.');
             const date = d.date;
             const closed = (c: string) => d.closings.find((x: any) => x.currency === c && x.close_date === date);
-            return <>{toolbar(<><label className="text-xs font-bold text-gray-500" htmlFor="cashDate">Day</label><input id="cashDate" type="date" className="field !py-2 !w-40" defaultValue={date} max={iso(new Date())} onChange={e => setCache('cashDate', e.target.value)} />
-                    {(d.materials_drawer || d.drawer === 'materials') && opts([['cash', 'Cash'], ['materials', 'Packing materials']], 'data-drawer', d.drawer || 'cash', k => setCache('cashDrawer', k))}</>,
+            return <>{toolbar(<><label className="text-xs font-bold text-gray-500" htmlFor="cashDate">Day</label><input id="cashDate" type="date" className="field !py-2 !w-40" defaultValue={date} max={iso(new Date())} onChange={e => setCache('cashDate', e.target.value)} /></>,
                 <><span className="text-[11px] font-bold text-gray-500 self-center">Cargo &amp; packing</span>
                     {opts([['split', 'Separate'], ['combined', 'Combined']], 'data-split', cashSplit ? 'split' : 'combined', k => setCashSplit(k === 'split'))}</>)}
-                <div className="space-y-4 mb-6">{d.days.map((c: any) => <CashDay key={`${c.currency}-${date}-${d.drawer}`} c={c} date={date} done={closed(c.currency)} split={cashSplit}
+                <div className="space-y-4 mb-6">{d.days.map((c: any) => <CashDay key={`${c.currency}-${date}`} c={c} date={date} done={closed(c.currency)} split={cashSplit}
                     onClose={(cur, counted, notes, den) => closeCash(d, cur, counted, notes, den)} onReport={() => openCashReport(d, c.currency, closed(c.currency))} />)}</div><p className="sd-label mb-2">History</p>
                 {table([['Date'], ['Currency'], ['Expected', 'right'], ['Counted', 'right'], ['Difference', 'right'], ['By']], d.closings.map((c: any, i: number) => (
                     <tr key={i}><td className="p-3 pl-4" data-label="Date">{day(c.close_date)}</td><td className="p-3" data-label="Currency">{c.currency}</td>

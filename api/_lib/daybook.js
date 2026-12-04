@@ -165,6 +165,56 @@ export async function addDaybooks(get, branch, date, days, drawer = 'cash') {
     ]);
     const byId = (rows, f = r => r) => Object.fromEntries(rows.map(r => [r.id, f(r)]));
     const refs = { payments: byId(pays, p => ({ ...p, bank: p.bank_account ? bankName[p.bank_account] || p.bank_account : null })), invoices: byId(invs), expenses: byId(exps, x => ({ ...x, account_name: x.accounts?.name || null })) };
-    for (const d of days) { d.daybook = buildDaybook(d, entries.filter(e => e.currency === d.currency), refs, drawer); d.notes_coins = DENOMINATIONS[String(d.currency).toUpperCase()] || null; }
+    for (const d of days) {
+        const mine = entries.filter(e => e.currency === d.currency);
+        // one closing for the whole drawer (047): cargo cash and packing materials cash together, shown apart
+        d.daybook = d.materials_day ? mergeDaybooks(buildDaybook(d, mine, refs, 'cash'), buildDaybook(d.materials_day, mine, refs, 'materials'))
+            : buildDaybook(d, mine, refs, drawer);
+        d.notes_coins = DENOMINATIONS[String(d.currency).toUpperCase()] || null;
+    }
     return days;
+}
+
+/** does this branch keep packing materials cash apart? Switched on (branches.materials_drawer), or 1001 has history there. */
+export async function keepsMaterials(get, branch, row) {
+    if (row?.materials_drawer) return true;
+    const hit = await get(`journal_entries?branch_code=eq.${encodeURIComponent(branch)}&select=id,journal_lines!inner(account_code)&journal_lines.account_code=eq.1001&limit=1`);
+    return hit.length > 0;
+}
+
+/** one daybook for the whole drawer: the cargo cash daybook and the packing materials cash daybook added together.
+ *  Cash receipts show what the customer paid in cash (both parts); split = what each part should be. */
+export function mergeDaybooks(cash, mat) {
+    const tag = (rows) => rows.map(r => ({ ...r, drawer: 'materials', detail: [r.detail, 'packing materials cash'].filter(Boolean).join(' · ') }));
+    const byAt = (a, b) => String(a.at || '').localeCompare(String(b.at || ''));
+    const receipts = cash.receipts.map(x => x.method === 'cash' && x.moved ? { ...x, amount: r3(x.amount + x.moved) } : x);
+    const cashOut = [...cash.cash_out, ...tag(mat.cash_out)].sort(byAt);
+    const otherIn = [...cash.other_in, ...tag(mat.other_in)].sort(byAt);
+    const groups = { ...cash.cash_out_groups };
+    for (const [k, v] of Object.entries(mat.cash_out_groups)) groups[k] = r3((groups[k] || 0) + v);
+    const { moved, ...cashRec } = cash.received.cash;
+    return {
+        ...cash, drawer: 'both',
+        opening: r3(cash.opening + mat.opening),
+        receipts, received: { ...cash.received, cash: { ...cashRec, amount: r3(cashRec.amount + (moved || 0)) } },
+        other_in: otherIn, other_in_total: r3(cash.other_in_total + mat.other_in_total),
+        cash_out: cashOut, cash_out_total: r3(cash.cash_out_total + mat.cash_out_total), cash_out_groups: groups,
+        cash_in: r3(cash.cash_in + mat.cash_in), cash_out_journal: r3(cash.cash_out_journal + mat.cash_out_journal),
+        expected: r3(cash.expected + mat.expected),
+        split: { cargo: { opening: cash.opening, expected: cash.expected }, materials: { opening: mat.opening, expected: mat.expected } }
+    };
+}
+
+/** closings of both drawers → one row per day and currency: counted = the whole drawer, with the cargo and packing parts */
+export function mergeClosings(rows) {
+    const out = [], at = {};
+    for (const c of rows) {
+        const k = `${c.close_date}|${c.currency}`;
+        if (!at[k]) { at[k] = { ...c, drawer: 'both', counted: 0, expected: 0, difference: 0, cargo_counted: 0, materials_counted: 0, cargo_expected: 0, materials_expected: 0 }; out.push(at[k]); }
+        const m = at[k], part = c.drawer === 'materials' ? 'materials' : 'cargo';
+        m.counted = r3(m.counted + Number(c.counted)); m.expected = r3(m.expected + Number(c.expected)); m.difference = r3(m.difference + Number(c.difference));
+        m[`${part}_counted`] = r3(Number(c.counted)); m[`${part}_expected`] = r3(Number(c.expected));
+        if (part === 'cargo') Object.assign(m, { id: c.id, notes: c.notes, closed_by_name: c.closed_by_name, denominations: c.denominations });
+    }
+    return out;
 }

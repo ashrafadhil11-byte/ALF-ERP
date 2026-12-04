@@ -252,7 +252,7 @@ test('accounts: charge saved with cargo / destination / auto; doc slab needs its
 });
 
 // ---------- Close today's cash: daybook, notes and coins, WhatsApp report ----------
-import { buildDaybook, countDenominations, invoiceSplit } from '../api/_lib/daybook.js';
+import { buildDaybook, countDenominations, invoiceSplit, mergeDaybooks, mergeClosings } from '../api/_lib/daybook.js';
 import { cashReport } from '../web/src/lib/cashReport.ts';
 
 const L = (a, dr, cr = 0) => ({ account_code: a, debit: dr, credit: cr });
@@ -287,7 +287,7 @@ test('notes and coins: only known notes, whole counts, total to the baisa', () =
 
 test('cash_close: the note / coin count is saved and its total is the counted cash', async () => {
     let sent;
-    fake(MGR, { 'rpc/cash_close': (u, o, b) => { sent = b; return { id: 1, difference: 0 }; }, 'branches?': () => [{ branch_code: 'ALFSLL', currency: 'OMR' }] });
+    fake(MGR, { 'rpc/cash_close_all': (u, o, b) => { sent = b; return { id: 1, difference: 0 }; }, 'branches?': () => [{ branch_code: 'ALFSLL', currency: 'OMR' }] });
     const r = res();
     await accounts(req('POST', { body: { action: 'cash_close', branch: 'ALFSLL', currency: 'OMR', date: '2026-12-01', counted: '999', denominations: { 20: 2, 1: 1, 0.25: 1 } } }), r);
     assert.equal(r.code, 200, JSON.stringify(r.body));
@@ -416,4 +416,39 @@ test('daybook: Main Office sees branch card / transfer money that came into its 
     assert.deepEqual(b.receipts.map(x => [x.method, x.bank, x.branch, x.amount]), [['card', 'NBO', 'ALFSLL', 12]]);
     assert.equal(b.received.cash.amount, 0);
     assert.equal(b.expected, 10);
+});
+
+test('one closing for the whole drawer: cargo and packing daybooks added up, shown apart', () => {
+    const MOVES = [...ENTRIES,
+        { source: 'payment', source_id: 1, created_at: '2026-12-01T05:10:01Z', journal_lines: [L('1001', 3.6), L('1000', 0, 3.6)] },
+        { source: 'payment', source_id: 3, created_at: '2026-12-01T10:20:01Z', journal_lines: [L('1001', 13.15), L('1000', 0, 13.15)] },
+        { source: 'expense', source_id: null, memo: 'tape', created_at: '2026-12-01T11:00:00Z', journal_lines: [L('6000', 1), L('1001', 0, 1)] }];
+    const cash = buildDaybook({ ...DAY, expected: 24.5 }, MOVES, REFS);
+    const mat = buildDaybook({ opening: 2, expected: 17.75 }, MOVES, REFS, 'materials');
+    const b = mergeDaybooks(cash, mat);
+    assert.equal(b.expected, 42.25);
+    assert.deepEqual(b.split, { cargo: { opening: 15, expected: 24.5 }, materials: { opening: 2, expected: 17.75 } });
+    assert.equal(b.received.cash.amount, 34.75);             // what customers paid in cash, both parts
+    assert.equal(b.received.cash.moved, undefined);
+    assert.equal(b.cash_out_total, 9.5);
+    assert.ok(b.cash_out.some(x => x.drawer === 'materials' && /packing materials cash/.test(x.detail)));
+    const closing = mergeClosings([
+        { id: 9, close_date: '2026-12-01', currency: 'OMR', drawer: 'cash', expected: 24.5, counted: 24, difference: -0.5, closed_by_name: 'Ali', notes: 'n' },
+        { id: 8, close_date: '2026-12-01', currency: 'OMR', drawer: 'materials', expected: 17.75, counted: 17.75, difference: 0, closed_by_name: 'Ali' }])[0];
+    assert.deepEqual([closing.id, closing.counted, closing.expected, closing.difference, closing.cargo_counted, closing.materials_counted], [9, 41.75, 42.25, -0.5, 24, 17.75]);
+    const text = cashReport({ branch: 'Main Office', date: '2026-12-01', currency: 'OMR', daybook: b, closing, split: true });
+    assert.match(text, /\*Should be in the drawer: 42\.250\*\n {2}Cargo cash: 24\.500\n {2}Packing materials cash: 17\.750/);
+    assert.match(text, /Counted: 41\.750\n {2}Cargo cash: 24\.000\n {2}Packing materials cash: 17\.750/);
+    assert.doesNotMatch(text, /went to the packing materials drawer/);
+});
+
+test('cash_send_split: both amounts in one call, each to its own Main Office account', async () => {
+    let sent;
+    fake(MGR, { 'rpc/cash_send_split': (u, o, b) => { sent = b; return { cargo: { transfer_no: 'TRF-1' }, materials: { transfer_no: 'TRF-2' } }; },
+        'branches?': (u) => /main_office/.test(u) ? [{ branch_code: 'ALFHO', materials_drawer: true }] : [{ branch_code: 'ALFSLL', currency: 'OMR' }] });
+    const r = res();
+    await accounts(req('POST', { body: { action: 'cash_send_split', branch: 'ALFSLL', cargo: '9.5', materials: '3' } }), r);
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+    assert.deepEqual([sent.p_branch, sent.p_cargo, sent.p_materials], ['ALFSLL', 9.5, 3]);
+    assert.equal(r.body.materials.transfer_no, 'TRF-2');
 });
