@@ -128,10 +128,11 @@ export function MainOffice() {
     }
 
     // ---------- tabs ----------
+    const cashDrawer = useRef<'cash' | 'materials'>('cash');   // Cash closing: the cash drawer or the packing materials drawer
     const VIEW: Record<Tab, string> = { overview: 'overview', approvals: 'approvals', payments: 'bills', expenses: 'expenses', transfers: 'transfers', accounts: 'accounts', cash: 'cash' };
     async function show(t: Tab = tabRef.current) {
         try {
-            const d = await mo(`/api/main-office?view=${VIEW[t]}`);
+            const d = await mo(`/api/main-office?view=${VIEW[t]}${t === 'cash' ? `&drawer=${cashDrawer.current}` : ''}`);
             if (t === 'overview') setPending(d.pending.transfers + d.pending.requests);
             if (t === 'approvals') setPending(d.transfers.length + d.requests.length);
             setPaneErr(null); setView(v => ({ tab: t, d, n: (v?.n || 0) + 1 }));
@@ -155,7 +156,7 @@ export function MainOffice() {
     const openDlg = (kind: Dlg['kind'], data?: any, init: Record<string, string> = {}) => { setF(init); setDlg({ kind, data }); };
     const moneyOf = (): Money[] => view?.d?.money || [];
     const payFrom = (id = 'fPay') => field(id, 'Pay from', <select id={id} className="field" value={f.pay_account || ''} onChange={set('pay_account')} required>
-        <option value="">Choose cash or bank…</option>{moneyOf().map(m => <option key={m.account_code} value={m.account_code}>{`${m.kind === 'cash' ? 'Main Office Cash' : m.name} — ${money(m.balance)}`}</option>)}</select>);
+        <option value="">Choose cash or bank…</option>{moneyOf().map(m => <option key={m.account_code} value={m.account_code}>{`${m.account_code === '1000' ? 'Main Office Cash' : m.name} — ${money(m.balance)}`}</option>)}</select>);
 
     async function submit(e: React.FormEvent) {
         e.preventDefault();
@@ -186,10 +187,10 @@ export function MainOffice() {
                 toast(true, r.status === 'sent' ? `${r.transfer_no} sent — the branch confirms when the cash arrives.` : `${r.transfer_no} done.`);
             } else if (k === 'bank') {
                 if (d?.account_code) {
-                    await post({ action: 'bank_edit', account_code: d.account_code, name: f.name, bank: f.bank, account_no: f.account_no, pos: f.pos === 'yes', active: f.active !== 'no' });
+                    await post({ action: 'bank_edit', account_code: d.account_code, name: f.name, bank: f.bank, account_no: f.account_no, pos: f.pos === 'yes', card_fee_pct: f.pos === 'yes' ? f.fee ?? '' : undefined, active: f.active !== 'no' });
                     toast(true, 'Bank account saved.');
                 } else {
-                    const r = await post({ action: 'bank_add', branch: f.branch, name: f.name, bank: f.bank, account_no: f.account_no, pos: f.pos === 'yes' });
+                    const r = await post({ action: 'bank_add', branch: f.branch, name: f.name, bank: f.bank, account_no: f.account_no, pos: f.pos === 'yes', card_fee_pct: f.pos === 'yes' ? f.fee ?? '' : undefined });
                     toast(true, `Bank account added (ledger ${r.account_code}).`);
                 }
             } else if (k === 'split') {
@@ -211,9 +212,9 @@ export function MainOffice() {
     const closeDay = async (d: any, cur: string, counted: string, notes: string, denominations: Record<string, number> | null) => {
         if (counted === '') return toast(false, 'Enter the cash you counted.');
         const diff = Math.round((+counted - +(d.days?.[0]?.daybook?.expected ?? d.day.expected)) * 1000) / 1000;
-        if (!await confirm({ title: `Close Main Office ${cur} for ${day(d.date)}?`, message: `Counted ${money(+counted)}${diff ? ` — ${diff > 0 ? 'over' : 'short'} by ${fmt(Math.abs(diff))}, booked as cash over / short` : ' — matches the drawer'}. This cannot be undone.`, confirmText: 'Close day' })) return;
+        if (!await confirm({ title: `Close Main Office ${d.drawer === 'materials' ? 'packing materials cash' : cur} for ${day(d.date)}?`, message: `Counted ${money(+counted)}${diff ? ` — ${diff > 0 ? 'over' : 'short'} by ${fmt(Math.abs(diff))}, booked as cash over / short` : ' — matches the drawer'}. This cannot be undone.`, confirmText: 'Close day' })) return;
         try {
-            const r = await mo('/api/main-office', { method: 'POST', body: { action: 'cash_close', counted, notes, denominations, date: d.date } });
+            const r = await mo('/api/main-office', { method: 'POST', body: { action: 'cash_close', counted, notes, denominations, date: d.date, drawer: d.drawer || 'cash' } });
             toast(true, +r.difference ? `Closed with a difference of ${money(r.difference)}.` : 'Closed — cash matches.');
             let me = ''; try { me = localStorage.getItem('cargo_user_name') || ''; } catch { /* private mode */ }
             setReport(buildCashReport(d, cur, { counted: +counted, difference: r.difference, notes, denominations, closed_by_name: me }, cashSplit, true));
@@ -259,7 +260,7 @@ export function MainOffice() {
         return <>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
                 {tile('Total cash & bank', money(total), `${d.money.length} account${d.money.length === 1 ? '' : 's'}`)}
-                {d.money.map((m: Money) => <div key={m.account_code}>{tile(m.kind === 'cash' ? 'Main Office Cash' : m.name, money(m.balance), m.kind === 'cash' ? 'in the drawer' : [m.bank_name, m.account_no].filter(Boolean).join(' · ') || 'bank')}</div>)}
+                {d.money.map((m: Money) => <div key={m.account_code}>{tile(m.account_code === '1000' ? 'Main Office Cash' : m.name, money(m.balance), m.kind === 'cash' ? 'in the drawer' : [m.bank_name, m.account_no].filter(Boolean).join(' · ') || 'bank')}</div>)}
                 {tile('On the way from branches', money(transit), 'sent, not yet confirmed', transit ? 'text-amber-600' : '')}
                 {tile('Branches owe Main Office', money(owed), 'costs paid for them, less cash sent', owed ? 'text-[#D55C48]' : '')}
             </div>
@@ -358,19 +359,22 @@ export function MainOffice() {
                 {d.accounts.map((a: any) => <tr key={a.branch_code + a.account_code}><td className="p-3 pl-4 font-extrabold" data-label="Account">{a.name}<span className="block text-[10px] text-gray-400 font-mono">{a.account_code}</span></td>
                     <td className="p-3" data-label="Held by">{a.branch_code === status.main_office.branch_code ? 'Main Office' : a.branch_name}</td>
                     <td className="p-3" data-label="Bank">{a.kind === 'cash' ? 'Cash' : [a.bank_name, a.account_no].filter(Boolean).join(' · ') || '—'}
-                        {a.pos && <span className="pill-tag pill-green ml-1.5">Card machine</span>}{a.kind !== 'cash' && a.active === false && <span className="pill-tag pill-gray ml-1.5">Not in use</span>}</td>
+                        {a.pos && <span className="pill-tag pill-green ml-1.5">{`Card machine${+a.card_fee_pct ? ` · ${+a.card_fee_pct}% charge` : ''}`}</span>}{a.kind !== 'cash' && a.active === false && <span className="pill-tag pill-gray ml-1.5">Not in use</span>}</td>
                     <td className="p-3 text-right money font-extrabold" data-label="Balance">{money(a.balance, a.currency)}</td>
-                    <td className="p-3 pr-4 text-right whitespace-nowrap" data-label="">{a.kind !== 'cash' && <button type="button" className="btn btn-light btn-sm mr-1.5" onClick={() => openDlg('bank', a, { branch: a.branch_code, name: a.name || '', bank: a.bank_name || '', account_no: a.account_no || '', pos: a.pos ? 'yes' : '', active: a.active === false ? 'no' : 'yes' })}>Edit</button>}<button type="button" className="btn btn-light btn-sm" onClick={() => statement(a)}>Statement</button></td></tr>)}
+                    <td className="p-3 pr-4 text-right whitespace-nowrap" data-label="">{a.kind !== 'cash' && <button type="button" className="btn btn-light btn-sm mr-1.5" onClick={() => openDlg('bank', a, { branch: a.branch_code, name: a.name || '', bank: a.bank_name || '', account_no: a.account_no || '', pos: a.pos ? 'yes' : '', fee: a.card_fee_pct != null ? String(+a.card_fee_pct) : '', active: a.active === false ? 'no' : 'yes' })}>Edit</button>}<button type="button" className="btn btn-light btn-sm" onClick={() => statement(a)}>Statement</button></td></tr>)}
             </Table></>;
     }
     function Cash(d: any) {
         const done = d.closings.find((c: any) => c.close_date === d.date);
         const c = (d.days || [])[0];
         return <div className="space-y-6">
+            {(d.materials_drawer || d.drawer === 'materials') && <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-gray-500">Drawer</span>
+                <div className="flex gap-1 bg-[#F8F8FA] p-1 rounded-full w-fit">{([['cash', 'Cash'], ['materials', 'Packing materials']] as const).map(([v, t]) =>
+                    <button key={v} type="button" className="opt px-3 py-1.5 rounded-full text-[11px] font-extrabold" data-drawer={v} aria-pressed={(d.drawer || 'cash') === v} onClick={() => { cashDrawer.current = v; show('cash'); }}>{t}</button>)}</div></div>}
             <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-gray-500">Receipts</span>
                 <div className="flex gap-1 bg-[#F8F8FA] p-1 rounded-full w-fit">{([[true, 'Separate'], [false, 'Combined']] as const).map(([v, t]) =>
                     <button key={t} type="button" className="opt px-3 py-1.5 rounded-full text-[11px] font-extrabold" data-split={v ? 'split' : 'combined'} aria-pressed={cashSplit === v} onClick={() => setCashSplit(v)}>{t}</button>)}</div></div>
-            {c && <CashDay key={`${c.currency}-${d.date}-${done ? 1 : 0}`} c={c} date={d.date} done={done} split={cashSplit}
+            {c && <CashDay key={`${c.currency}-${d.date}-${d.drawer}-${done ? 1 : 0}`} c={c} date={d.date} done={done} split={cashSplit}
                 onClose={(cur, counted, notes, den) => closeDay(d, cur, counted, notes, den)} onReport={() => setReport(buildCashReport(d, c.currency, done, cashSplit))} />}
             <div><p className="sd-label mb-2">History</p>
                 <Table heads={[['Date'], ['Expected', 'right'], ['Counted', 'right'], ['Difference', 'right'], ['By']]} empty="No closings yet.">
@@ -407,10 +411,10 @@ export function MainOffice() {
         }
         if (k === 'transfer') {
             const v = view?.d || {}, toBranch = f.to_branch || M;
-            const destinations = toBranch === M ? moneyOf().filter(m => m.account_code !== f.from_account).map(m => [m.account_code, m.kind === 'cash' ? 'Main Office Cash' : m.name])
+            const destinations = toBranch === M ? moneyOf().filter(m => m.account_code !== f.from_account).map(m => [m.account_code, m.account_code === '1000' ? 'Main Office Cash' : m.name])
                 : [['1000', 'Branch cash drawer (branch confirms)'], ...(v.banks || []).filter((b: any) => b.branch_code === toBranch).map((b: any) => [b.account_code, `${b.name} (bank)`])];
             return ['New transfer', 'Deposit cash, withdraw, move between banks, or send a float to a branch. A transfer is never an expense.', <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {field('fFrom', 'From', <select id="fFrom" className="field" required value={f.from_account || ''} onChange={set('from_account')}><option value="">Choose…</option>{moneyOf().map(m => <option key={m.account_code} value={m.account_code}>{`${m.kind === 'cash' ? 'Main Office Cash' : m.name} — ${money(m.balance)}`}</option>)}</select>)}
+                {field('fFrom', 'From', <select id="fFrom" className="field" required value={f.from_account || ''} onChange={set('from_account')}><option value="">Choose…</option>{moneyOf().map(m => <option key={m.account_code} value={m.account_code}>{`${m.account_code === '1000' ? 'Main Office Cash' : m.name} — ${money(m.balance)}`}</option>)}</select>)}
                 {field('fToB', 'To', <select id="fToB" className="field" value={toBranch} onChange={e => setF(x => ({ ...x, to_branch: e.target.value, to_account: '' }))}><option value={M}>Main Office</option>{(v.branches || []).map((b: any) => <option key={b.branch_code} value={b.branch_code}>{b.branch_name}</option>)}</select>)}
                 {field('fToA', 'Into', <select id="fToA" className="field" required value={f.to_account || ''} onChange={set('to_account')}><option value="">Choose…</option>{destinations.map(([c, n]: any) => <option key={c} value={c}>{n}</option>)}</select>)}
                 {field('fAmt', 'Amount', <input id="fAmt" type="number" step="0.001" min="0" className="field" required value={f.amount || ''} onChange={set('amount')} />)}
@@ -430,6 +434,8 @@ export function MainOffice() {
                 {field('fBank', 'Bank', <input id="fBank" className="field" placeholder="Bank Muscat" value={f.bank || ''} onChange={set('bank')} />)}
                 {field('fNo', 'Account no.', <input id="fNo" className="field" value={f.account_no || ''} onChange={set('account_no')} />)}
                 {tick('pos', 'yes', 'Card machine (POS)', 'A card swiping machine is linked to this account — card payments can be taken into it.')}
+                {f.pos === 'yes' && field('fFee', 'Bank charge on card payments %', <><input id="fFee" className="field" type="number" min="0" max="20" step="0.001" inputMode="decimal" placeholder="e.g. 1.5" value={f.fee || ''} onChange={set('fee')} />
+                    <span className="block text-[11px] text-gray-500 mt-1">{`What the bank keeps from each card payment. A customer paying 100 is credited 100; the bank receives ${(100 - (+f.fee || 0)).toFixed(3)}. Staff can change it on a payment.`}</span></>, 'sm:col-span-2')}
                 {editing && tick('active', 'yes', 'In use', 'Untick to stop using it for new payments. Its history stays.')}</div>, editing ? 'Save' : 'Add account'];
         }
         if (k === 'split') {

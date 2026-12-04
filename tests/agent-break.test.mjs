@@ -95,3 +95,31 @@ test('suppliers / agents keep city with the country and the full phone number', 
     const row = calls.find(c => c.url.includes('/rest/v1/suppliers') && c.opts.method === 'POST').body;
     assert.deepEqual([row.phone, row.country, row.city], ['+971 501234567', 'United Arab Emirates', 'Dubai']);
 });
+
+test('attendance: undo a check-out made by mistake — head office / super admin only, today only', async () => {
+    const STAFF = 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee';
+    const routes = (rec) => ({
+        [`employees?id=eq.${STAFF}`]: () => [{ id: STAFF, full_name: 'Salim', branch: 'SLL' }],
+        'branches?branch_code=eq.SLL': () => [{ branch_code: 'SLL', timezone: 'Asia/Muscat' }],
+        [`attendance?employee_id=eq.${STAFF}`]: () => rec ? [rec] : [],
+        'rpc/attendance_set': (u, o, b) => ({ id: 9, check_in: b.p_in, check_out: b.p_out })
+    });
+    // a branch manager cannot
+    fake({ id: 'u1', role: 'branch_manager', branch: 'SLL', full_name: 'Mgr' }, routes({ id: 9, check_in: '2026-12-04T04:00:00Z', check_out: '2026-12-04T05:00:00Z' }));
+    let r = res();
+    await attendance(req('POST', { action: 'undo_checkout', employee_id: STAFF }), r);
+    assert.equal(r.code, 403);
+    // head office: today's check-out removed, check-in kept, a reason saved
+    const calls = fake({ id: 'u1', role: 'head_office', branch: null, full_name: 'HO' }, routes({ id: 9, check_in: '2026-12-04T04:00:00Z', check_out: '2026-12-04T05:00:00Z', branch_code: 'SLL' }));
+    r = res();
+    await attendance(req('POST', { action: 'undo_checkout', employee_id: STAFF }), r);
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+    const set = calls.find(c => c.url.includes('attendance_set')).body;
+    assert.deepEqual([set.p_in, set.p_out, set.p_branch], ['2026-12-04T04:00:00Z', null, 'SLL']);
+    assert.match(set.p_reason, /by mistake/);
+    // nothing to undo
+    fake({ id: 'u1', role: 'super_admin', branch: null, full_name: 'Boss' }, routes({ id: 9, check_in: '2026-12-04T04:00:00Z', check_out: null }));
+    r = res();
+    await attendance(req('POST', { action: 'undo_checkout', employee_id: STAFF }), r);
+    assert.equal(r.code, 400); assert.match(r.body.error, /has not checked out/);
+});

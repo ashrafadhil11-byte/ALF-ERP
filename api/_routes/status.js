@@ -19,9 +19,9 @@ export default async function handler(req, res) {
     try {
         if (req.method === 'GET' && req.query?.boxes) {
             const awb = cleanOrderNo(req.query.boxes);
-            const br = await fetch(`${rest}/bookings?or=(awb.eq.${enc(awb)},external_ref.eq.${enc(awb)})&select=id,awb,consignee,dest_city,dest_country,branch_code,current_status,pieces,booking_pieces(piece_no,weight,l,w,h,commodity,status)&limit=1`, { headers: serviceHeaders() });
+            const br = await fetch(`${rest}/bookings?or=(awb.eq.${enc(awb)},external_ref.eq.${enc(awb)})&select=id,awb,consignee,dest_city,dest_country,branch_code,booked_branch,current_status,pieces,booking_pieces(piece_no,weight,l,w,h,commodity,status)&limit=1`, { headers: serviceHeaders() });
             const bk = (br.ok ? await br.json() : [])[0];
-            if (!bk || (!ADMIN_ROLES.includes(session.role) && bk.branch_code !== session.branch)) return res.status(404).json({ error: `Shipment ${awb} not found.` });
+            if (!bk || (!ADMIN_ROLES.includes(session.role) && bk.branch_code !== session.branch && bk.booked_branch !== session.branch)) return res.status(404).json({ error: `Shipment ${awb} not found.` });
             const { booking_pieces: boxes = [], ...booking } = bk;
             return res.status(200).json({ booking, boxes: boxes.sort((a, b) => a.piece_no - b.piece_no) });
         }
@@ -65,12 +65,12 @@ export default async function handler(req, res) {
 
         // Non-admins may only update shipments held by their own branch.
         const list = awbs.map(a => `"${a.replace(/"/g, '')}"`).join(',');
-        const br = await fetch(`${rest}/bookings?awb=in.(${enc(list)})&select=awb,branch_code,fwd_agent,fwd_docket`, { headers: serviceHeaders() });
+        const br = await fetch(`${rest}/bookings?awb=in.(${enc(list)})&select=awb,branch_code,booked_branch,fwd_agent,fwd_docket`, { headers: serviceHeaders() });
         const found = br.ok ? await br.json() : [];
         const missing = awbs.filter(a => !found.some(f => f.awb === a));
         if (missing.length) return res.status(400).json({ error: `Not found: ${missing.slice(0, 10).join(', ')}${missing.length > 10 ? '…' : ''}` });
         if (!ADMIN_ROLES.includes(session.role)) {
-            const other = found.filter(f => f.branch_code !== session.branch).map(f => f.awb);
+            const other = found.filter(f => f.branch_code !== session.branch && f.booked_branch !== session.branch).map(f => f.awb);   // held or booked here
             if (other.length) return res.status(403).json({ error: `Held by another branch: ${other.slice(0, 10).join(', ')}` });
         }
 

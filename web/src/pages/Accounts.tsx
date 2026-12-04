@@ -359,7 +359,8 @@ function AccountsPage({ only }: { only?: string }) {
         cash: async () => {
             if (!curBranch()) return { none: true };
             const date = cache.current.cashDate || F.current.to;
-            return { ...(await api(`/api/accounts?view=cash&branch=${encodeURIComponent(curBranch())}&date=${date}`)), date };
+            const drawer = cache.current.cashDrawer === 'materials' ? 'materials' : 'cash';
+            return { ...(await api(`/api/accounts?view=cash&branch=${encodeURIComponent(curBranch())}&date=${date}&drawer=${drawer}`)), date };
         },
         balances: () => api(`/api/accounts?view=balances&${qs()}`),
         pricing: async () => { const d = await api(`/api/accounts?view=pricing&${qs()}`); cache.current.rates = d; return d; },
@@ -456,7 +457,7 @@ function AccountsPage({ only }: { only?: string }) {
             <p className="sd-label mt-5 mb-2">Lines</p><InvoiceLines /></>,
         async () => {
             const lines = rowsOf('#iLines [data-line]');
-            const r = await post({ action: 'invoice', branch: xb(), customer_name: val('iName'), customer_phone: phoneValue('iPhone'), awb: val('iAwb'), pay_method: val('iPay'), pay_account: val('iBank'), lines });
+            const r = await post({ action: 'invoice', branch: xb(), customer_name: val('iName'), customer_phone: phoneValue('iPhone'), awb: val('iAwb'), pay_method: val('iPay'), pay_account: val('iBank'), card_fee_pct: val('iBankFee'), lines });
             toast(true, `${r.invoice_no} created${r.payment ? ' and paid (' + r.payment.receipt_no + ')' : ''}.`);
             setTimeout(() => openInvoice(r.id), 300);
         }, 'Create invoice');
@@ -539,7 +540,7 @@ function AccountsPage({ only }: { only?: string }) {
     const takePayment = async (id: any) => {
         try {
             const round = document.getElementById('pAmtRound')?.dataset.round === '1';
-            const r = await post({ action: 'payment', invoice_id: id, amount: val('pAmt'), method: val('pMethod'), reference: val('pRef'), pay_account: val('pBank'), round_off: round || undefined });
+            const r = await post({ action: 'payment', invoice_id: id, amount: val('pAmt'), method: val('pMethod'), reference: val('pRef'), pay_account: val('pBank'), card_fee_pct: val('pBankFee'), round_off: round || undefined });
             toast(true, `${r.receipt_no}: ${money(r.currency, r.amount)} received${+r.round_off ? ` · ${money(r.currency, r.round_off)} rounded off, paid in full` : ''}.`);
             await openInvoice(id); if (tabRef.current !== 'overview') show(false);
         } catch (e) { toast(false, (e as Error).message); }
@@ -708,7 +709,7 @@ function AccountsPage({ only }: { only?: string }) {
         async () => {
             const lines = [...document.querySelectorAll('#saLines [data-sl]')].map(x => ({ kind: 'material', product_id: (x.querySelector('[data-k=product_id]') as HTMLSelectElement).value, qty: (x.querySelector('[data-k=qty]') as HTMLInputElement).value, rate: (x.querySelector('[data-k=rate]') as HTMLInputElement).value })).filter(l => +l.qty > 0);
             if (!lines.length) { toast(false, 'Add at least one item.'); return false; }
-            const r = await post({ action: 'invoice', branch: curBranch(), customer_name: val('saName') || 'Walk-in', customer_phone: phoneValue('saPhone'), pay_method: val('saPay'), pay_account: val('saBank'), lines });
+            const r = await post({ action: 'invoice', branch: curBranch(), customer_name: val('saName') || 'Walk-in', customer_phone: phoneValue('saPhone'), pay_method: val('saPay'), pay_account: val('saBank'), card_fee_pct: val('saBankFee'), lines });
             toast(true, `${r.invoice_no} — ${money(r.currency, r.total)}${r.payment ? ' paid' : ''}.`); cache.current.materials = null;
             setTimeout(() => openInvoice(r.id), 300);
         }, 'Complete sale');
@@ -768,7 +769,7 @@ function AccountsPage({ only }: { only?: string }) {
     const moneyName = (d: any, code: string) => code === '1000' ? 'Cash' : (d.money.find((m: any) => m.account_code === code) || {}).name || 'Bank';
     const sendCash = (d: any) => form('Send cash to Main Office', `From ${curBranch()}. It leaves your cash at once; Main Office confirms what arrives. This is not an expense.`,
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {field('scFrom', 'From', <select id="scFrom" className="field">{d.money.map((m: any) => <option key={m.account_code} value={m.account_code}>{`${m.kind === 'cash' ? 'Cash drawer' : m.name} — ${money(m.currency, m.balance)}`}</option>)}</select>)}
+            {field('scFrom', 'From', <select id="scFrom" className="field">{d.money.map((m: any) => <option key={m.account_code} value={m.account_code}>{`${m.account_code === '1000' ? 'Cash drawer' : m.name} — ${money(m.currency, m.balance)}`}</option>)}</select>)}
             {field('scTo', 'To', <select id="scTo" className="field">{d.destinations.map((x: any) => <option key={x.account_code} value={x.account_code}>{x.name}</option>)}</select>)}
             {field('scAmt', req('Amount'), <input id="scAmt" type="number" min="0" step="0.001" className="field" required />)}
             {field('scDate', 'Date', <input id="scDate" type="date" className="field" defaultValue={iso(new Date())} max={iso(new Date())} />)}
@@ -801,9 +802,9 @@ function AccountsPage({ only }: { only?: string }) {
     const openCashReport = (d: any, cur: string, closing: any, justClosed = false) => setCashReportOpen(buildCashReport(d, cur, closing, cashSplit, justClosed));
     const closeCash = async (d: any, cur: string, counted: string, notes: string, denominations: Record<string, number> | null) => {
         if (counted === '') return toast(false, 'Enter the cash you counted.');
-        if (!await confirm({ title: `Close ${cur} cash for ${day(d.date)}?`, message: 'Any difference is booked as cash over / short. This cannot be undone.', confirmText: 'Close day' })) return;
+        if (!await confirm({ title: `Close ${cur} ${d.drawer === 'materials' ? 'packing materials cash' : 'cash'} for ${day(d.date)}?`, message: 'Any difference is booked as cash over / short. This cannot be undone.', confirmText: 'Close day' })) return;
         try {
-            const r = await post({ action: 'cash_close', branch: curBranch(), currency: cur, date: d.date, counted, notes, denominations });
+            const r = await post({ action: 'cash_close', branch: curBranch(), currency: cur, date: d.date, counted, notes, denominations, drawer: d.drawer || 'cash' });
             toast(true, +r.difference ? `Closed with a difference of ${fmt(cur, r.difference)}.` : 'Closed — cash matches.');
             let me = ''; try { me = localStorage.getItem('cargo_user_name') || ''; } catch { /* private mode */ }
             openCashReport(d, cur, { counted: +counted, difference: r.difference, notes, denominations, closed_by_name: me }, true);
@@ -880,7 +881,7 @@ function AccountsPage({ only }: { only?: string }) {
             return <>{toolbar(<p className="text-xs text-gray-500">{'Cash and bank of '}<b>{me}</b>{'. Money sent to Main Office is a transfer, never an expense.'}</p>,
                 <>{addBtn('Send cash to Main Office', () => sendCash(d), 'btn btn-coral', 'cash')}{addBtn('Ask Main Office to pay', () => askPay(d), 'btn btn-light')}</>)}
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
-                    {d.money.map((m: any) => <div key={m.account_code} className="bg-[#F8F8FA] rounded-[1.5rem] p-4"><p className="sd-label">{m.kind === 'cash' ? 'Cash drawer' : m.name}</p><p className="text-xl font-extrabold money">{money(m.currency, m.balance)}</p></div>)}
+                    {d.money.map((m: any) => <div key={m.account_code} className="bg-[#F8F8FA] rounded-[1.5rem] p-4"><p className="sd-label">{m.account_code === '1000' ? 'Cash drawer' : m.name}</p><p className="text-xl font-extrabold money">{money(m.currency, m.balance)}</p></div>)}
                     <div className="bg-[#F8F8FA] rounded-[1.5rem] p-4"><p className="sd-label">With Main Office</p><p className={`text-xl font-extrabold money ${+o.owes > 0 ? 'text-[#D55C48]' : 'text-emerald-600'}`}>{+o.owes > 0 ? `owe ${money(o.currency, o.owes)}` : `sent ${money(o.currency, -o.owes)}`}</p><p className="text-[10px] text-gray-400 mt-0.5">{+o.in_transit ? `${money(o.currency, o.in_transit)} on the way` : 'costs paid for you, less cash sent'}</p></div>
                 </div>
                 {incoming.length > 0 && <><p className="sd-label mb-2">Cash from Main Office — confirm what arrived</p><div className="mb-6">{table([['Transfer'], ['Sent'], ['Amount', 'right'], ['']], incoming.map((t: any) => (
@@ -907,10 +908,11 @@ function AccountsPage({ only }: { only?: string }) {
             if (d.none) return emptyBox('Pick a branch in the Branch box above to close its cash.');
             const date = d.date;
             const closed = (c: string) => d.closings.find((x: any) => x.currency === c && x.close_date === date);
-            return <>{toolbar(<><label className="text-xs font-bold text-gray-500" htmlFor="cashDate">Day</label><input id="cashDate" type="date" className="field !py-2 !w-40" defaultValue={date} max={iso(new Date())} onChange={e => setCache('cashDate', e.target.value)} /></>,
+            return <>{toolbar(<><label className="text-xs font-bold text-gray-500" htmlFor="cashDate">Day</label><input id="cashDate" type="date" className="field !py-2 !w-40" defaultValue={date} max={iso(new Date())} onChange={e => setCache('cashDate', e.target.value)} />
+                    {(d.materials_drawer || d.drawer === 'materials') && opts([['cash', 'Cash'], ['materials', 'Packing materials']], 'data-drawer', d.drawer || 'cash', k => setCache('cashDrawer', k))}</>,
                 <><span className="text-[11px] font-bold text-gray-500 self-center">Cargo &amp; packing</span>
                     {opts([['split', 'Separate'], ['combined', 'Combined']], 'data-split', cashSplit ? 'split' : 'combined', k => setCashSplit(k === 'split'))}</>)}
-                <div className="space-y-4 mb-6">{d.days.map((c: any) => <CashDay key={`${c.currency}-${date}`} c={c} date={date} done={closed(c.currency)} split={cashSplit}
+                <div className="space-y-4 mb-6">{d.days.map((c: any) => <CashDay key={`${c.currency}-${date}-${d.drawer}`} c={c} date={date} done={closed(c.currency)} split={cashSplit}
                     onClose={(cur, counted, notes, den) => closeCash(d, cur, counted, notes, den)} onReport={() => openCashReport(d, c.currency, closed(c.currency))} />)}</div><p className="sd-label mb-2">History</p>
                 {table([['Date'], ['Currency'], ['Expected', 'right'], ['Counted', 'right'], ['Difference', 'right'], ['By']], d.closings.map((c: any, i: number) => (
                     <tr key={i}><td className="p-3 pl-4" data-label="Date">{day(c.close_date)}</td><td className="p-3" data-label="Currency">{c.currency}</td>

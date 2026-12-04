@@ -16,12 +16,20 @@ export type ReportInput = {
 export function cashReport({ branch, date, currency: c, daybook: b, closing, split }: ReportInput) {
     const L: string[] = [];
     const line = (label: string, v: unknown) => L.push(`${label}: ${amt(c, v)}`);
-    L.push('*Al-Farha Cargo · Cash closing*', `${branch} · ${dmy(date)} · ${c}`, '');
+    const mat = b.drawer === 'materials';
+    L.push(mat ? '*Al-Farha Cargo · Packing materials cash closing*' : '*Al-Farha Cargo · Cash closing*', `${branch} · ${dmy(date)} · ${c}`, '');
     line('Opening balance', b.opening);
-    L.push('', '*Cash received*');
     const r = b.received || {};
-    if (split) { line('  Cargo', r.cash?.cargo); line('  Packing materials', r.cash?.materials); }
-    line(split ? '  Total' : '  Receipts', r.cash?.amount);
+    if (mat) {
+        L.push('', '*Packing materials cash*');
+        line('  Packing materials sold', r.cash?.amount);
+    } else {
+        L.push('', '*Cash received*');
+        const moved = +r.cash?.moved || 0;
+        if (split) { line('  Cargo', r.cash?.cargo); if (!moved) line('  Packing materials', r.cash?.materials); }
+        if (moved) L.push(`  Packing materials ${amt(c, moved)} went to the packing materials drawer`);
+        line(moved ? '  In this drawer' : split ? '  Total' : '  Receipts', r.cash?.amount);
+    }
     if (+b.other_in_total) line('  Other cash in', b.other_in_total);
     L.push('', '*Cash paid out*');
     const groups = Object.entries(b.cash_out_groups || {});
@@ -35,8 +43,9 @@ export function cashReport({ branch, date, currency: c, daybook: b, closing, spl
         L.push(`Difference: ${d ? (d > 0 ? 'over ' : 'short ') + amt(c, Math.abs(d)) : 'none'}`);
     }
     // card and transfers: by the bank the money went into
-    const byBank: any[] = b.by_bank || [];
-    if (byBank.length) {
+    const byBank: any[] = mat ? [] : b.by_bank || [];
+    if (mat) { /* card and bank receipts are shown on the cash drawer */ }
+    else if (byBank.length) {
         L.push('', '*Card & bank (not in the drawer)*');
         for (const x of byBank) line(`  ${METHOD[x.method] || x.method}${x.bank ? ' · ' + x.bank : ''}`, x.amount);
     } else if (+r.card?.amount || +r.bank?.amount) {
@@ -44,7 +53,7 @@ export function cashReport({ branch, date, currency: c, daybook: b, closing, spl
         if (+r.card?.amount) line('  Card', r.card.amount);
         if (+r.bank?.amount) line('  Bank transfer', r.bank.amount);
     }
-    if (split && +r.all?.amount) L.push('', `All receipts today: ${amt(c, r.all.amount)} (cargo ${amt(c, r.all.cargo)} · packing ${amt(c, r.all.materials)})`);
+    if (split && !mat && +r.all?.amount) L.push('', `All receipts today: ${amt(c, r.all.amount)} (cargo ${amt(c, r.all.cargo)} · packing ${amt(c, r.all.materials)})`);
     const den = Object.entries(closing?.denominations || {}).filter(([, n]) => +n > 0).sort((a, z) => +z[0] - +a[0]);
     if (den.length) {
         L.push('', '*Notes and coins*');

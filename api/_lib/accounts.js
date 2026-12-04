@@ -160,6 +160,7 @@ export async function autoInvoice({ awb, branch, fields, userName, lines }) {
             })
         });
         const out = await r.json().catch(() => ({}));
+        if (r.ok && out.payment && PAY_MAP[fields.payment_method] === 'card') await applyCardFee(rpcCall, out.payment, fields.card_fee_pct, userName).catch(() => null);
         return r.ok ? { invoice: out } : { error: out.message || 'Invoice not created.' };
     } catch (e) {
         return { error: e.message };
@@ -209,7 +210,17 @@ export function pickPayAccount(list, method, account, required = true) {
     throw Object.assign(new Error(m === 'card' ? 'Choose which card machine (bank) was used.' : 'Choose which bank account the transfer came into.'), { status: 400 });
 }
 
-export async function bookingPayment({ booking, branch, userName, amount, method, reference, charge, account, required = true, roundOff = false }) {
+/** a card charge % typed on the payment form: a number 0–20, or null (= the card machine's own %, already booked) */
+export const cardFeePct = (v) => (v === '' || v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Number(v));
+
+/** books a different bank charge on one card payment (payment_card_fee books only the change) */
+export async function applyCardFee(call, payment, pct, userName) {
+    const p = cardFeePct(pct);
+    if (p === null || !payment?.id) return null;
+    return call('payment_card_fee', { p_payment_id: payment.id, p_pct: p, p_user_name: userName });
+}
+
+export async function bookingPayment({ booking, branch, userName, amount, method, reference, charge, account, required = true, roundOff = false, cardFee = null }) {
     let money = await bookingMoney(booking.awb);
     if (!money.invoice) {
         const c = r3(charge);
@@ -229,6 +240,7 @@ export async function bookingPayment({ booking, branch, userName, amount, method
         const acct = pickPayAccount(m === 'cash' ? [] : await receiveAccounts(branch.branch_code), m, account, required);
         // round-off: the small leftover is written off and the invoice is paid in full (payment_record_round)
         receipt = await rpcCall(roundOff ? 'payment_record_round' : 'payment_record', { p_invoice_id: money.invoice.id, p_amount: amt, p_method: m, p_reference: String(reference || '').trim().slice(0, 80) || null, p_user_name: userName, p_account: acct });
+        if (m === 'card') { const fee = await applyCardFee(rpcCall, receipt, cardFee, userName); if (fee) receipt = { ...receipt, card_fee: fee.card_fee, card_fee_pct: fee.card_fee_pct }; }
         money = await bookingMoney(booking.awb);
     }
     return { money, receipt };

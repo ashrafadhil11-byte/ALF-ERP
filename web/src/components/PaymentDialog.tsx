@@ -41,6 +41,7 @@ export function PaymentDialog({ awb, onClose }: { awb: string; onClose: () => vo
     const [method, setMethod] = useState('cash');
     const [reference, setReference] = useState('');
     const [bank, setBank] = useState('');
+    const [fee, setFee] = useState('');   // card: the bank's charge %
     const [round, setRound] = useState(false);
     const [branch, setBranch] = useState('');
     const [busy, setBusy] = useState(false);
@@ -58,7 +59,7 @@ export function PaymentDialog({ awb, onClose }: { awb: string; onClose: () => vo
         if (!inv && !(+charge > 0)) return toast(false, 'Enter the charge for this shipment.');
         setBusy(true);
         try {
-            const r = await api<{ money: Money; receipt: { receipt_no: string } | null }>('/api/bookings', { method: 'POST', body: { action: 'payment', awb, amount: amount || 0, method, reference, pay_account: method === 'cash' ? undefined : bank, charge: inv ? undefined : charge, round_off: inv && round ? true : undefined } });
+            const r = await api<{ money: Money; receipt: { receipt_no: string } | null }>('/api/bookings', { method: 'POST', body: { action: 'payment', awb, amount: amount || 0, method, reference, pay_account: method === 'cash' ? undefined : bank, card_fee_pct: method === 'card' && fee !== '' ? fee : undefined, charge: inv ? undefined : charge, round_off: inv && round ? true : undefined } });
             toast(true, r.receipt ? `Received ${cur} ${(+amount).toFixed(3)} — receipt ${r.receipt.receipt_no}${r.money.status === 'paid' ? ' · paid in full' : ''}` : 'Invoice created — not paid yet.');
             onClose();
         } catch (e2) { toast(false, (e2 as Error).message); }
@@ -89,7 +90,7 @@ export function PaymentDialog({ awb, onClose }: { awb: string; onClose: () => vo
                     <div className="grid grid-cols-3 gap-2" role="radiogroup">{METHODS.map(([k, label]) =>
                         <button key={k} type="button" role="radio" aria-checked={method === k} data-method={k} onClick={() => setMethod(k)}
                             className={`rounded-xl border px-3 py-2.5 text-xs font-extrabold ${method === k ? 'bg-[#111827] text-white border-[#111827]' : 'bg-white border-gray-200 text-gray-600'}`}>{label}</button>)}</div></div>
-                {+amount > 0 && <BankPick branch={branch} method={method} value={bank} onChange={setBank} />}
+                {+amount > 0 && <BankPick branch={branch} method={method} value={bank} onChange={setBank} fee={fee} onFee={setFee} amount={amount} />}
                 {method !== 'cash' && <div><label className="ui-label" htmlFor="payRef">Reference</label><input id="payRef" className="field" value={reference} maxLength={80} onChange={e => setReference(e.target.value)} placeholder={method === 'card' ? 'Card slip / last 4 digits' : 'Transfer reference'} /></div>}
             </>}
             <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">

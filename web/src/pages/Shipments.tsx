@@ -24,6 +24,8 @@ import { clean } from '../lib/format';
 import { session } from '../lib/session';
 import { beep, toast } from '../lib/toast';
 import { whatsapp as openWhatsapp } from '../lib/whatsapp';
+import { usePhone } from '../lib/usePhone';
+import { PhoneHero } from '../components/PhoneHero';
 import { welcomeMessage, customerPhone } from '../lib/welcomeMessage';
 
 const STAGES = ['', 'Booking', 'Pickup', 'Origin', 'Export', 'Transit', 'Destination', 'Last Mile', 'Delivered', 'Review'];
@@ -65,6 +67,8 @@ export function Shipments() {
     const [search, setSearch] = useState(''), [statusF, setStatusF] = useState(''), [branchF, setBranchF] = useState('');
     const filters = useRef({ search, statusF, branchF }); filters.current = { search, statusF, branchF };
     const scanInput = useRef<HTMLInputElement>(null);
+    const phone = usePhone();
+    const [grp, setGrp] = useState<'all' | 'active' | 'issues' | 'done'>('all');
 
     useLive(() => loadList());   // reload when data changes (here, by Farah, another tab) — lib/live.ts
     async function loadList() {
@@ -517,19 +521,7 @@ export function Shipments() {
         <ShipmentDrawer awb={drawerAwb} version={drawerVer} onClose={closeDrawer} actions={cardActions} />
     </>;
 
-    return (
-        <AppFrame after={popups}>
-            <div className="flex-1 overflow-y-auto pr-1 custom-scrollbar">
-                <section className="flex flex-col xl:flex-row xl:items-center justify-between pb-6 mb-6 border-b border-gray-100 gap-4">
-                    <div className="page-badge flex items-center gap-3.5 bg-[#F8F8FA] p-1.5 pr-5 rounded-full border border-gray-200/70 shadow-sm self-start">
-                        <div className="w-10 h-10 rounded-full bg-[#111827] text-white flex items-center justify-center">
-                            <Svg cls="w-4 h-4" d='<path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"></path>' />
-                        </div>
-                        <div>
-                            <div className="flex items-center gap-2"><span className="text-xs font-extrabold tracking-tight">{'Shipments & AWB'}</span><span className="w-1.5 h-1.5 rounded-full bg-coral-500"></span></div>
-                            <p className="text-[10px] font-medium text-gray-400 leading-tight mt-0.5">Add • Import • Edit • Track</p>
-                        </div>
-                    </div>
+    const tools = (
                     <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2">
                         <select id="workBranch" className={`field pill col-span-2 sm:!w-auto !py-2.5${isAdmin && branches.length ? '' : ' hidden'}`} aria-label="Branch for new shipments" value={workBranchV}
                             onChange={e => {
@@ -553,8 +545,21 @@ export function Shipments() {
                             New Shipment
                         </button>
                     </div>
-                </section>
-
+    );
+    const filterFields = (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 lg:flex gap-2">
+                            <input id="search" type="search" placeholder="Search AWB, name, country…" className="field pill lg:!w-60 !py-2.5" value={search}
+                                onChange={e => { setSearch(e.target.value); clearTimeout(searchT.current); searchT.current = setTimeout(loadList, 350); }} />
+                            <select id="statusFilter" className="field pill lg:!w-48 !py-2.5" aria-label="Filter by status" value={statusF} onChange={e => setStatusF(e.target.value)}>
+                                <option value="">All statuses</option>
+                                {statusGroups.map(([g, items]) => <optgroup key={g} label={g}>{items.map(s => <option key={s.code} value={s.code}>{s.label}</option>)}</optgroup>)}
+                            </select>
+                            <select id="branchFilter" className={`field pill lg:!w-44 !py-2.5${isAdmin && branches.length ? '' : ' hidden'}`} aria-label="Filter by branch" value={branchF} onChange={e => setBranchF(e.target.value)}>
+                                {isAdmin && branches.length > 0 && <><option value="">All branches</option>{branchOpts}</>}
+                            </select>
+                        </div>
+    );
+    const quickAdd = (
                 <section className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 mb-5">
                     <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                         <div>
@@ -581,21 +586,97 @@ export function Shipments() {
                         </ul>
                     </details>
                 </section>
+    );
+
+    // ---------- phones: Find — one search box, the list as cards (tap → the shipment card), tools folded away ----------
+    const kind = (b: any) => b.current_status_code === 'CANCELLED' || b.current_stage >= 8 ? 'done' : statusInfo.current[b.current_status_code]?.is_exception ? 'issues' : 'active';
+    const counts = { all: list?.length, active: list?.filter(b => kind(b) === 'active').length, issues: list?.filter(b => kind(b) === 'issues').length, done: list?.filter(b => kind(b) === 'done').length };
+    const shown = (list || []).filter(b => grp === 'all' || kind(b) === grp);
+    const onFind = (e: React.FormEvent) => {
+        e.preventDefault();
+        clearTimeout(searchT.current);
+        // read the box itself: a camera scan fills it and submits before React has the new value
+        const v = ((e.currentTarget as HTMLFormElement).querySelector('input') as HTMLInputElement).value.trim();
+        filters.current.search = v;
+        loadList().then(() => { const hit = listCache.current.find(b => b.awb.toUpperCase() === clean(v)); if (hit) openDrawer(hit.awb); });
+    };
+    const findPhone = <>
+        <PhoneHero kicker={list ? `${list.length}${list.length === 100 ? '+' : ''} shipment${list.length === 1 ? '' : 's'}${filters.current.statusF || filters.current.branchF ? ' · filtered' : ''}` : 'Loading…'} title="Find a shipment"
+            stats={[{ id: 'all', n: counts.all, label: 'All' }, { id: 'active', n: counts.active, label: 'Moving' }, { id: 'issues', n: counts.issues, label: 'Issues', tone: 'text-[#F59E8C]' }, { id: 'done', n: counts.done, label: 'Done', tone: 'text-emerald-300' }]}
+            active={grp} onPick={id => setGrp(id as typeof grp)}>
+            <form onSubmit={onFind} role="search">
+                <ScanInput mode="submit" inputProps={{ id: 'findInput', type: 'search', className: 'field scan !h-12 !rounded-2xl !border-0 !bg-white !text-gray-900 placeholder:text-gray-400', placeholder: 'AWB, name or phone', autoComplete: 'off', 'aria-label': 'Find a shipment', enterKeyHint: 'search',
+                        value: search, onChange: (e: React.ChangeEvent<HTMLInputElement>) => { setSearch(e.target.value); clearTimeout(searchT.current); searchT.current = setTimeout(loadList, 350); } }} />
+            </form>
+        </PhoneHero>
+
+        <ul className="flex flex-col gap-2.5 mt-5" data-find-list>
+            {!list ? <li className="text-center text-xs text-gray-400 py-8">Loading…</li>
+                : shown.length ? shown.map(b => {
+                    const k = kind(b);
+                    return (
+                        <li key={b.awb} data-find={b.awb} className="rounded-[1.5rem] bg-white p-4 shadow-[0_10px_30px_-18px_rgba(17,24,39,0.35)] active:bg-[#F8F8FA]" onClick={() => openDrawer(b.awb)}>
+                            <div className="flex items-start justify-between gap-3">
+                                <div className="min-w-0">
+                                    <p className="font-mono text-[15px] font-extrabold tracking-tight truncate">{b.awb}</p>
+                                    <p className="text-[11px] text-gray-400 truncate">{[b.dest_city, b.dest_country].filter(Boolean).join(', ') || 'No destination'}</p>
+                                </div>
+                                <span className={`pill-tag flex-shrink-0 max-w-[48%] !whitespace-normal text-right leading-tight ${b.current_status_code === 'CANCELLED' ? 'pill-gray' : k === 'done' ? 'pill-green' : k === 'issues' ? 'pill-amber' : 'pill-coral'}`}>{b.current_status || 'New'}</span>
+                            </div>
+                            <div className="flex items-center gap-2 mt-3 text-[12px] min-w-0">
+                                <span className="truncate text-gray-500 min-w-0 flex-1 text-right">{b.shipper || '—'}</span>
+                                <Svg cls="w-3.5 h-3.5 text-gray-300 flex-shrink-0" d='<path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14m-5-5l5 5-5 5"/>' />
+                                <span className="truncate font-bold text-gray-900 min-w-0 flex-1">{b.consignee || '—'}</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 mt-3 pt-3 border-t border-gray-100">
+                                <p className="text-[11px] text-gray-400 truncate min-w-0">{`${b.weight ?? '—'} kg · ${b.pieces ?? '—'} pcs · ${new Date(b.booked_at).toLocaleDateString([], { day: 'numeric', month: 'short' })}`}{b.intake_mode === 'pickup' ? ' · Pickup' : ''}{b.booked_branch && b.branch_code && b.booked_branch !== b.branch_code ? ` · now at ${b.branch_code}` : isAdmin && b.branch_code ? ` · ${b.branch_code}` : ''}</p>
+                                <div className="flex items-center gap-1.5 flex-shrink-0" onClick={e => e.stopPropagation()} data-menu-root="">
+                                    {b.shipper_phone && <button type="button" onClick={() => whatsapp(b.awb)} aria-label={`WhatsApp the sender of ${b.awb}`} className="icon-btn !w-9 !h-9 bg-emerald-50 !text-emerald-600"><Icon name="message" cls="w-4 h-4" /></button>}
+                                    <PageLink page="status-update.html" search={`?awb=${encodeURIComponent(b.awb)}`} aria-label={`Update status of ${b.awb}`} className="icon-btn !w-9 !h-9 bg-[#F4F4F6]"><Icon name="refresh" cls="w-4 h-4" /></PageLink>
+                                    <button type="button" onClick={e => rowMenu(e.currentTarget, b.awb)} aria-label={`Actions for ${b.awb}`} className="icon-btn !w-9 !h-9 bg-[#F4F4F6]"><Icon name="more" cls="w-4 h-4" /></button>
+                                </div>
+                            </div>
+                        </li>);
+                }) : <li className="rounded-[1.5rem] border-2 border-dashed border-gray-200 p-6 text-center text-xs text-gray-400">{search.trim() ? `Nothing matches “${search.trim()}”.` : grp === 'all' ? 'No shipments here yet.' : 'None in this group.'}</li>}
+        </ul>
+        {list?.length === 100 && <p className="text-[11px] text-gray-400 text-center mt-3">Showing the latest 100. Search to find older ones.</p>}
+
+        <details className="mt-5 bg-[#F8F8FA] rounded-[2rem] p-4 group" data-find-tools>
+            <summary className="list-none flex items-center justify-between cursor-pointer">
+                <span className="text-[13px] font-extrabold">Filters &amp; tools</span>
+                <span className="text-[11px] font-bold text-gray-400 group-open:hidden">Status, branch, CSV, Al-Farha Online</span>
+            </summary>
+            <div className="flex flex-col gap-3 mt-4">
+                {filterFields}
+                {tools}
+            </div>
+            <div className="mt-4">{quickAdd}</div>
+        </details>
+    </>;
+
+    return (
+        <AppFrame after={popups}>
+            <div className="flex-1 overflow-y-auto pr-1 custom-scrollbar">
+                {phone ? findPhone : <>
+                <section className="flex flex-col xl:flex-row xl:items-center justify-between pb-6 mb-6 border-b border-gray-100 gap-4">
+                    <div className="page-badge flex items-center gap-3.5 bg-[#F8F8FA] p-1.5 pr-5 rounded-full border border-gray-200/70 shadow-sm self-start">
+                        <div className="w-10 h-10 rounded-full bg-[#111827] text-white flex items-center justify-center">
+                            <Svg cls="w-4 h-4" d='<path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"></path>' />
+                        </div>
+                        <div>
+                            <div className="flex items-center gap-2"><span className="text-xs font-extrabold tracking-tight">{'Shipments & AWB'}</span><span className="w-1.5 h-1.5 rounded-full bg-coral-500"></span></div>
+                            <p className="text-[10px] font-medium text-gray-400 leading-tight mt-0.5">Add • Import • Edit • Track</p>
+                        </div>
+                    </div>
+                    {tools}
+                </section>
+
+                {quickAdd}
 
                 <section className="bg-[#F8F8FA] rounded-[2rem] p-4 lg:p-6">
                     <div className="flex flex-col lg:flex-row gap-3 lg:items-center justify-between mb-4">
                         <div className="flex items-center gap-2"><span className="font-extrabold text-xs uppercase tracking-wider">Shipments</span><span id="listCount" className="pill-tag pill-gray">{list ? `${list.length}${list.length === 100 ? '+' : ''}` : '…'}</span></div>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 lg:flex gap-2">
-                            <input id="search" type="search" placeholder="Search AWB, name, country…" className="field pill lg:!w-60 !py-2.5" value={search}
-                                onChange={e => { setSearch(e.target.value); clearTimeout(searchT.current); searchT.current = setTimeout(loadList, 350); }} />
-                            <select id="statusFilter" className="field pill lg:!w-48 !py-2.5" aria-label="Filter by status" value={statusF} onChange={e => setStatusF(e.target.value)}>
-                                <option value="">All statuses</option>
-                                {statusGroups.map(([g, items]) => <optgroup key={g} label={g}>{items.map(s => <option key={s.code} value={s.code}>{s.label}</option>)}</optgroup>)}
-                            </select>
-                            <select id="branchFilter" className={`field pill lg:!w-44 !py-2.5${isAdmin && branches.length ? '' : ' hidden'}`} aria-label="Filter by branch" value={branchF} onChange={e => setBranchF(e.target.value)}>
-                                {isAdmin && branches.length > 0 && <><option value="">All branches</option>{branchOpts}</>}
-                            </select>
-                        </div>
+                        {filterFields}
                     </div>
                     <div className="bg-white rounded-[1.5rem] border border-gray-100 overflow-x-auto custom-scrollbar max-lg:bg-transparent max-lg:border-0">
                         <table className="rtable w-full text-xs min-w-[820px]">
@@ -615,7 +696,7 @@ export function Shipments() {
                                                     {b.source === 'manual' && <span className="pill-tag pill-gray">Manual</span>}
                                                 </div>
                                             </td>
-                                            <td className="p-3" data-label="Branch"><span className="pill-tag pill-gray">{b.branch_code || '—'}</span></td>
+                                            <td className="p-3" data-label="Branch"><span className="pill-tag pill-gray">{b.branch_code || '—'}</span>{b.booked_branch && b.branch_code && b.booked_branch !== b.branch_code && <span className="block text-[9px] text-gray-400 mt-1 font-bold">{`Booked at ${b.booked_branch}`}</span>}</td>
                                             <td className="p-3 max-w-[240px]" data-label="Shipper / Consignee">
                                                 <p className="truncate text-gray-500">{b.shipper || '—'}</p>
                                                 <p className="truncate font-bold">{b.consignee || '—'}</p>
@@ -633,6 +714,7 @@ export function Shipments() {
                         </table>
                     </div>
                 </section>
+                </>}
             </div>
         </AppFrame>
     );

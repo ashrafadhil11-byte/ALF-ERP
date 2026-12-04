@@ -76,6 +76,15 @@ export function Notifications() {
         if (!v) setTimeout(() => setReadAll(true), 250);
     };
 
+    // the phone Me screen opens this panel with an event
+    useEffect(() => {
+        // next tick: the tap that asked is still going through the "tap outside closes" handler
+        const on = () => setTimeout(() => toggle(true), 0);
+        window.addEventListener('alf:notif-open', on);
+        return () => window.removeEventListener('alf:notif-open', on);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [unread]);
+
     useEffect(() => {
         const outside = (e: MouseEvent) => { if (open && !panel.current?.contains(e.target as Node)) toggle(false); };
         const esc = (e: KeyboardEvent) => { if (e.key === 'Escape' && open) { toggle(false); btn.current?.focus(); } };

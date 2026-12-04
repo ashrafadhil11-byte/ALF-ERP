@@ -11,6 +11,8 @@ function financeFields(body = {}) {
         if (Number.isFinite(r) && r >= 0 && r <= 100) out.tax_rate = r;
     }
     if (body.isHub !== undefined) out.is_hub = Boolean(body.isHub);
+    // keeps packing materials cash in its own drawer (1001): counted, closed and sent on its own
+    if (body.materialsDrawer !== undefined) out.materials_drawer = Boolean(body.materialsDrawer);
     if (body.branchType !== undefined) out.branch_type = ['warehouse', 'main_office'].includes(body.branchType) ? body.branchType : 'branch';
     // Attendance: where the branch is (staff check in within geofence metres of it)
     if (body.lat !== undefined || body.lng !== undefined) {

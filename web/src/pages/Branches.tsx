@@ -64,7 +64,7 @@ export function Branches() {
     // ---------- branch form ----------
     const [bOpen, setBOpen] = useState(false);
     const [editing, setEditing] = useState<any>(null);
-    const blank = { name: '', code: '', manual: false, digit: '', postal: '', po: '', street: '', manager: '', currency: 'OMR', taxName: 'VAT', taxRate: '0', hub: false, type: 'branch', lat: '', lng: '', fence: '200', tz: 'Asia/Muscat', pvDest: '', pvCargo: '' };
+    const blank = { name: '', code: '', manual: false, digit: '', postal: '', po: '', street: '', manager: '', currency: 'OMR', taxName: 'VAT', taxRate: '0', hub: false, matDrawer: false, type: 'branch', lat: '', lng: '', fence: '200', tz: 'Asia/Muscat', pvDest: '', pvCargo: '' };
     const [f, setF] = useState(blank);
     const fRef = useRef(f); fRef.current = f;
     const [, bump] = useState(0);
@@ -105,7 +105,7 @@ export function Branches() {
         const activeDest = (destinations || []).filter(d => d.active);
         setF({ ...blank, name: b.branch_name || '', code: b.branch_code || '', manual: !!ed, digit: b.booking_code || nextFreeDigit(ed), postal: b.postal_code || '', po: b.post_office || '',
             street: ed ? (b.address || '').split(',')[0] : '', manager: b.manager_id || '', currency: b.currency || 'OMR', taxName: b.tax_name || 'VAT', taxRate: String(b.tax_rate ?? 0),
-            hub: Boolean(b.is_hub), type: b.branch_type || 'branch', lat: b.lat ?? '', lng: b.lng ?? '', fence: String(b.geofence_m ?? 200), tz: b.timezone || 'Asia/Muscat',
+            hub: Boolean(b.is_hub), matDrawer: Boolean(b.materials_drawer), type: b.branch_type || 'branch', lat: b.lat ?? '', lng: b.lng ?? '', fence: String(b.geofence_m ?? 200), tz: b.timezone || 'Asia/Muscat',
             pvDest: activeDest.some(d => d.code === '3') ? '3' : activeDest[0]?.code || 'DE', pvCargo: (cargoTypes || []).filter(t => t.active)[0]?.code || '' });
         phone.current?.reset(c ? c.c : 'OM');
         if (b.phone_number) phone.current?.setValue(b.phone_number, c ? c.c : 'OM');
@@ -174,7 +174,7 @@ export function Branches() {
             country: c.n, postalCode: f.postal.trim(), postOffice: f.po.trim(), state: (stateBox.current?.text || '').trim(),
             location: city, address: address === '—' ? city : address,
             phoneNumber: phone.current!.value, managerId: mgr ? mgr.id : null, managerName: mgr ? (mgr.full_name || mgr.username) : 'Unassigned',
-            currency: f.currency, taxName: f.taxName.trim(), taxRate: f.taxRate, isHub: f.hub, branchType: f.type,
+            currency: f.currency, taxName: f.taxName.trim(), taxRate: f.taxRate, isHub: f.hub, materialsDrawer: f.matDrawer, branchType: f.type,
             lat: String(f.lat).trim(), lng: String(f.lng).trim(), geofence: f.fence, timezone: f.tz, status: editing?.status
         };
         if (!await confirm({ title: editing ? `Save changes to ${body.branchName}?` : 'Create this branch?', confirmText: editing ? 'Save changes' : 'Create branch',
@@ -338,6 +338,9 @@ export function Branches() {
                     <div><label className="ui-label" htmlFor="b_taxRate">Tax rate %</label><input id="b_taxRate" className="field" type="number" min="0" max="100" step="0.01" placeholder="0 = no tax" value={f.taxRate} onChange={e => setF({ ...f, taxRate: e.target.value })} /></div>
                     <div><label className="ui-label">Hub</label>
                         <label className="field flex items-center gap-2 cursor-pointer"><input id="b_hub" type="checkbox" className="w-4 h-4" checked={f.hub} onChange={e => setF({ ...f, hub: e.target.checked })} /><span className="text-xs font-bold">Hub branch</span></label></div>
+                    <div className="col-span-2 sm:col-span-4"><label className="ui-label">Packing materials cash</label>
+                        <label className="field flex items-center gap-2 cursor-pointer"><input id="b_matDrawer" type="checkbox" className="w-4 h-4" checked={f.matDrawer} onChange={e => setF({ ...f, matDrawer: e.target.checked })} />
+                            <span className="text-xs font-bold">Keep packing materials cash in its own drawer (counted, closed and sent apart)</span></label></div>
                     <div className="sm:col-span-2"><label className="ui-label" htmlFor="b_type">Type</label><select id="b_type" className="field" value={f.type} onChange={e => setF({ ...f, type: e.target.value })}><option value="branch">Branch (customer counter)</option><option value="warehouse">Central warehouse (stocks materials for branches, gathers &amp; consolidates)</option><option value="main_office">Main Office (company cash &amp; bank — only one)</option></select></div>
                 </fieldset>
                 <fieldset className="grid grid-cols-2 sm:grid-cols-4 gap-4">

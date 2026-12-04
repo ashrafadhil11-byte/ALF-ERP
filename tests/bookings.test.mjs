@@ -133,3 +133,40 @@ test('status: database rule errors come back as 400 with the message', async () 
     assert.equal(r.code, 400);
     assert.match(r.body.error, /later step/);
 });
+
+// Booked at SLL, sent outbound and received at MCT: SLL still sees it and can update it
+test('origin branch: the list shows shipments held or booked here', async () => {
+    const calls = fake({ role: 'staff', branch: 'SLL', full_name: 'Ali' }, { '/rest/v1/bookings?': () => [] });
+    await bookings(req('GET', { query: {} }), res());
+    const list = calls.find(c => c.url.includes('/rest/v1/bookings?'));
+    assert.ok(list.url.includes('or=(branch_code.eq.SLL,booked_branch.eq.SLL)'), list.url);
+});
+test('origin branch: search and branch together use and=(or(…),or(…))', async () => {
+    const calls = fake({ role: 'staff', branch: 'SLL', full_name: 'Ali' }, { '/rest/v1/bookings?': () => [] });
+    await bookings(req('GET', { query: { q: '+968 9123 4567' } }), res());
+    const url = calls.find(c => c.url.includes('/rest/v1/bookings?')).url;
+    assert.ok(url.includes('and=(or(branch_code.eq.SLL,booked_branch.eq.SLL),or(awb.ilike.'), url);
+    assert.ok(url.includes('shipper_phone.ilike.*91234567*'), url);
+    assert.ok(!/[?&]or=/.test(url), 'only one or= group per query');
+});
+test('origin branch: opens a shipment now held by another branch, not one it never had', async () => {
+    fake({ role: 'staff', branch: 'SLL', full_name: 'Ali' }, {
+        'awb.eq.AWB1': () => [{ id: 'b1', awb: 'AWB1', branch_code: 'MCT', booked_branch: 'SLL' }],
+        'awb.eq.AWB2': () => [{ id: 'b2', awb: 'AWB2', branch_code: 'MCT', booked_branch: 'MCT' }]
+    });
+    const ok = res(); await bookings(req('GET', { query: { awb: 'AWB1' } }), ok);
+    assert.equal(ok.body.booking.awb, 'AWB1');
+    const no = res(); await bookings(req('GET', { query: { awb: 'AWB2' } }), no);
+    assert.equal(no.code, 404);
+});
+test('origin branch: may update the status of a shipment it booked', async () => {
+    const calls = fake({ role: 'staff', branch: 'SLL', full_name: 'Ali' }, {
+        '/rest/v1/statuses': () => [{ code: 'DEPARTED_ORIGIN', label: 'Departed Origin', stage: 4, requires: [] }],
+        '/rest/v1/bookings?awb=in.': () => [{ awb: 'AWB1', branch_code: 'MCT', booked_branch: 'SLL' }],
+        'rpc/set_status': () => ({ updated: 1 })
+    });
+    const r = res();
+    await status(req('POST', { body: { awbs: ['AWB1'], code: 'DEPARTED_ORIGIN' } }), r);
+    assert.notEqual(r.code, 403, JSON.stringify(r.body));
+    assert.ok(calls.some(c => c.url.includes('rpc/set_status')));
+});

@@ -11,8 +11,8 @@
 // POST { action: invoice | payment | invoice_void | payment_void | expense | expense_void | cash_close
 //                | rate_save | rate_delete | account_save | journal, ... }
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
-import { pickCard, priceFor, quoteShipment, cleanLines, PAY_MAP, pickPayAccount } from '../_lib/accounts.js';
-import { addDaybooks, countDenominations } from '../_lib/daybook.js';
+import { pickCard, priceFor, quoteShipment, cleanLines, PAY_MAP, pickPayAccount, applyCardFee } from '../_lib/accounts.js';
+import { addDaybooks, countDenominations, drawerOf } from '../_lib/daybook.js';
 
 const enc = encodeURIComponent;
 const FULL = ADMIN_ROLES;                         // super_admin, head_office
@@ -63,7 +63,7 @@ export default async function handler(req, res) {
         return b;
     };
     const branchRow = async (code) => {
-        const b = (await get(`branches?branch_code=eq.${enc(code)}&select=branch_code,branch_name,currency,tax_rate`))[0];
+        const b = (await get(`branches?branch_code=eq.${enc(code)}&select=branch_code,branch_name,currency,tax_rate,materials_drawer`))[0];
         if (!b) throw new UserError(`Branch ${code} not found.`);
         return b;
     };
@@ -81,7 +81,7 @@ export default async function handler(req, res) {
         try { return pickPayAccount(await rpc('receive_accounts', { p_branch: branchCode }), m, account); } catch (e) { throw new UserError(e.message); }
     };
     // Main Office money is handled only on the Main Office page (cashiers, PIN): nothing here writes to its books
-    const mainOffice = async () => (await get('branches?branch_type=eq.main_office&select=branch_code,branch_name,currency'))[0] || null;
+    const mainOffice = async () => (await get('branches?branch_type=eq.main_office&select=branch_code,branch_name,currency,materials_drawer'))[0] || null;
 
     try {
         moCode = (await mainOffice())?.branch_code || null;
@@ -210,8 +210,11 @@ export default async function handler(req, res) {
                 return res.status(200).json({
                     branch: b, main_office: mo, money, transfers, requests, categories,
                     office: offices.find(o => o.branch_code === b) || null,
-                    // where cash can be sent: Main Office Cash, or straight into a Main Office bank account (names only — no balances)
-                    destinations: mo ? [{ account_code: '1000', name: 'Main Office Cash' }, ...moBanks.map(m => ({ account_code: m.account_code, name: m.name + (m.bank_name ? ` (${m.bank_name})` : '') }))] : []
+                    // this branch keeps packing materials cash in its own drawer (Branches setting)
+                    materials_drawer: money.some(m => m.account_code === '1001'),   // money_balances lists 1001 only then
+                    // where cash can be sent: Main Office Cash (and its packing materials drawer, if it keeps one), or straight
+                    // into a Main Office bank account (names only — no balances)
+                    destinations: mo ? [{ account_code: '1000', name: 'Main Office Cash' }, ...(mo.materials_drawer ? [{ account_code: '1001', name: 'Main Office Packing materials cash' }] : []), ...moBanks.map(m => ({ account_code: m.account_code, name: m.name + (m.bank_name ? ` (${m.bank_name})` : '') }))] : []
                 });
             }
             if (view === 'cash') {
@@ -220,10 +223,11 @@ export default async function handler(req, res) {
                 const br = await branchRow(b);
                 const used = await get(`journal_entries?branch_code=eq.${enc(b)}&select=currency&limit=1000`);
                 const currencies = [...new Set([br.currency || 'OMR', ...used.map(u => u.currency)])];
-                const days = await Promise.all(currencies.map(async c => ({ currency: c, ...(await rpc('cash_day', { p_branch: b, p_currency: c, p_date: date })) })));
-                const closings = await get(`cash_closings?branch_code=eq.${enc(b)}&select=*&order=close_date.desc,currency&limit=60`);
-                await addDaybooks(get, b, date, days);
-                return res.status(200).json({ branch: b, branch_name: br.branch_name || b, date, days, closings });
+                const drawer = drawerOf(q.drawer);   // cash | materials (packing materials cash)
+                const days = await Promise.all(currencies.map(async c => ({ currency: c, ...(await rpc('cash_day', { p_branch: b, p_currency: c, p_date: date, p_drawer: drawer })) })));
+                const closings = await get(`cash_closings?branch_code=eq.${enc(b)}&drawer=eq.${drawer}&select=*&order=close_date.desc,currency&limit=60`);
+                await addDaybooks(get, b, date, days, drawer);
+                return res.status(200).json({ branch: b, branch_name: br.branch_name || b, date, drawer, materials_drawer: !!br.materials_drawer, days, closings });
             }
             if (view === 'rates' || view === 'pricing') {
                 const [cards, dests, cargo, packages, charges, commodities] = await Promise.all([
@@ -343,12 +347,14 @@ export default async function handler(req, res) {
                     p_currency: br.currency || 'OMR', p_lines: lines, p_tax_rate: +br.tax_rate || 0,
                     p_pay_method: PAY_MAP[b.pay_method] || 'credit', p_due_days: num(b.due_days) || 30, p_notes: b.notes || null, p_user_name: userName, p_pay_account: payAccount
                 });
+                if (out?.payment && (PAY_MAP[b.pay_method] || b.pay_method) === 'card') out.card = await applyCardFee(rpc, out.payment, b.card_fee_pct, userName);
                 return res.status(200).json({ success: true, ...out });
             }
             case 'payment': {
                 const inv = own((await get(`invoices?id=eq.${enc(b.invoice_id)}&select=id,branch_code`))[0]);
                 const out = await rpc(b.round_off === true ? 'payment_record_round' : 'payment_record', { p_invoice_id: inv.id, p_amount: num(b.amount), p_method: PAY_MAP[b.method] || b.method, p_reference: b.reference || null, p_user_name: userName,
                     p_account: await bankFor(inv.branch_code, b.method, b.pay_account) });
+                if ((PAY_MAP[b.method] || b.method) === 'card') out.card = await applyCardFee(rpc, out, b.card_fee_pct, userName);
                 return res.status(200).json({ success: true, ...out });
             }
             case 'loyalty_redeem': {
@@ -385,7 +391,7 @@ export default async function handler(req, res) {
                 const br = await branchRow(writeBranch(b.branch));
                 if (!moCode) throw new UserError('There is no Main Office yet.');
                 const to = String(b.to_account || '1000');
-                if (to !== '1000' && !(await get(`money_accounts?branch_code=eq.${enc(moCode)}&account_code=eq.${enc(to)}&active=is.true&select=id`)).length) throw new UserError('Choose where it goes.');
+                if (!['1000', '1001'].includes(to) && !(await get(`money_accounts?branch_code=eq.${enc(moCode)}&account_code=eq.${enc(to)}&active=is.true&select=id`)).length) throw new UserError('Choose where it goes.');
                 return res.status(200).json({ success: true, ...(await rpc('money_transfer', {
                     p_from_branch: br.branch_code, p_from_account: String(b.from_account || '1000'), p_to_branch: moCode, p_to_account: to,
                     p_amount: num(b.amount), p_reference: b.reference || null, p_notes: b.notes || null, p_date: b.date || null, p_user_name: userName
@@ -416,7 +422,7 @@ export default async function handler(req, res) {
             case 'cash_close': {
                 // notes and coins counted: the total of the count is the counted cash
                 const den = countDenominations(b.currency, b.denominations);
-                const out = await rpc('cash_close', { p_branch: writeBranch(b.branch), p_currency: b.currency, p_date: b.date || today(), p_counted: den ? den.total : num(b.counted), p_notes: b.notes || null, p_user_name: userName, p_denominations: den ? den.counts : null });
+                const out = await rpc('cash_close', { p_branch: writeBranch(b.branch), p_currency: b.currency, p_date: b.date || today(), p_counted: den ? den.total : num(b.counted), p_notes: b.notes || null, p_user_name: userName, p_denominations: den ? den.counts : null, p_drawer: drawerOf(b.drawer) });
                 return res.status(200).json({ success: true, ...out });
             }
             case 'rate_save': {

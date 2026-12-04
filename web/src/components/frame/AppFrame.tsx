@@ -2,11 +2,12 @@
 // and the check-in reminder. The elements and their order match the old pages exactly, because the shared ui.css
 // lays them out as children of <body> (the React root uses display:contents).
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { PageHead } from './PageHead';
 import { BirthdayCard } from '../BirthdayCard';
 import { GuideHost } from '../Guide';
-import { pageByPath, TITLES, type PageFile } from '../../lib/pages';
+import { hrefFor, pageByPath, TITLES, type PageFile } from '../../lib/pages';
+import { usePhone } from '../../lib/usePhone';
 import { Sidebar } from './Sidebar';
 import { BottomNav } from './BottomNav';
 import { TopBar } from './TopBar';
@@ -50,6 +51,20 @@ export function AppFrame({ children, mainClassName = MAIN_CLASS, onSearch, after
     const [menuOpen, setMenuOpen] = useState(false);
     const [profileOpen, setProfileOpen] = useState(false);
     const ck = useCheckin();
+    const phone = usePhone();
+    const nav = useNavigate();
+    // phones: the avatar opens the Me screen (attendance, leave, chat, notifications, profile); desktop: the profile drawer
+    const openMe = () => {
+        const t = hrefFor('attendance.html');
+        if (!phone || current === 'attendance.html' || !('to' in t)) return setProfileOpen(true);
+        nav(t.to);
+    };
+    // the phone Me screen opens the profile (details, password, install) with this event
+    useEffect(() => {
+        const on = () => setProfileOpen(true);
+        window.addEventListener('alf:profile-open', on);
+        return () => window.removeEventListener('alf:profile-open', on);
+    }, []);
 
     // phones: keep content clear of the bottom bar (the old sidebar.js added this class to <body>)
     useEffect(() => {
@@ -80,7 +95,7 @@ export function AppFrame({ children, mainClassName = MAIN_CLASS, onSearch, after
                 <Sidebar current={current} />
             </div>
             <main className={mainClassName}>
-                <TopBar ck={ck} onMenu={() => setMenuOpen(v => !v)} onProfile={() => setProfileOpen(true)} onSearch={onSearch} title={phoneTitle(current)} />
+                <TopBar ck={ck} onMenu={() => setMenuOpen(v => !v)} onProfile={openMe} onSearch={onSearch} title={phoneTitle(current)} />
                 <PageHead current={current} />
                 {children}
             </main>

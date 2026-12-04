@@ -14,6 +14,9 @@ import { checkInSound } from '../lib/sounds';
 import './attendance.css';
 import { branchPcToken } from '../lib/branchPc';
 import { BranchComputers } from '../components/BranchComputers';
+import { PhoneHero } from '../components/PhoneHero';
+import { usePhone } from '../lib/usePhone';
+import { useQuery } from '@tanstack/react-query';
 
 const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const ST: Record<string, [string, string]> = { present: ['pill-green', 'Present'], late: ['pill-amber', 'Late'], absent: ['pill-coral', 'Absent'], leave: ['pill-dark', 'Leave'], off: ['pill-gray', 'Off'], upcoming: ['pill-gray', '—'] };
@@ -60,6 +63,10 @@ function ModalHead({ title, sub, subId }: { title: string; sub?: string; subId?:
 export function Attendance() {
     const qc = useQueryClient();
     const isMgr = ['super_admin', 'head_office', 'branch_manager'].includes(session.role());
+    const phone = usePhone();
+    // same query as the chat popup (shared cache): unread count on the phone Me screen
+    const chatQ = useQuery({ queryKey: ['chat-unread'], queryFn: () => api<{ unread: number }>('/api/chat?view=unread'), refetchInterval: 15_000, staleTime: 0, retry: false, enabled: phone });
+    const chatUnread = chatQ.data?.unread || 0;
     // ?tab=leave (from a leave notification) opens the requests for managers
     const [tab, setTab] = useState<Tab>(() => { try { return isMgr && new URLSearchParams(window.location.search).get('tab') === 'leave' ? 'leave' : 'me'; } catch { return 'me'; } });
     const [view, setView] = useState<{ tab: Tab; d: any; n: number } | null>(null);   // what the pane shows (kept until the next one is loaded)
@@ -155,6 +162,13 @@ export function Attendance() {
         try { await api('/api/attendance', { method: 'POST', body: { action: 'manual', employee_id: fixing!.employee_id, date: fixing!.work_date, check_in: fx.in || null, check_out: fx.out || null, reason: fx.reason } }); setFixOpen(false); toast(true, 'Corrected.'); show(); }
         catch (err) { toast(false, (err as Error).message); }
     };
+    // a check-out made by mistake today: head office / super admin open the day again; the person checks out later
+    const isHead = ['super_admin', 'head_office'].includes(session.role());
+    const undoOut = async (r: DayRow) => {
+        if (!await confirm({ title: `Undo ${r.full_name}'s check-out?`, message: `Today's check-out at ${hm(r.check_out)} is removed. ${r.full_name} stays checked in and checks out again later. The record is marked as corrected.`, confirmText: 'Undo check-out' })) return;
+        try { await api('/api/attendance', { method: 'POST', body: { action: 'undo_checkout', employee_id: r.employee_id } }); toast(true, `${r.full_name} is checked in again.`); show(); }
+        catch (err) { toast(false, (err as Error).message); }
+    };
     const decide = async (decision: string, id: number) => {
         const note = decision === 'rejected' ? prompt('Reason (shown to the employee):', '') : '';
         if (note === null) return;
@@ -180,6 +194,31 @@ export function Attendance() {
     };
 
     // ---------- panes ----------
+    // Phones: the Me screen — who I am, this month, and shortcuts to chat, notifications, my profile and sign out
+    function MePhoneTop({ me, tot }: { me: any; tot: any }) {
+        const pending = (me.leave || []).filter((l: Leave) => l.status === 'pending').length;
+        const role = String(session.role() || '').replace(/_/g, ' ');
+        const go = (ev: string) => () => window.dispatchEvent(new Event(ev));
+        const row = (icon: Parameters<typeof Icon>[0]['name'], label: string, sub: string, onClick: () => void, badge = 0, data = '') =>
+            <li><button type="button" className="w-full flex items-center gap-3 px-4 py-3.5 text-left active:bg-gray-50" data-me={data} onClick={onClick}>
+                <span className="w-10 h-10 rounded-2xl bg-[#F4F4F6] text-gray-700 flex items-center justify-center flex-shrink-0"><Icon name={icon} cls="w-5 h-5" /></span>
+                <span className="min-w-0 flex-1"><span className="block text-[13px] font-extrabold text-gray-900">{label}</span><span className="block text-[11px] text-gray-400 truncate">{sub}</span></span>
+                {badge > 0 && <span className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-coral-500 text-white text-[10px] font-extrabold flex items-center justify-center">{badge > 99 ? '99+' : badge}</span>}
+                <span className="text-gray-300 text-lg" aria-hidden="true">›</span></button></li>;
+        return <div className="flex flex-col gap-4 mb-5" data-me-phone>
+            <PhoneHero kicker={[me.branch?.name || me.branch?.code, role].filter(Boolean).join(' · ')} title={session.name() || 'Me'}
+                stats={[{ id: 'p', label: 'Present', n: (tot.present || 0) + (tot.late || 0) }, { id: 'l', label: 'Late', n: tot.late || 0, tone: tot.late ? 'text-amber-300' : undefined },
+                    { id: 'a', label: 'Absent', n: tot.absent || 0, tone: tot.absent ? 'text-[#FF9C8A]' : undefined }, { id: 'v', label: 'Leave', n: pending }]} />
+            <ul className="bg-white rounded-[1.5rem] border border-gray-100 divide-y divide-gray-100 overflow-hidden">
+                {row('calendar', 'Request leave', pending ? `${pending} waiting for your manager` : 'Annual, sick, emergency …', () => { setLf({ type: 'annual', from: '', to: '', reason: '' }); setLeaveOpen(true); }, 0, 'leave')}
+                {row('message', 'Chat', 'Messages with your team', go('alf:chat-toggle'), chatUnread, 'chat')}
+                {row('bell', 'Notifications', 'Shipments, approvals and reminders', go('alf:notif-open'), 0, 'notif')}
+                {row('user', 'My profile & password', 'Details, change password, install the app', go('alf:profile-open'), 0, 'profile')}
+                {row('arrowRight', 'Sign out', 'On this device', () => { void confirm({ title: 'Sign out?', message: '', confirmText: 'Sign out' }).then(ok => ok && session.signOut()); }, 0, 'signout')}
+            </ul>
+        </div>;
+    }
+
     function Me({ me }: { me: any }) {
         const r: Rec | null = me.record;
         const onBreak = Boolean(r?.break_started_at && !r.break_ended_at && !r.check_out);
@@ -190,8 +229,9 @@ export function Attendance() {
         const tot = me.days.reduce((t: any, d: any) => { t[d.status] = (t[d.status] || 0) + 1; t.late_min += d.late_min; t.worked += d.worked_min; return t; }, { late_min: 0, worked: 0 });
         const kpi = (l: string, v: ReactNode, cls = '') => <div className="bg-[#F8F8FA] rounded-2xl p-3"><p className="sd-label">{l}</p><div className={`text-lg font-extrabold ${cls}`}>{v}</div></div>;
         const step = (n: number) => { month.current = new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7); show(); };
+        const top = phone ? <MePhoneTop me={me} tot={tot} /> : null;
         const note = gpsNote ?? (me.branch ? (me.branch.has_location ? `Must be within ${me.branch.geofence_m} m of ${me.branch.name || me.branch.code} — uses your location.` : `${me.branch.name || me.branch.code} has no location set yet, so your position is not checked.`) : 'Your account has no branch.');
-        return (
+        return (<>{top}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
                 <div className="bg-[#F8F8FA] rounded-[2rem] p-6 flex flex-col items-center text-center">
                     <p className="sd-label">{new Date().toLocaleDateString('en-GB', { weekday: 'long', day: '2-digit', month: 'long' })}</p>
@@ -246,7 +286,7 @@ export function Attendance() {
                             ))}
                         </Table></div>
                 </div>
-            </div>
+            </div></>
         );
     }
 
@@ -263,7 +303,7 @@ export function Attendance() {
                         <td className="p-3" data-label="In">{hm(r.check_in)}</td><td className="p-3" data-label="Out">{hm(r.check_out)}</td>
                         <td className={`p-3 text-right ${r.late_min ? 'text-amber-700 font-bold' : ''}`} data-label="Late">{r.late_min ? r.late_min + 'm' : '—'}</td>
                         <td className="p-3 text-right" data-label="Worked">{hrs(r.worked_min)}</td>
-                        <td className="p-3 pr-4 text-right" data-label=""><button type="button" className="btn btn-light btn-sm" data-fix={`day:${i}`} onClick={() => openFix(r)}>Correct</button></td></tr>
+                        <td className="p-3 pr-4 text-right whitespace-nowrap" data-label="">{isHead && r.check_out && <button type="button" className="btn btn-light btn-sm mr-1.5" data-undo-out={i} onClick={() => undoOut(r)}>Undo check-out</button>}<button type="button" className="btn btn-light btn-sm" data-fix={`day:${i}`} onClick={() => openFix(r)}>Correct</button></td></tr>
                 ))}
             </Table>
         </>;

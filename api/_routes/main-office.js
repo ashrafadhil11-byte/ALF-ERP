@@ -21,7 +21,8 @@
 //        { action:'cash_close', counted, notes, date }
 import { requireSession, serviceHeaders } from '../_lib/auth.js';
 import { canMainOffice, mainOfficeOf, pinAction } from '../_lib/pin.js';
-import { addDaybooks, countDenominations } from '../_lib/daybook.js';
+import { addDaybooks, countDenominations, drawerOf } from '../_lib/daybook.js';
+import { cardFeePct } from '../_lib/accounts.js';
 
 const enc = encodeURIComponent;
 class UserError extends Error { constructor(m, s = 400) { super(m); this.status = s; } }
@@ -47,7 +48,7 @@ export default async function handler(req, res) {
     try {
         const q = req.query || {};
         const b = req.body || {};
-        const mo = (await get('branches?branch_type=eq.main_office&select=branch_code,branch_name,currency'))[0] || null;
+        const mo = (await get('branches?branch_type=eq.main_office&select=branch_code,branch_name,currency,materials_drawer'))[0] || null;
 
         // ---------- access / PIN ----------
         if (req.method === 'GET' && (!q.view || q.view === 'status')) {
@@ -135,6 +136,7 @@ export default async function handler(req, res) {
                     main_office: mo,
                     accounts: [
                         { branch_code: M, account_code: '1000', name: 'Main Office Cash', kind: 'cash', currency: mo.currency, active: true },
+                        ...(mo.materials_drawer || balances[`${M}|1001`] ? [{ branch_code: M, account_code: '1001', name: 'Main Office Packing materials cash', kind: 'cash', currency: mo.currency, active: true }] : []),
                         ...accts.map(a => ({ ...a, kind: 'bank' }))
                     ].map(a => ({ ...a, branch_name: br[a.branch_code] || a.branch_code, balance: balances[`${a.branch_code}|${a.account_code}`] ?? 0 })),
                     branches: (await get('branches?select=branch_code,branch_name,branch_type&order=branch_name'))
@@ -169,13 +171,14 @@ export default async function handler(req, res) {
             if (q.view === 'cash') {
                 const date = /^\d{4}-\d{2}-\d{2}$/.test(String(q.date || '')) ? q.date : today();
                 const cur = mo.currency || 'OMR';
+                const drawer = drawerOf(q.drawer);   // cash | materials (packing materials cash)
                 const [day, closings] = await Promise.all([
-                    rpc('cash_day', { p_branch: M, p_currency: cur, p_date: date }),
-                    get(`cash_closings?branch_code=eq.${enc(M)}&select=*&order=close_date.desc&limit=60`)
+                    rpc('cash_day', { p_branch: M, p_currency: cur, p_date: date, p_drawer: drawer }),
+                    get(`cash_closings?branch_code=eq.${enc(M)}&drawer=eq.${drawer}&select=*&order=close_date.desc&limit=60`)
                 ]);
                 // same shape as a branch's Close today's cash: one day per currency, each with its daybook
-                const days = await addDaybooks(get, M, date, [{ currency: cur, ...day }]);
-                return res.status(200).json({ branch: M, branch_name: mo.branch_name || M, date, currency: cur, day, days, closings });
+                const days = await addDaybooks(get, M, date, [{ currency: cur, ...day }], drawer);
+                return res.status(200).json({ branch: M, branch_name: mo.branch_name || M, date, drawer, materials_drawer: !!mo.materials_drawer, currency: cur, day, days, closings });
             }
             throw new UserError('Unknown view.');
         }
@@ -223,17 +226,24 @@ export default async function handler(req, res) {
                 await rpc('expense_void', { p_id: +b.id, p_reason: str(b.reason) || '', p_user_name: userName });
                 return res.status(200).json({ success: true });
             }
-            case 'bank_add':
-                return res.status(200).json({ success: true, ...(await rpc('bank_account_add', { p_branch: String(b.branch || M), p_name: str(b.name, 80), p_bank: str(b.bank, 80), p_account_no: str(b.account_no, 40), p_user_name: userName, p_pos: b.pos === true })) });
-            case 'bank_edit':
-                return res.status(200).json({ success: true, ...(await rpc('bank_account_edit', { p_code: String(b.account_code || ''), p_name: str(b.name, 80), p_bank: str(b.bank, 80),
-                    p_account_no: str(b.account_no, 40), p_pos: typeof b.pos === 'boolean' ? b.pos : null, p_active: typeof b.active === 'boolean' ? b.active : null })) });
+            case 'bank_add': {
+                const out = await rpc('bank_account_add', { p_branch: String(b.branch || M), p_name: str(b.name, 80), p_bank: str(b.bank, 80), p_account_no: str(b.account_no, 40), p_user_name: userName, p_pos: b.pos === true });
+                // the bank's charge on card payments (%): kept on the machine, booked on every card payment
+                if (b.pos === true && cardFeePct(b.card_fee_pct) !== null) await rpc('bank_card_fee_set', { p_code: out.account_code, p_pct: cardFeePct(b.card_fee_pct) });
+                return res.status(200).json({ success: true, ...out });
+            }
+            case 'bank_edit': {
+                const out = await rpc('bank_account_edit', { p_code: String(b.account_code || ''), p_name: str(b.name, 80), p_bank: str(b.bank, 80),
+                    p_account_no: str(b.account_no, 40), p_pos: typeof b.pos === 'boolean' ? b.pos : null, p_active: typeof b.active === 'boolean' ? b.active : null });
+                if (cardFeePct(b.card_fee_pct) !== null) await rpc('bank_card_fee_set', { p_code: String(b.account_code || ''), p_pct: cardFeePct(b.card_fee_pct) });
+                return res.status(200).json({ success: true, ...out });
+            }
             case 'cash_close':
             {
                 // notes and coins counted: the total of the count is the counted cash
                 const cur = mo.currency || 'OMR';
                 const den = countDenominations(cur, b.denominations);
-                return res.status(200).json({ success: true, ...(await rpc('cash_close', { p_branch: M, p_currency: cur, p_date: b.date || today(), p_counted: den ? den.total : num(b.counted), p_notes: str(b.notes), p_user_name: userName, p_denominations: den ? den.counts : null })) });
+                return res.status(200).json({ success: true, ...(await rpc('cash_close', { p_branch: M, p_currency: cur, p_date: b.date || today(), p_counted: den ? den.total : num(b.counted), p_notes: str(b.notes), p_user_name: userName, p_denominations: den ? den.counts : null, p_drawer: drawerOf(b.drawer) })) });
             }
             default: throw new UserError('Unknown action.');
         }

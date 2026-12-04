@@ -7,8 +7,15 @@
 //   cash_out       cash that left the drawer: expenses, supplier payments, purchases, load costs, transfers, reversals
 //   other_in       cash that came in some other way (transfer received, a voided expense put back ...)
 //   expected       what should be in the drawer: opening + cash in − cash out
+//
+// Two drawers (045) in a branch that keeps packing materials cash apart: 'cash' (1000) and 'materials' (1001). There the
+// packing part of a cash receipt is moved from 1000 to 1001 (its own journal line under the payment); the daybook reads
+// that move, so a branch without the second drawer (or a receipt from before it) keeps the whole receipt in cash.
+// Card / bank receipts show on the cash drawer.
 
-const CASH = '1000', CARD = '1010', BANK = '1020', AR = '1100', FROM_BRANCHES = '1160';
+const CASH = '1000', MATERIALS = '1001', CARD = '1010', BANK = '1020', AR = '1100', FROM_BRANCHES = '1160';
+export const DRAWER_ACCOUNT = { cash: '1000', materials: '1001' };
+export const drawerOf = (d) => (d === 'materials' ? 'materials' : 'cash');
 const METHOD_OF = { [CASH]: 'cash', [CARD]: 'card', [BANK]: 'bank' };
 const r3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
 
@@ -36,10 +43,18 @@ export function invoiceSplit(inv) {
  * @param payments { id: { receipt_no, method, customer_name, invoice_id, bank } }
  * @param invoices { id: { invoice_no, lines } }
  * @param expenses { id: { expense_no, paid_to, notes, account_name } }
+ * @param drawer   'cash' (default) or 'materials'
  */
-export function buildDaybook(day = {}, entries = [], { payments = {}, invoices = {}, expenses = {} } = {}) {
+export function buildDaybook(day = {}, entries = [], { payments = {}, invoices = {}, expenses = {} } = {}, drawer = 'cash') {
     const receipts = [], cashOut = [], otherIn = [];
+    const mat = drawerOf(drawer) === 'materials';
+    const DRAWER = DRAWER_ACCOUNT[drawerOf(drawer)];
     const sorted = [...entries].sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
+    // the packing part of each cash receipt that went to the packing materials drawer, by payment
+    const moved = {};
+    for (const e of sorted) if (e.source === 'payment') for (const l of e.journal_lines || []) {
+        if (l.account_code === MATERIALS) moved[e.source_id] = r3((moved[e.source_id] || 0) + Number(l.debit) - Number(l.credit));
+    }
     for (const e of sorted) {
         const lines = e.journal_lines || [];
         if (e.source === 'payment') {
@@ -50,20 +65,25 @@ export function buildDaybook(day = {}, entries = [], { payments = {}, invoices =
             if (!amount) {
                 // Main Office's side of a branch receipt: card / transfer straight into a Main Office bank (not in the drawer)
                 const got = r3(lines.filter(l => l.account_code === FROM_BRANCHES).reduce((s, l) => s + Number(l.credit) - Number(l.debit), 0));
-                if (got) receipts.push({ at: e.created_at, ref: p.receipt_no || e.memo, invoice: null, customer: p.customer_name || null, branch: p.branch_code || null,
+                // (a bank charge on such a receipt is Main Office's side going the other way: not a receipt)
+                if (got > 0 && !mat) receipts.push({ at: e.created_at, ref: p.receipt_no || e.memo, invoice: null, customer: p.customer_name || null, branch: p.branch_code || null,
                     method: p.method && p.method !== 'cash' ? p.method : 'bank', bank: p.bank || null, amount: got, cargo: got, materials: 0, by: e.created_by_name || null });
                 continue;
             }
-            const onCash = lines.some(l => l.account_code === CASH && Number(l.debit) > 0);
+            const onCash = lines.some(l => (l.account_code === CASH || l.account_code === MATERIALS) && Number(l.debit) > 0);
             const method = onCash ? 'cash' : (p.method && p.method !== 'cash' ? p.method : METHOD_OF[lines.find(l => Number(l.debit) > 0)?.account_code] || 'bank');
             const inv = invoices[p.invoice_id] || {};
             const s = invoiceSplit(inv);
-            const cargo = r3(amount * s.cargo);
+            const cargo = r3(amount * s.cargo), materials = r3(amount - cargo);
+            // this drawer's part: what went to the packing materials drawer, and the rest in the cash drawer
+            const out = method === 'cash' ? Math.max(0, moved[e.source_id] || 0) : 0;
+            if (mat && !out) continue;
+            const here = method !== 'cash' ? amount : mat ? out : r3(amount - out);
             receipts.push({ at: e.created_at, ref: p.receipt_no || e.memo, invoice: inv.invoice_no || null, customer: p.customer_name || null,
-                method, bank: method === 'cash' ? null : p.bank || null, amount, cargo, materials: r3(amount - cargo), by: e.created_by_name || null });
+                method, bank: method === 'cash' ? null : p.bank || null, amount: here, paid: amount, cargo, materials, moved: out, by: e.created_by_name || null });
             continue;
         }
-        const cash = lines.filter(l => l.account_code === CASH);
+        const cash = lines.filter(l => l.account_code === DRAWER);
         const net = r3(cash.reduce((s, l) => s + Number(l.debit) - Number(l.credit), 0));
         if (!net) continue;
         const x = e.source === 'expense' ? expenses[e.source_id] : null;
@@ -74,7 +94,13 @@ export function buildDaybook(day = {}, entries = [], { payments = {}, invoices =
         (net < 0 ? cashOut : otherIn).push(row);
     }
     const sum = (rows, k = 'amount') => r3(rows.reduce((s, r) => s + (Number(r[k]) || 0), 0));
-    const byMethod = (m) => { const rs = receipts.filter(r => r.method === m); return { amount: sum(rs), cargo: sum(rs, 'cargo'), materials: sum(rs, 'materials'), count: rs.length }; };
+    const byMethod = (m) => {
+        const rs = receipts.filter(r => r.method === m);
+        const o = { amount: sum(rs), cargo: sum(rs, 'cargo'), materials: sum(rs, 'materials'), count: rs.length };
+        const mv = sum(rs, 'moved');
+        if (mv && !mat) o.moved = mv;          // packing part that went to the packing materials drawer
+        return o;
+    };
     const outGroups = {};
     for (const r of cashOut) outGroups[r.label] = r3((outGroups[r.label] || 0) + r.amount);
     const cashRec = byMethod('cash');
@@ -87,7 +113,8 @@ export function buildDaybook(day = {}, entries = [], { payments = {}, invoices =
     }
     return {
         opening: r3(day.opening), last_closed: day.last_closed || null,
-        receipts, by_bank: Object.values(banks), received: { cash: cashRec, card: byMethod('card'), bank: byMethod('bank'), all: { amount: sum(receipts), cargo: sum(receipts, 'cargo'), materials: sum(receipts, 'materials') } },
+        receipts, by_bank: Object.values(banks), received: { cash: cashRec, card: byMethod('card'), bank: byMethod('bank'), all: { amount: sum(receipts, 'paid'), cargo: sum(receipts, 'cargo'), materials: sum(receipts, 'materials') } },
+        drawer: drawerOf(drawer),
         other_in: otherIn, other_in_total: sum(otherIn),
         cash_out: cashOut, cash_out_total: sum(cashOut), cash_out_groups: outGroups,
         cash_in: r3(day.cash_in), cash_out_journal: r3(day.cash_out),
@@ -119,7 +146,7 @@ export function countDenominations(currency, counts) {
 
 /** loads the day's entries and their documents, and puts a daybook (and the notes / coins list) on each currency day.
  *  get(path) reads PostgREST; used by Accounts (branches) and Main Office. */
-export async function addDaybooks(get, branch, date, days) {
+export async function addDaybooks(get, branch, date, days, drawer = 'cash') {
     const enc = encodeURIComponent;
     // every money movement of the day, receipts split into cargo / packing materials
     const entries = await get(`journal_entries?branch_code=eq.${enc(branch)}&entry_date=eq.${enc(date)}&source=neq.closing&select=id,currency,source,source_id,memo,created_at,created_by_name,journal_lines(account_code,debit,credit)&order=created_at&limit=2000`);
@@ -138,6 +165,6 @@ export async function addDaybooks(get, branch, date, days) {
     ]);
     const byId = (rows, f = r => r) => Object.fromEntries(rows.map(r => [r.id, f(r)]));
     const refs = { payments: byId(pays, p => ({ ...p, bank: p.bank_account ? bankName[p.bank_account] || p.bank_account : null })), invoices: byId(invs), expenses: byId(exps, x => ({ ...x, account_name: x.accounts?.name || null })) };
-    for (const d of days) { d.daybook = buildDaybook(d, entries.filter(e => e.currency === d.currency), refs); d.notes_coins = DENOMINATIONS[String(d.currency).toUpperCase()] || null; }
+    for (const d of days) { d.daybook = buildDaybook(d, entries.filter(e => e.currency === d.currency), refs, drawer); d.notes_coins = DENOMINATIONS[String(d.currency).toUpperCase()] || null; }
     return days;
 }

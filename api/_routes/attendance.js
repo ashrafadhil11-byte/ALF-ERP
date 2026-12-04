@@ -14,6 +14,7 @@
 //   POST { action:'leave_cancel', id }
 //   POST { action:'leave_decide', id, decision:'approved'|'rejected', note }     managers
 //   POST { action:'manual', employee_id, date, check_in:'HH:MM'|null, check_out, reason }   managers
+//   POST { action:'undo_checkout', employee_id, reason? }   head office / super admin: today's check-out made by mistake
 //   POST { action:'shift', employee_id, shift_start, shift_end, break_start?, break_end?, grace_min, weekly_off:[1..7] } managers
 import { createHash, randomBytes } from 'node:crypto';
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
@@ -311,6 +312,19 @@ export default async function handler(req, res) {
                 let outIso = b.check_out ? zonedIso(b.date, b.check_out, tz) : null;
                 if (inIso && outIso && outIso <= inIso) outIso = new Date(new Date(outIso).getTime() + 864e5).toISOString(); // night shift ends next day
                 const out = await rpc('attendance_set', { p_emp: e.id, p_day: b.date, p_branch: e.branch, p_in: inIso, p_out: outIso, p_reason: String(b.reason || '').slice(0, 300), p_user_name: userName });
+                return res.status(200).json({ success: true, record: out });
+            }
+            // a check-out made by mistake: head office / super admin open today's record again (the person checks out later)
+            case 'undo_checkout': {
+                if (!isAdmin) throw new UserError('Only head office or a super admin can undo a check-out.', 403);
+                const e = await employeeInScope(b.employee_id);
+                const br = await branchOf(e.branch);
+                const today = localDay(br?.timezone || 'Asia/Muscat');
+                const a = (await get(`attendance?employee_id=eq.${enc(e.id)}&work_date=eq.${today}&select=id,check_in,check_out,branch_code`))[0];
+                if (!a?.check_in) throw new UserError(`${e.full_name} has not checked in today.`);
+                if (!a.check_out) throw new UserError(`${e.full_name} has not checked out today.`);
+                const reason = String(b.reason || '').trim().slice(0, 300) || 'Check-out undone (made by mistake)';
+                const out = await rpc('attendance_set', { p_emp: e.id, p_day: today, p_branch: a.branch_code || e.branch, p_in: a.check_in, p_out: null, p_reason: reason, p_user_name: userName });
                 return res.status(200).json({ success: true, record: out });
             }
             case 'shift': {

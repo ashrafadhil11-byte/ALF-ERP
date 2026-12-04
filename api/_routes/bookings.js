@@ -35,7 +35,8 @@ export default async function handler(req, res) {
         const a = cleanOrderNo(awb);
         const r = await fetch(`${rest}/bookings?or=(awb.eq.${enc(a)},external_ref.eq.${enc(a)})&select=*&limit=1`, { headers: serviceHeaders() });
         const b = (r.ok ? await r.json() : [])[0];
-        if (!b || (!isAdmin && b.branch_code !== session.branch)) throw new UserError(`Shipment ${a} not found.`, 404);
+        // the branch holding it, and the branch that booked it (after it goes outbound), both see and update it
+        if (!b || (!isAdmin && b.branch_code !== session.branch && b.booked_branch !== session.branch)) throw new UserError(`Shipment ${a} not found.`, 404);
         return b;
     };
     const loadBranch = async (requested) => {
@@ -118,14 +119,22 @@ export default async function handler(req, res) {
             }
             const branch = isAdmin ? q.branch : session.branch;
             const filters = ['archived=is.false'];
-            if (branch) filters.push(`branch_code=eq.${enc(branch)}`);
+            const ors = [];   // PostgREST takes one or=(…) per query: two of them go inside and=(…)
+            if (branch) ors.push(`branch_code.eq.${enc(branch)},booked_branch.eq.${enc(branch)}`);   // held here, or booked here
             if (q.status) filters.push(`current_status_code=eq.${enc(q.status)}`);
             if (q.q) {
                 const term = String(q.q).replace(/[(),*%]/g, ' ').trim(); // keep PostgREST or-syntax intact
-                if (term) filters.push(`or=(awb.ilike.*${enc(term)}*,consignee.ilike.*${enc(term)}*,shipper.ilike.*${enc(term)}*,dest_country.ilike.*${enc(term)}*)`);
+                if (term) {
+                    // a phone number: match its digits (numbers are saved with or without +968 / spaces)
+                    const digits = term.replace(/\D/g, '');
+                    const phone = digits.length >= 6 ? `,shipper_phone.ilike.*${enc(digits.slice(-8))}*,consignee_phone.ilike.*${enc(digits.slice(-8))}*` : '';
+                    ors.push(`awb.ilike.*${enc(term)}*,consignee.ilike.*${enc(term)}*,shipper.ilike.*${enc(term)}*,dest_country.ilike.*${enc(term)}*${phone}`);
+                }
             }
+            if (ors.length === 1) filters.push(`or=(${ors[0]})`);
+            else if (ors.length) filters.push(`and=(${ors.map(o => `or(${o})`).join(',')})`);
             const limit = Math.min(200, parseInt(q.limit, 10) || 50);
-            const cols = 'awb,branch_code,booked_at,shipper,shipper_phone,consignee,dest_city,dest_country,package_type,weight,pieces,current_status,current_status_code,current_stage,intake_mode,source';
+            const cols = 'awb,branch_code,booked_branch,booked_at,shipper,shipper_phone,consignee,dest_city,dest_country,package_type,weight,pieces,current_status,current_status_code,current_stage,intake_mode,source';
             const r = await fetch(`${rest}/bookings?${filters.join('&')}&select=${cols}&order=booked_at.desc&limit=${limit}`, { headers: serviceHeaders() });
             return res.status(200).json({ bookings: r.ok ? await r.json() : [] });
         }
@@ -137,7 +146,7 @@ export default async function handler(req, res) {
             const booking = await findBooking(body.awb);
             const branch = await loadBranch(booking.branch_code);
             try {
-                const out = await bookingPayment({ booking, branch, userName, amount: body.amount, method: body.method, reference: body.reference, charge: body.charge, account: body.pay_account, roundOff: body.round_off === true });
+                const out = await bookingPayment({ booking, branch, userName, amount: body.amount, method: body.method, reference: body.reference, charge: body.charge, account: body.pay_account, roundOff: body.round_off === true, cardFee: body.card_fee_pct });
                 return res.status(200).json({ success: true, ...out });
             } catch (e) { throw new UserError(e.message, e.status || 400); }
         }
@@ -214,10 +223,10 @@ export default async function handler(req, res) {
                 try { payAccount = pickPayAccount(await receiveAccounts(branch.branch_code), method, body.pay_account, false); } catch { payAccount = null; }
             }
             const acc = await autoInvoice({ awb: out.awb || awb, branch, userName, lines: fromApi ? undefined : body.charge_lines,
-                fields: { ...fields, pay_account: payAccount, payment_method: payStatus === 'full' ? method : (['credit', 'pay_on_delivery'].includes(method) ? method : 'credit') } });
+                fields: { ...fields, pay_account: payAccount, card_fee_pct: fromApi ? null : body.card_fee_pct, payment_method: payStatus === 'full' ? method : (['credit', 'pay_on_delivery'].includes(method) ? method : 'credit') } });
             let payment_error = null;
             if (acc.invoice && payStatus === 'partial') {
-                try { await bookingPayment({ booking: { ...fields, awb: out.awb || awb }, branch, userName, amount: body.paid_amount, method, account: body.pay_account, required: !fromApi }); }
+                try { await bookingPayment({ booking: { ...fields, awb: out.awb || awb }, branch, userName, amount: body.paid_amount, method, account: body.pay_account, required: !fromApi, cardFee: fromApi ? null : body.card_fee_pct }); }
                 catch (e) { payment_error = e.message; }
             }
             await saveSenderEmail(out.awb || awb, body.shipper_email);

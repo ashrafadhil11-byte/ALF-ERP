@@ -312,6 +312,29 @@ test('cash report: separate or combined cargo / packing, counted, difference, no
     assert.match(combined, /Receipts: 34\.750/);
 });
 
+test('packing materials drawer: only where the branch keeps one; the cash drawer keeps the cargo part', () => {
+    // the branch keeps packing materials cash apart: each cash receipt's packing part moved 1000 → 1001 (045 trigger)
+    const MOVES = [...ENTRIES,
+        { source: 'payment', source_id: 1, created_at: '2026-12-01T05:10:01Z', journal_lines: [L('1001', 3.6), L('1000', 0, 3.6)] },
+        { source: 'payment', source_id: 3, created_at: '2026-12-01T10:20:01Z', journal_lines: [L('1001', 13.15), L('1000', 0, 13.15)] }];
+    const cash = buildDaybook({ ...DAY, expected: 24.5 }, MOVES, REFS);
+    assert.deepEqual(cash.received.cash, { amount: 18, cargo: 18, materials: 16.75, count: 2, moved: 16.75 });
+    assert.equal(cash.cash_out_total, 8.5);                 // the move is not cash paid out
+    assert.equal(cash.received.all.amount, 54.75);
+    assert.equal(cash.opening + cash.received.cash.amount - cash.cash_out_total, cash.expected);
+    const m = buildDaybook({ opening: 0, expected: 16.75 }, MOVES, REFS, 'materials');
+    assert.deepEqual(m.receipts.map(x => [x.ref, x.amount]), [['RCT-1', 3.6], ['RCT-3', 13.15]]);
+    assert.deepEqual([m.received.cash.amount, m.cash_out_total, m.other_in_total, m.drawer], [16.75, 0, 0, 'materials']);
+    const rc = cashReport({ branch: 'Main Office', date: '2026-12-01', currency: 'OMR', daybook: cash, closing: null, split: true });
+    assert.match(rc, /Packing materials 16\.750 went to the packing materials drawer\n {2}In this drawer: 18\.000/);
+    const rm = cashReport({ branch: 'Main Office', date: '2026-12-01', currency: 'OMR', daybook: m, closing: null, split: true });
+    assert.match(rm, /Packing materials cash closing/);
+    assert.match(rm, /Packing materials sold: 16\.750/);
+    assert.doesNotMatch(rm, /Card/);
+    // a branch without the second drawer: nothing moved, the whole receipt stays in cash (the tests above)
+    assert.equal(buildDaybook(DAY, ENTRIES, REFS, 'materials').receipts.length, 0);
+});
+
 // ---------- card / transfer receipts into a chosen company bank ----------
 import { pickPayAccount } from '../api/_lib/accounts.js';
 const BANKS = [{ account_code: '1021', name: 'BANK MUSCAT', pos: false, main_office: true }, { account_code: '1022', name: 'NBO', pos: true, main_office: true }];
