@@ -29,6 +29,34 @@ export function BottomNav({ current }: { current: PageFile | undefined }) {
         o.observe(document.body, { attributes: true, attributeFilter: ['data-chat-open'] });
         return () => o.disconnect();
     }, []);
+    // the keyboard is open while a text box has focus: body[data-typing] hides this bar (index.css),
+    // and --vv-h / --vv-top give the part of the screen above the keyboard (for the chat popup)
+    useEffect(() => {
+        const NOT_TEXT = ['button', 'checkbox', 'radio', 'file', 'submit', 'reset', 'range', 'color', 'image', 'hidden'];
+        const isField = (el: EventTarget | null) => el instanceof HTMLElement
+            && (el.matches('textarea, select, [contenteditable]:not([contenteditable="false"])') || (el instanceof HTMLInputElement && !NOT_TEXT.includes(el.type)));
+        const vv = window.visualViewport;
+        const sync = () => {
+            if (!vv) return;
+            const s = document.documentElement.style;
+            s.setProperty('--vv-h', `${Math.round(vv.height)}px`);
+            s.setProperty('--vv-top', `${Math.round(vv.offsetTop)}px`);
+        };
+        const on = (e: FocusEvent) => { if (isField(e.target)) { document.body.setAttribute('data-typing', ''); sync(); } };
+        // focus moving from one box to the next keeps the keyboard up
+        const off = () => setTimeout(() => { if (!isField(document.activeElement)) document.body.removeAttribute('data-typing'); }, 60);
+        document.addEventListener('focusin', on);
+        document.addEventListener('focusout', off);
+        vv?.addEventListener('resize', sync);
+        vv?.addEventListener('scroll', sync);
+        return () => {
+            document.removeEventListener('focusin', on);
+            document.removeEventListener('focusout', off);
+            vv?.removeEventListener('resize', sync);
+            vv?.removeEventListener('scroll', sync);
+            document.body.removeAttribute('data-typing');
+        };
+    }, []);
     return (
         <nav id="bottom-nav" aria-label="Main" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
             className="lg:hidden fixed bottom-0 inset-x-0 z-50 bg-white/95 backdrop-blur border-t border-gray-100 shadow-[0_-10px_30px_-12px_rgba(0,0,0,0.12)]">

@@ -62,6 +62,17 @@ main > .overflow-y-auto { padding-bottom: 6.5rem !important; }
     /* chat opens from the Chat tab in the bottom bar: no floating button covering fields */
     .chat-fab { display: none !important; }
     body[data-chat-open] [data-step-bar] { display: none; }
+
+    /* the keyboard is open (BottomNav sets data-typing): no bottom bar between the field and the keyboard */
+    body[data-typing] :is(#bottom-nav, [data-step-bar]) { display: none; }
+}
+/* phones: the chat popup fits the space above the keyboard (--vv-* = the visible part of the screen) */
+@media (max-width: 639px) {
+    body[data-typing] #chatPopup.open { top: calc(var(--vv-top, 0px) + .5rem); bottom: auto; height: calc(var(--vv-h, 100dvh) - 1rem); }
+}
+/* touch screens: text boxes at 16px, or iPhone zooms in (and shifts the page sideways) when one is tapped */
+@media (pointer: coarse) {
+    input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=color], [type=button], [type=submit]), textarea, select { font-size: 16px !important; }
 }
 @keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .ui-modal.open > .panel { animation: none !important; } }
