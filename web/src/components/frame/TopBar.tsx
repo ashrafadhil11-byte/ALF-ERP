@@ -138,7 +138,7 @@ export function TopBar({ ck, onMenu, onProfile, onSearch, title, greet }: Props)
                     <div id="phoneGreeting" className="lg:hidden w-full min-w-0">
                         <h1 className="text-[26px] font-extrabold tracking-tight leading-[1.15] text-gray-900">
                             <span className="block font-semibold text-gray-400">{phoneHello()}</span>
-                            <span className="block truncate">{fullName.split(' ')[0]}</span>
+                            <span className="block h-[1.15em] overflow-hidden break-words" title={fullName}>{fullName}</span>
                         </h1>
                     </div>
                 )}
