@@ -1,6 +1,6 @@
 // File: sw.js — makes the ERP installable and keeps the app shell available offline.
 // API calls (/api/*) are never cached: data is always live.
-const VERSION = 'alf-erp-v8';
+const VERSION = 'alf-erp-v9';
 // The React app (/app/…) is cached as it is used: its files have content hashes, so a new release never mixes with an old one.
 const SHELL = [
     '/offline.html',
@@ -50,5 +50,16 @@ self.addEventListener('notificationclick', (event) => {
         const tab = tabs.find((t) => new URL(t.url).origin === self.location.origin);
         if (tab) return tab.focus().then((t) => (t && 'navigate' in t ? t.navigate(url) : null)).catch(() => self.clients.openWindow(url));
         return self.clients.openWindow(url);
+    }));
+});
+
+// A phone / desktop alert sent by the server (api/_lib/push.js): { title, body, url, tag }. Clicking it opens the url
+// (the notificationclick handler above). Shown even when no ERP tab is open.
+self.addEventListener('push', (event) => {
+    let d = {};
+    try { d = event.data ? event.data.json() : {}; } catch (e) { d = { title: 'Al-Farha Cargo', body: event.data ? event.data.text() : '' }; }
+    event.waitUntil(self.registration.showNotification(d.title || 'Al-Farha Cargo', {
+        body: String(d.body || '').slice(0, 180), icon: '/icons/icon-192.png', badge: '/icons/icon-192.png',
+        tag: d.tag || 'alf-push', renotify: true, data: { url: d.url || '/app/' }
     }));
 });

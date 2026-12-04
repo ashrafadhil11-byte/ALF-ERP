@@ -7,6 +7,7 @@ import { hrefFor, pageByFile, type PageFile } from '../../lib/pages';
 import { toast } from '../../lib/toast';
 import { notifySound } from '../../lib/sounds';
 import { systemNotify } from '../../lib/alerts';
+import { disablePush, enablePush, pushState, syncPush, testPush, type PushState } from '../../lib/push';
 import type { IconName } from '../../lib/icons';
 import { Icon } from '../Icon';
 
@@ -76,6 +77,13 @@ export function Notifications() {
         if (!v) setTimeout(() => setReadAll(true), 250);
     };
 
+    // a device with phone alerts on keeps the server current; a tap on a "N more notifications" alert opens the panel
+    useEffect(() => {
+        syncPush();
+        if (new URLSearchParams(location.search).get('notifications') === '1') setTimeout(() => toggle(true), 300);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
     // the phone Me screen opens this panel with an event
     useEffect(() => {
         // next tick: the tap that asked is still going through the "tap outside closes" handler
@@ -133,7 +141,36 @@ export function Notifications() {
                         })
                         : <div className="p-10 text-center"><span className="inline-flex w-12 h-12 rounded-full bg-[#F8F8FA] items-center justify-center text-gray-400 mb-2"><Icon name="checkCircle" cls="w-5 h-5" /></span><p className="text-xs font-bold text-gray-500">You're all caught up</p></div>}
                 </div>
+                {open && <PhoneAlerts />}
             </div>
         </div>
     );
+}
+
+/** "Phone alerts": turn Web Push on or off for this device, and send a test */
+function PhoneAlerts() {
+    const [st, setSt] = useState<PushState | null>(null);
+    const [busy, setBusy] = useState(false);
+    useEffect(() => { pushState().then(setSt); }, []);
+    const run = (f: () => Promise<unknown>) => async (e: React.MouseEvent) => {
+        e.stopPropagation(); setBusy(true);
+        try { await f(); } catch (err) { toast(false, (err as Error).message); }
+        setSt(await pushState()); setBusy(false);
+    };
+    if (!st || st === 'unsupported') return null;
+    const note: Record<PushState, string> = {
+        on: 'On for this device: new notifications come even when the ERP is closed.',
+        off: 'Get new notifications on this device even when the ERP is closed.',
+        denied: 'Blocked in this browser. Allow notifications for this site in the browser settings.',
+        'needs-install': 'On iPhone: tap Share → Add to Home Screen, open the app from there, then turn this on.',
+        unsupported: ''
+    };
+    return <div className="flex items-center gap-3 px-5 py-3 border-t border-gray-100 bg-[#F8F8FA]" data-phone-alerts={st} onClick={e => e.stopPropagation()}>
+        <span className="w-8 h-8 rounded-full bg-white flex items-center justify-center flex-shrink-0 text-gray-600"><Icon name="bell" cls="w-4 h-4" /></span>
+        <span className="min-w-0 flex-1"><span className="block text-xs font-extrabold">Phone alerts</span><span className="block text-[10px] text-gray-500 leading-snug">{note[st]}</span></span>
+        {st === 'off' && <button type="button" className="btn btn-dark btn-sm" disabled={busy} data-push-on="" onClick={run(async () => { const r = await enablePush(); if (r === 'on') { toast(true, 'Phone alerts are on.'); await testPush().catch(() => {}); } })}>Turn on</button>}
+        {st === 'on' && <span className="flex gap-1.5 flex-shrink-0">
+            <button type="button" className="btn btn-light btn-sm" disabled={busy} data-push-test="" onClick={run(async () => { const r = await testPush(); toast(true, r.sent ? 'Test alert sent.' : 'Could not reach this device.'); })}>Test</button>
+            <button type="button" className="btn btn-light btn-sm" disabled={busy} data-push-off="" onClick={run(disablePush)}>Turn off</button></span>}
+    </div>;
 }

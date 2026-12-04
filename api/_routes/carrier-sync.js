@@ -1,6 +1,7 @@
 // File: api/carrier-sync.js
 //   GET  — scheduled run (Vercel Cron, ~6 am Oman). Needs header Authorization: Bearer <CRON_SECRET>.
 //          First sends the morning AI reports (yesterday's figures, api/_lib/ai-tasks.js), then syncs carriers.
+//   GET ?only=carriers — the 15-minute carrier cycle (Supabase pg_cron, migration 048): carriers only.
 //   POST — "Sync now" from the app: { awb? }. Managers sync their branch, admins everything.
 import { requireSession, ADMIN_ROLES } from '../_lib/auth.js';
 import { runCarrierSync } from '../_lib/carrier-sync.js';
@@ -17,6 +18,9 @@ export default async function handler(req, res) {
             if (!secret || req.headers.authorization !== `Bearer ${secret}`) {
                 return res.status(401).json({ error: 'Unauthorized' });
             }
+            // the 15-minute cycle (Supabase pg_cron, ?only=carriers): carriers only. The daily 6 am run also sends the
+            // morning reports and birthday notes.
+            if ((req.query || {}).only === 'carriers') return res.status(200).json(await runCarrierSync({ limit: 60 }));
             let reports = null;
             try { reports = await runReports('morning'); } catch (e) { console.error('[ai-reports] morning failed:', e.message); reports = { error: e.message }; }
             let birthdays = null;

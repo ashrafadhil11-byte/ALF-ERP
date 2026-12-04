@@ -30,6 +30,7 @@ import notifications from './_routes/notifications.js';
 import postalLookup from './_routes/postal-lookup.js';
 import scanner from './_routes/scanner.js';
 import profile from './_routes/profile.js';
+import push from './_routes/push.js';
 import status from './_routes/status.js';
 import summary from './_routes/summary.js';
 import todos from './_routes/todos.js';
@@ -67,6 +68,7 @@ const ROUTES = {
     packing,
     'postal-lookup': postalLookup,
     profile,
+    push,
     status,
     summary,
     todos,

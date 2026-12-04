@@ -19,16 +19,23 @@ export default async function handler(req, res) {
     const session = await requireSession(req, res);
     if (!session) return;
     const rest = `${process.env.SUPABASE_URL}/rest/v1`;
-    const isAdmin = ADMIN_ROLES.includes(session.role);
-    const me = session.user.id;
-    const get = async (path) => { const r = await fetch(`${rest}/${path}`, { headers: serviceHeaders() }); return r.ok ? r.json() : []; };
-
     if (req.method === 'POST') {
         if ((req.body || {}).action !== 'seen') return res.status(400).json({ error: 'Unknown action.' });
-        await fetch(`${rest}/employees?id=eq.${enc(me)}`, { method: 'PATCH', headers: serviceHeaders(), body: JSON.stringify({ notif_seen_at: new Date().toISOString() }) });
+        await fetch(`${rest}/employees?id=eq.${enc(session.user.id)}`, { method: 'PATCH', headers: serviceHeaders(), body: JSON.stringify({ notif_seen_at: new Date().toISOString() }) });
         return res.status(200).json({ success: true });
     }
     if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
+    const seen = session.employee?.notif_seen_at ? new Date(session.employee.notif_seen_at).getTime() : 0;
+    const items = (await notificationItems(session)).map(n => ({ ...n, unread: new Date(n.at).getTime() > seen }));
+    return res.status(200).json({ items, unread: items.filter(n => n.unread).length });
+}
+
+/** this user's notifications, newest first (the bell, and the phone push in api/_lib/push.js) */
+export async function notificationItems(session) {
+    const rest = `${process.env.SUPABASE_URL}/rest/v1`;
+    const isAdmin = ADMIN_ROLES.includes(session.role);
+    const me = session.user.id;
+    const get = async (path) => { const r = await fetch(`${rest}/${path}`, { headers: serviceHeaders() }); return r.ok ? r.json() : []; };
 
     const since = new Date(Date.now() - DAYS * 864e5).toISOString();
     const branch = session.branch;
@@ -162,8 +169,7 @@ export default async function handler(req, res) {
         isAdmin ? get(`bookings?carrier_error=not.is.null&updated_at=gte.${enc(since)}&select=awb,carrier,carrier_error,updated_at&order=updated_at.desc&limit=10`) : []
     ]);
 
-    const seen = session.employee?.notif_seen_at ? new Date(session.employee.notif_seen_at).getTime() : 0;
-    const items = [
+    return [
         ...between,
         ...manifests.map(m => {
             const left = (m.transfers || []).filter(t => t.status === 'pending').length;
@@ -187,8 +193,5 @@ export default async function handler(req, res) {
         }))
     ]
         .sort((a, b) => new Date(b.at) - new Date(a.at))
-        .slice(0, LIMIT)
-        .map(n => ({ ...n, unread: new Date(n.at).getTime() > seen }));
-
-    return res.status(200).json({ items, unread: items.filter(n => n.unread).length });
+        .slice(0, LIMIT);
 }
