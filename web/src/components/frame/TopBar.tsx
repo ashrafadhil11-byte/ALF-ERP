@@ -13,6 +13,11 @@ const greeting = () => {
     if (hour < 17) return 'Good Afternoon,';
     return 'Good Evening,';
 };
+// the phone (PWA) Home greeting
+const phoneHello = () => {
+    const hour = new Date().getHours();
+    return hour < 12 ? 'Good morning,' : hour < 17 ? 'Good afternoon,' : 'Good evening,';
+};
 
 /** Name and role label shown in the top bar (same fallbacks as the old pages). */
 export function whoAmI() {
@@ -38,9 +43,11 @@ type Props = {
     onSearch?: (q: string) => void;
     /** phones / tablets: the big title under the buttons (the page's name; Home: the greeting) */
     title?: string;
+    /** phones / tablets on Home: the greeting instead of a page title */
+    greet?: boolean;
 };
 
-export function TopBar({ ck, onMenu, onProfile, onSearch, title }: Props) {
+export function TopBar({ ck, onMenu, onProfile, onSearch, title, greet }: Props) {
     const [{ fullName, roleLabel }] = useState(whoAmI);
     const [open, setOpen] = useState(false);
     const [quick, setQuick] = useState(false);       // the + popup (quick jobs)
@@ -127,7 +134,15 @@ export function TopBar({ ck, onMenu, onProfile, onSearch, title }: Props) {
                         <span className="w-3.5 h-3.5 text-gray-400 group-hover:text-gray-700 transition-transform group-hover:translate-x-0.5 hidden md:block"><Icon name="chevDown" cls="w-3.5 h-3.5" /></span>
                     </button>
                 </div>
-                {title && <h1 id="phoneTitle" className="lg:hidden w-full text-[28px] font-extrabold tracking-tight leading-tight text-gray-900 truncate">{title}</h1>}
+                {greet && (
+                    <div id="phoneGreeting" className="lg:hidden w-full min-w-0">
+                        <h1 className="text-[26px] font-extrabold tracking-tight leading-[1.15] text-gray-900">
+                            <span className="block font-semibold text-gray-400">{phoneHello()}</span>
+                            <span className="block truncate">{fullName.split(' ')[0]}</span>
+                        </h1>
+                    </div>
+                )}
+                {!greet && title && <h1 id="phoneTitle" className="lg:hidden w-full text-[28px] font-extrabold tracking-tight leading-tight text-gray-900 truncate">{title}</h1>}
             </header>
         </div>
     );

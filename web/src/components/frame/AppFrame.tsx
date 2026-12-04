@@ -21,12 +21,8 @@ import { WhatsAppChooser } from '../WhatsAppChooser';
 import { InstallCard } from '../InstallCard';
 import { OfflineBar } from './OfflineBar';
 
-// phones / tablets: the big title under the top-bar buttons
+// phones / tablets: the big title under the top-bar buttons (Home shows the greeting instead)
 function phoneTitle(current?: PageFile) {
-    if (current === 'super-dashboard.html') {
-        const h = new Date().getHours(), first = (localStorage.getItem('cargo_user_name') || '').split(' ')[0];
-        return `${h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'}${first ? `, ${first}` : ''}`;
-    }
     return current ? TITLES[current] : undefined;
 }
 
@@ -95,7 +91,7 @@ export function AppFrame({ children, mainClassName = MAIN_CLASS, onSearch, after
                 <Sidebar current={current} />
             </div>
             <main className={mainClassName}>
-                <TopBar ck={ck} onMenu={() => setMenuOpen(v => !v)} onProfile={openMe} onSearch={onSearch} title={phoneTitle(current)} />
+                <TopBar ck={ck} onMenu={() => setMenuOpen(v => !v)} onProfile={openMe} onSearch={onSearch} title={phoneTitle(current)} greet={current === 'super-dashboard.html'} />
                 <PageHead current={current} />
                 {children}
             </main>
