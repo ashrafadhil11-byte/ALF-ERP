@@ -62,26 +62,38 @@ export function Shipments() {
     const workBranchRef = useRef(''); workBranchRef.current = workBranchV;
     const [statuses, setStatuses] = useState<any[]>([]);
     const statusInfo = useRef<Record<string, any>>({});
-    const [list, setList] = useState<any[] | null>(null);
+    // Active (not delivered) and Delivered (last 30 days) load together; a search or status filter looks through everything
+    const [lists, setLists] = useState<{ active: any[]; delivered: any[]; found: any[] | null } | null>(null);
+    const [view, setView] = useState<'active' | 'issues' | 'delivered'>('active');
     const listCache = useRef<any[]>([]);
     const [search, setSearch] = useState(''), [statusF, setStatusF] = useState(''), [branchF, setBranchF] = useState('');
     const filters = useRef({ search, statusF, branchF }); filters.current = { search, statusF, branchF };
     const scanInput = useRef<HTMLInputElement>(null);
     const phone = usePhone();
-    const [grp, setGrp] = useState<'all' | 'active' | 'issues' | 'done'>('all');
 
     useLive(() => loadList());   // reload when data changes (here, by Farah, another tab) — lib/live.ts
     async function loadList() {
         const { search, statusF, branchF } = filters.current;
-        const p = new URLSearchParams({ limit: '100' });
-        if (search.trim()) p.set('q', search.trim());
-        if (statusF) p.set('status', statusF);
-        if (isAdmin && branchF) p.set('branch', branchF);
+        const params = (extra: Record<string, string>) => {
+            const p = new URLSearchParams({ limit: '100', ...extra });
+            if (isAdmin && branchF) p.set('branch', branchF);
+            return p;
+        };
         try {
-            const { bookings } = await api('/api/bookings?' + p);
-            listCache.current = bookings; setList(bookings);
+            if (search.trim() || statusF) {
+                const { bookings } = await api('/api/bookings?' + params({ ...(search.trim() ? { q: search.trim() } : {}), ...(statusF ? { status: statusF } : {}) }));
+                listCache.current = bookings;
+                setLists(l => ({ active: l?.active || [], delivered: l?.delivered || [], found: bookings }));
+            } else {
+                const [a, d] = await Promise.all([api('/api/bookings?' + params({ view: 'active' })), api('/api/bookings?' + params({ view: 'delivered' }))]);
+                listCache.current = [...a.bookings, ...d.bookings];
+                setLists({ active: a.bookings, delivered: d.bookings, found: null });
+            }
         } catch (e) { toast(false, (e as Error).message); }
     }
+    const searching = !!lists?.found;
+    const list = lists ? (lists.found ?? (view === 'delivered' ? lists.delivered : lists.active)) : null;
+    const showDelivered = !searching && view === 'delivered';
     const searchT = useRef<ReturnType<typeof setTimeout>>();
     const firstFilters = useRef(true);
     useEffect(() => { if (firstFilters.current) return; loadList(); /* eslint-disable-next-line */ }, [statusF, branchF]);
@@ -590,8 +602,15 @@ export function Shipments() {
 
     // ---------- phones: Find — one search box, the list as cards (tap → the shipment card), tools folded away ----------
     const kind = (b: any) => b.current_status_code === 'CANCELLED' || b.current_stage >= 8 ? 'done' : statusInfo.current[b.current_status_code]?.is_exception ? 'issues' : 'active';
-    const counts = { all: list?.length, active: list?.filter(b => kind(b) === 'active').length, issues: list?.filter(b => kind(b) === 'issues').length, done: list?.filter(b => kind(b) === 'done').length };
-    const shown = (list || []).filter(b => grp === 'all' || kind(b) === grp);
+    const shown = (list || []).filter(b => view !== 'issues' || searching || kind(b) === 'issues');
+    const plus = (a?: any[]) => (a ? `${a.length}${a.length === 100 ? '+' : ''}` : '…');
+    const pickView = (v: typeof view) => {
+        setView(v);
+        // a tab shows its own list: leave the search / status filter
+        if (searching) { clearTimeout(searchT.current); setSearch(''); setStatusF(''); filters.current = { ...filters.current, search: '', statusF: '' }; loadList(); }
+    };
+    const emptyText = searching ? (search.trim() ? `Nothing matches “${search.trim()}”.` : 'No shipments with this status.')
+        : view === 'delivered' ? `Nothing delivered in the last 30 days.` : view === 'issues' ? 'No shipments with an issue.' : 'No active shipments.';
     const onFind = (e: React.FormEvent) => {
         e.preventDefault();
         clearTimeout(searchT.current);
@@ -601,9 +620,11 @@ export function Shipments() {
         loadList().then(() => { const hit = listCache.current.find(b => b.awb.toUpperCase() === clean(v)); if (hit) openDrawer(hit.awb); });
     };
     const findPhone = <>
-        <PhoneHero kicker={list ? `${list.length}${list.length === 100 ? '+' : ''} shipment${list.length === 1 ? '' : 's'}${filters.current.statusF || filters.current.branchF ? ' · filtered' : ''}` : 'Loading…'} title="Find a shipment"
-            stats={[{ id: 'all', n: counts.all, label: 'All' }, { id: 'active', n: counts.active, label: 'Moving' }, { id: 'issues', n: counts.issues, label: 'Issues', tone: 'text-[#F59E8C]' }, { id: 'done', n: counts.done, label: 'Done', tone: 'text-emerald-300' }]}
-            active={grp} onPick={id => setGrp(id as typeof grp)}>
+        <PhoneHero kicker={!lists ? 'Loading…' : searching ? `${plus(list || [])} found · all shipments` : view === 'delivered' ? 'Delivered in the last 30 days' : `Active shipments${filters.current.branchF ? ' · filtered' : ''}`} title="Find a shipment"
+            stats={[{ id: 'active', n: lists?.active.length, label: 'Active' },
+                { id: 'issues', n: lists?.active.filter(b => kind(b) === 'issues').length, label: 'Issues', tone: 'text-[#F59E8C]' },
+                { id: 'delivered', n: lists?.delivered.length, label: 'Delivered', tone: 'text-emerald-300' }]}
+            active={searching ? '' : view} onPick={id => pickView(id as typeof view)}>
             <form onSubmit={onFind} role="search">
                 <ScanInput mode="submit" inputProps={{ id: 'findInput', type: 'search', className: 'field scan !h-12 !rounded-2xl !border-0 !bg-white !text-gray-900 placeholder:text-gray-400', placeholder: 'AWB, name or phone', autoComplete: 'off', 'aria-label': 'Find a shipment', enterKeyHint: 'search',
                         value: search, onChange: (e: React.ChangeEvent<HTMLInputElement>) => { setSearch(e.target.value); clearTimeout(searchT.current); searchT.current = setTimeout(loadList, 350); } }} />
@@ -629,7 +650,7 @@ export function Shipments() {
                                 <span className="truncate font-bold text-gray-900 min-w-0 flex-1">{b.consignee || '—'}</span>
                             </div>
                             <div className="flex items-center justify-between gap-2 mt-3 pt-3 border-t border-gray-100">
-                                <p className="text-[11px] text-gray-400 truncate min-w-0">{`${b.weight ?? '—'} kg · ${b.pieces ?? '—'} pcs · ${new Date(b.booked_at).toLocaleDateString([], { day: 'numeric', month: 'short' })}`}{b.intake_mode === 'pickup' ? ' · Pickup' : ''}{b.booked_branch && b.branch_code && b.booked_branch !== b.branch_code ? ` · now at ${b.branch_code}` : isAdmin && b.branch_code ? ` · ${b.branch_code}` : ''}</p>
+                                <p className="text-[11px] text-gray-400 truncate min-w-0">{`${b.weight ?? '—'} kg · ${b.pieces ?? '—'} pcs · ${b.delivered_on ? `delivered ${new Date(b.delivered_on).toLocaleDateString([], { day: 'numeric', month: 'short' })}` : new Date(b.booked_at).toLocaleDateString([], { day: 'numeric', month: 'short' })}`}{b.intake_mode === 'pickup' ? ' · Pickup' : ''}{b.booked_branch && b.branch_code && b.booked_branch !== b.branch_code ? ` · now at ${b.branch_code}` : isAdmin && b.branch_code ? ` · ${b.branch_code}` : ''}</p>
                                 <div className="flex items-center gap-1.5 flex-shrink-0" onClick={e => e.stopPropagation()} data-menu-root="">
                                     {b.shipper_phone && <button type="button" onClick={() => whatsapp(b.awb)} aria-label={`WhatsApp the sender of ${b.awb}`} className="icon-btn !w-9 !h-9 bg-emerald-50 !text-emerald-600"><Icon name="message" cls="w-4 h-4" /></button>}
                                     <PageLink page="status-update.html" search={`?awb=${encodeURIComponent(b.awb)}`} aria-label={`Update status of ${b.awb}`} className="icon-btn !w-9 !h-9 bg-[#F4F4F6]"><Icon name="refresh" cls="w-4 h-4" /></PageLink>
@@ -637,9 +658,10 @@ export function Shipments() {
                                 </div>
                             </div>
                         </li>);
-                }) : <li className="rounded-[1.5rem] border-2 border-dashed border-gray-200 p-6 text-center text-xs text-gray-400">{search.trim() ? `Nothing matches “${search.trim()}”.` : grp === 'all' ? 'No shipments here yet.' : 'None in this group.'}</li>}
+                }) : <li className="rounded-[1.5rem] border-2 border-dashed border-gray-200 p-6 text-center text-xs text-gray-400">{emptyText}</li>}
         </ul>
         {list?.length === 100 && <p className="text-[11px] text-gray-400 text-center mt-3">Showing the latest 100. Search to find older ones.</p>}
+        {!searching && view === 'delivered' && <p className="text-[11px] text-gray-400 text-center mt-3">Delivered shipments leave this list 30 days after delivery. Search to find older ones.</p>}
 
         <details className="mt-5 bg-[#F8F8FA] rounded-[2rem] p-4 group" data-find-tools>
             <summary className="list-none flex items-center justify-between cursor-pointer">
@@ -675,7 +697,14 @@ export function Shipments() {
 
                 <section className="bg-[#F8F8FA] rounded-[2rem] p-4 lg:p-6">
                     <div className="flex flex-col lg:flex-row gap-3 lg:items-center justify-between mb-4">
-                        <div className="flex items-center gap-2"><span className="font-extrabold text-xs uppercase tracking-wider">Shipments</span><span id="listCount" className="pill-tag pill-gray">{list ? `${list.length}${list.length === 100 ? '+' : ''}` : '…'}</span></div>
+                        <div className="flex flex-wrap items-center gap-3">
+                            <span className="font-extrabold text-xs uppercase tracking-wider">Shipments</span>
+                            <div className="seg" role="group" aria-label="Which shipments" data-ship-view>
+                                <button type="button" data-view="active" aria-pressed={!searching && view !== 'delivered'} onClick={() => pickView('active')}>{`Active · ${plus(lists?.active)}`}</button>
+                                <button type="button" data-view="delivered" aria-pressed={showDelivered} onClick={() => pickView('delivered')}>{`Delivered · ${plus(lists?.delivered)}`}</button>
+                            </div>
+                            {searching && <span id="listCount" className="pill-tag pill-gray">{`${plus(list || [])} found · all shipments`}</span>}
+                        </div>
                         {filterFields}
                     </div>
                     <div className="bg-white rounded-[1.5rem] border border-gray-100 overflow-x-auto custom-scrollbar max-lg:bg-transparent max-lg:border-0">
@@ -683,7 +712,7 @@ export function Shipments() {
                             <thead><tr className="text-[10px] text-gray-400 uppercase text-left border-b border-gray-100">
                                 <th className="p-3 pl-4 font-extrabold">AWB</th><th className="p-3 font-extrabold">Branch</th><th className="p-3 font-extrabold">Sender / Receiver</th>
                                 <th className="p-3 font-extrabold">Destination</th><th className="p-3 font-extrabold text-right">Wt / Pcs</th>
-                                <th className="p-3 font-extrabold">Status</th><th className="p-3 font-extrabold text-right">Booked</th><th className="p-3 w-12"></th>
+                                <th className="p-3 font-extrabold">Status</th><th className="p-3 font-extrabold text-right">{showDelivered ? 'Delivered' : 'Booked'}</th><th className="p-3 w-12"></th>
                             </tr></thead>
                             <tbody id="rows" className="divide-y divide-gray-100">
                                 {!list ? <tr><td colSpan={8} className="cell-empty p-8 text-center text-gray-400">Loading…</td></tr>
@@ -704,12 +733,13 @@ export function Shipments() {
                                             <td className="p-3 text-gray-500" data-label="Destination">{[b.dest_city, b.dest_country].filter(Boolean).join(', ') || '—'}</td>
                                             <td className="p-3 text-right whitespace-nowrap" data-label="Wt / Pcs">{`${b.weight ?? '—'} kg · ${b.pieces ?? '—'}`}</td>
                                             <td className="p-3" data-label="Status">{statusPill(b)}<span className="block text-[9px] text-gray-400 mt-1 font-bold">{STAGES[b.current_stage] || ''}</span></td>
-                                            <td className="p-3 text-right text-gray-400 whitespace-nowrap" data-label="Booked">{new Date(b.booked_at).toLocaleDateString()}</td>
+                                            <td className="p-3 text-right text-gray-400 whitespace-nowrap" data-label={showDelivered ? 'Delivered' : 'Booked'}>{new Date(showDelivered && b.delivered_on ? b.delivered_on : b.booked_at).toLocaleDateString()}</td>
                                             <td className="cell-menu p-3 relative" data-menu-root="" onClick={e => e.stopPropagation()}>
                                                 <button type="button" onClick={e => rowMenu(e.currentTarget, b.awb)} aria-label={`Actions for ${b.awb}`} className="icon-btn"><Icon name="more" cls="w-5 h-5" /></button>
                                             </td>
                                         </tr>
-                                    )) : <EmptyRow cols={8} icon="box" title="No shipments here yet" hint="Book one at the counter, scan an Al-Farha Online order above, or upload a list (CSV)." action={{ label: 'Book a shipment', page: 'booking.html' }} />}
+                                    )) : searching || showDelivered ? <tr><td colSpan={8} className="cell-empty p-8 text-center text-gray-400">{emptyText}</td></tr>
+                                    : <EmptyRow cols={8} icon="box" title="No active shipments" hint="Book one at the counter, scan an Al-Farha Online order above, or upload a list (CSV)." action={{ label: 'Book a shipment', page: 'booking.html' }} />}
                             </tbody>
                         </table>
                     </div>

@@ -170,3 +170,45 @@ test('origin branch: may update the status of a shipment it booked', async () =>
     assert.notEqual(r.code, 403, JSON.stringify(r.body));
     assert.ok(calls.some(c => c.url.includes('rpc/set_status')));
 });
+
+test('list view=active: only shipments not delivered and not cancelled, own branch', async () => {
+    const calls = fake({ role: 'staff', branch: 'MCT', full_name: 'Ali' }, { '/rest/v1/bookings?': () => [{ awb: 'A1' }] });
+    const r = res();
+    await bookings(req('GET', { query: { view: 'active', branch: 'SLL' } }), r);
+    assert.deepEqual(r.body.bookings, [{ awb: 'A1' }]);
+    const u = calls.find(c => c.url.includes('/rest/v1/bookings?')).url;
+    assert.match(u, /or\(branch_code\.eq\.MCT,booked_branch\.eq\.MCT\)/);          // staff: own branch, not the one asked for
+    assert.match(u, /or\(current_stage\.lt\.8,current_stage\.is\.null\)/);
+    assert.match(u, /current_status_code\.neq\.CANCELLED/);
+});
+
+test('list view=delivered: delivered in the last 30 days, by delivered_at or the Delivered event', async () => {
+    const day = 864e5, ago = n => new Date(Date.now() - n * day).toISOString();
+    const calls = fake({ role: 'super_admin', branch: 'HO', full_name: 'Boss' }, {
+        '/rest/v1/statuses?': () => [{ code: 'DELIVERED' }, { code: 'REVIEWED' }],
+        '/rest/v1/bookings?': () => [
+            { id: 1, awb: 'POD5', delivered_at: ago(5) },     // proof of delivery 5 days ago
+            { id: 2, awb: 'EV10', delivered_at: null },       // only marked Delivered, 10 days ago
+            { id: 3, awb: 'OLD40', delivered_at: ago(40) },   // 40 days ago: gone
+            { id: 4, awb: 'NOEV', delivered_at: null }        // no recent event: gone
+        ],
+        '/rest/v1/tracking_events?': () => [{ booking_id: 2, event_at: ago(10) }]
+    });
+    const r = res();
+    await bookings(req('GET', { query: { view: 'delivered' } }), r);
+    assert.deepEqual(r.body.bookings.map(b => b.awb), ['POD5', 'EV10']);
+    assert.ok(r.body.bookings.every(b => b.delivered_on && b.id === undefined && b.delivered_at === undefined));
+    const u = calls.find(c => c.url.includes('/rest/v1/bookings?')).url;
+    assert.match(u, /current_stage=gte\.8/);
+    assert.match(u, /current_status_code=neq\.CANCELLED/);
+    assert.match(calls.find(c => c.url.includes('/rest/v1/tracking_events?')).url, /status_code=in\.\(DELIVERED,REVIEWED\)&event_at=gte\./);
+});
+
+test('list with a search and no view: looks through every shipment (old delivered ones too)', async () => {
+    const calls = fake({ role: 'super_admin', branch: 'HO', full_name: 'Boss' }, { '/rest/v1/bookings?': () => [{ awb: 'OLD' }] });
+    const r = res();
+    await bookings(req('GET', { query: { q: 'OLD' } }), r);
+    const u = calls.find(c => c.url.includes('/rest/v1/bookings?')).url;
+    assert.doesNotMatch(u, /current_stage[.=](lt|gte|is)|CANCELLED/);
+    assert.deepEqual(r.body.bookings, [{ awb: 'OLD' }]);
+});

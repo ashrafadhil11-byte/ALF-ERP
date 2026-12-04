@@ -1,5 +1,7 @@
 // File: api/bookings.js — shipments: list, detail, preview, create, edit, delete.
-//   GET    ?q=&status=&branch=&limit=     list (own branch unless admin)
+//   GET    ?q=&status=&branch=&limit=&view=  list (own branch unless admin)
+//                                         view=active: not delivered, not cancelled
+//                                         view=delivered: delivered in the last 30 days (with delivered_on)
 //   GET    ?awb=XXX                       one booking + tracking timeline
 //   POST   { action:'preview', order_no, branch? }            fetch from Al-Farha Online, NOT saved — for review
 //   POST   { action:'create', awb, fields, branch?, source?, external_ref?, raw? }   save one shipment
@@ -19,6 +21,7 @@ const MAX_IMPORT = 10;   // Al-Farha calls per request (time limit)
 const MAX_CSV = 100;     // rows per CSV request
 const CAN_DELETE = ['super_admin', 'head_office', 'branch_manager'];
 const enc = encodeURIComponent;
+const DELIVERED_DAYS = 30;   // the Delivered list keeps a shipment this long after delivery
 
 class UserError extends Error {
     constructor(message, status = 400) { super(message); this.status = status; }
@@ -30,6 +33,29 @@ export default async function handler(req, res) {
     const rest = `${process.env.SUPABASE_URL}/rest/v1`;
     const isAdmin = ADMIN_ROLES.includes(session.role);
     const userName = session.employee?.full_name || session.user.email;
+
+    // Delivered in the last DELIVERED_DAYS days. The delivery day is delivered_at (set by the proof of delivery)
+    // or, when a shipment was only marked Delivered, the time of its newest delivered-stage tracking event.
+    const recentlyDelivered = async (filters, cols, limit) => {
+        const since = new Date(Date.now() - DELIVERED_DAYS * 864e5).toISOString();
+        const [codes, done] = await Promise.all([
+            fetch(`${rest}/statuses?stage=gte.8&is_exception=is.false&select=code`, { headers: serviceHeaders() }).then(r => (r.ok ? r.json() : [])),
+            fetch(`${rest}/bookings?${filters.join('&')}&select=id,delivered_at,${cols}&order=booked_at.desc&limit=1000`, { headers: serviceHeaders() }).then(r => (r.ok ? r.json() : []))
+        ]);
+        if (!done.length) return [];
+        const latest = new Map();
+        if (codes.length) {
+            const ev = await fetch(`${rest}/tracking_events?status_code=in.(${codes.map(c => enc(c.code)).join(',')})&event_at=gte.${enc(since)}&select=booking_id,event_at&order=event_at.desc&limit=5000`, { headers: serviceHeaders() })
+                .then(r => (r.ok ? r.json() : []));
+            for (const e of ev) if (!latest.has(e.booking_id)) latest.set(e.booking_id, e.event_at);
+        }
+        const out = [];
+        for (const { id, delivered_at, ...b } of done) {
+            const ms = Math.max(...[delivered_at, latest.get(id)].filter(Boolean).map(t => Date.parse(t)));
+            if (ms >= Date.parse(since)) out.push({ ...b, delivered_on: new Date(ms).toISOString() });
+        }
+        return out.sort((a, b) => (a.delivered_on < b.delivered_on ? 1 : -1)).slice(0, limit);
+    };
 
     const findBooking = async (awb) => {
         const a = cleanOrderNo(awb);
@@ -131,10 +157,22 @@ export default async function handler(req, res) {
                     ors.push(`awb.ilike.*${enc(term)}*,consignee.ilike.*${enc(term)}*,shipper.ilike.*${enc(term)}*,dest_country.ilike.*${enc(term)}*${phone}`);
                 }
             }
+            // view=active     not delivered and not cancelled
+            // view=delivered  delivered in the last DELIVERED_DAYS days (search / status filter: leave view out)
+            const view = q.view === 'active' || q.view === 'delivered' ? q.view : '';
+            if (view === 'active') {
+                ors.push('current_stage.lt.8,current_stage.is.null');
+                ors.push('current_status_code.is.null,current_status_code.neq.CANCELLED');
+            } else if (view === 'delivered') {
+                filters.push('current_stage=gte.8', 'current_status_code=neq.CANCELLED');
+            }
             if (ors.length === 1) filters.push(`or=(${ors[0]})`);
             else if (ors.length) filters.push(`and=(${ors.map(o => `or(${o})`).join(',')})`);
             const limit = Math.min(200, parseInt(q.limit, 10) || 50);
             const cols = 'awb,branch_code,booked_branch,booked_at,shipper,shipper_phone,consignee,dest_city,dest_country,package_type,weight,pieces,current_status,current_status_code,current_stage,intake_mode,source';
+            if (view === 'delivered') {
+                return res.status(200).json({ bookings: await recentlyDelivered(filters, cols, limit) });
+            }
             const r = await fetch(`${rest}/bookings?${filters.join('&')}&select=${cols}&order=booked_at.desc&limit=${limit}`, { headers: serviceHeaders() });
             return res.status(200).json({ bookings: r.ok ? await r.json() : [] });
         }

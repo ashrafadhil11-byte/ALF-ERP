@@ -552,7 +552,13 @@ http.createServer((req, res) => {
     if (j.action==='create') return send({ result:'imported', awb: j.auto_ref ? '311000001' : j.awb, got: j });
     if (j.action==='create_many') return send({ results: j.rows.map(r=>({awb:r.awb,result:'imported'})) });
     send({ results: j.order_nos.map((o,i)=> o.startsWith('BAD') ? {order_no:o,result:'error',error:'Order not found (HTTP 404).'} : {order_no:o,awb:o,result: i%2?'refreshed':'imported',consignee:'Fathima S.',dest_country:'India',weight:12.5,pieces:3}) }); }); return; }
-  if (u.pathname === '/api/bookings') return send({ bookings: dash('super_admin').latest.map((x,i)=>({...x, shipper:'Abdul Rahman', weight: 10+i, pieces: 1+i%3, current_stage: x.current_status_code==='DELIVERED'?8:1, intake_mode: i==1?'pickup':'drop_off'})) });
+  if (u.pathname === '/api/bookings') {
+    const all = dash('super_admin').latest.map((x,i)=>({...x, shipper:'Abdul Rahman', weight: 10+i, pieces: 1+i%3, current_stage: x.current_status_code==='DELIVERED'?8:1, intake_mode: i==1?'pickup':'drop_off'}));
+    const view = u.searchParams.get('view'), done = b => b.current_stage >= 8 || b.current_status_code === 'CANCELLED';
+    if (view === 'active') return send({ bookings: all.filter(b => !done(b)) });
+    if (view === 'delivered') return send({ bookings: all.filter(b => b.current_stage >= 8 && b.current_status_code !== 'CANCELLED').map(b => ({ ...b, delivered_on: new Date(Date.now() - 2 * 864e5).toISOString() })) });
+    return send({ bookings: all });
+  }
   if (u.pathname === '/api/branches') return send(req.method==='GET' ? { branches: [{id:'b1',branch_code:'ALFSLL',branch_name:'Al-Farha Cargo Salalah',booking_code:'1',country:'Oman',location:'Salalah',state:'Dhofar',postal_code:'211',address:'Al Saada St, Salalah, Dhofar, 211, Oman',phone_number:'+968 23290000',manager_name:'Fathima Salim',manager_id:'2',status:'Optimal',currency:'OMR',tax_name:'VAT',tax_rate:5,is_hub:true},{id:'b2',branch_code:'ALFSNY',branch_name:'Al-Farha Cargo Sannayya',booking_code:'2',country:'Oman',location:'Salalah',state:'Dhofar',phone_number:'+968 23291111',manager_name:'Unassigned',status:'Optimal',currency:'OMR',tax_name:'VAT',tax_rate:5,is_hub:false},{id:'b3',branch_code:'ALFKNR',branch_name:'Al-Farha Kannur',booking_code:'3',country:'India',location:'Kannur',state:'Kerala',phone_number:'+91 9876543210',manager_name:'Rashid Ali',status:'Dismissed',currency:'INR',tax_name:'GST',tax_rate:18,is_hub:false}], managers: [{id:'2',full_name:'Fathima Salim'},{id:'3',full_name:'Rashid Ali'}] } : { success: true });
   if (u.pathname === '/api/profile') return send({ profile: { full_name: 'Test User', role } });
   const f = path.join(ROOT, decodeURIComponent(u.pathname));
