@@ -199,14 +199,15 @@ export default async function handler(req, res) {
             if (view === 'money') {
                 const b = writeBranch(q.branch);
                 const mo = await mainOffice();
-                const [money, transfers, requests, offices, categories, moBanks, whCode] = await Promise.all([
+                const [money, transfers, requests, offices, categories, moBanks, whCode, brSet] = await Promise.all([
                     rpc('money_balances', { p_branch: b }),
                     get(`cash_transfers?or=(from_branch.eq.${enc(b)},to_branch.eq.${enc(b)})&select=*&order=sent_at.desc&limit=100`),
                     get(`payment_requests?branch_code=eq.${enc(b)}&select=*,accounts(name)&order=requested_at.desc&limit=100`),
                     rpc('interoffice_balances', {}),
                     get('accounts?type=eq.expense&active=is.true&select=code,name&order=code'),
                     mo ? get(`money_accounts?branch_code=eq.${enc(mo.branch_code)}&active=is.true&select=account_code,name,bank_name`) : [],
-                    rpc('branch_warehouse', { p_branch: b }).catch(() => null)
+                    rpc('branch_warehouse', { p_branch: b }).catch(() => null),
+                    get(`branches?branch_code=eq.${enc(b)}&select=money_moves`)
                 ]);
                 // what the branch owes the central warehouse (paid by sending cash to Main Office packing materials cash)
                 let warehouse = null;
@@ -218,6 +219,8 @@ export default async function handler(req, res) {
                 }
                 return res.status(200).json({
                     branch: b, main_office: mo, money, transfers, requests, categories, warehouse,
+                    // the branch may move money between its own accounts (Branch Network setting)
+                    money_moves: !!brSet[0]?.money_moves,
                     office: offices.find(o => o.branch_code === b) || null,
                     // this branch keeps packing materials cash in its own drawer (Branches setting)
                     materials_drawer: money.some(m => m.account_code === '1001'),   // money_balances lists 1001 only then
@@ -267,14 +270,15 @@ export default async function handler(req, res) {
                 });
             }
             if (view === 'parties') {
-                const [parties, pur, cb] = await Promise.all([
+                const [parties, pur, cb, openings] = await Promise.all([
                     get('suppliers?select=*&order=name'),
                     get(`purchases?status=in.(unpaid,partial)${bf(branch)}&select=supplier_id,currency,balance`),
-                    get(`cost_bills?status=in.(unpaid,partial)${bf(branch)}&select=supplier_id,currency,balance`)
+                    get(`cost_bills?status=in.(unpaid,partial)${bf(branch)}&select=supplier_id,currency,balance`),
+                    full ? get('cost_bills?cost_type=eq.opening&status=neq.void&select=id,bill_no,supplier_id,branch_code,currency,amount,paid,bill_date,description&order=bill_date') : []
                 ]);
                 const owed = {};
                 [...pur, ...cb].forEach(o => { if (!o.supplier_id) return; const k = `${o.supplier_id}|${o.currency}`; owed[k] = (owed[k] || 0) + +o.balance; });
-                return res.status(200).json({ parties: parties.map(x => ({ ...x, owed: Object.entries(owed).filter(([k]) => k.startsWith(x.id + '|')).map(([k, v]) => ({ currency: k.split('|')[1], balance: Math.round(v * 1000) / 1000 })) })) });
+                return res.status(200).json({ can_set_opening: full, parties: parties.map(x => ({ ...x, openings: openings.filter(o => o.supplier_id === x.id), owed: Object.entries(owed).filter(([k]) => k.startsWith(x.id + '|')).map(([k, v]) => ({ currency: k.split('|')[1], balance: Math.round(v * 1000) / 1000 })) })) });
             }
             if (view === 'costs') {
                 const [bills, cons, parties] = await Promise.all([
@@ -410,6 +414,14 @@ export default async function handler(req, res) {
                 if (!moCode) throw new UserError('There is no Main Office yet.');
                 return res.status(200).json({ success: true, ...(await rpc('cash_send_split', {
                     p_branch: br.branch_code, p_cargo: num(b.cargo) || 0, p_materials: num(b.materials) || 0,
+                    p_reference: b.reference || null, p_notes: b.notes || null, p_date: b.date || null, p_user_name: userName
+                })) });
+            }
+            case 'cash_move': {
+                // inside the branch: deposit, withdraw, bank to bank (only when switched on for the branch)
+                const br = await branchRow(writeBranch(b.branch));
+                return res.status(200).json({ success: true, ...(await rpc('branch_money_move', {
+                    p_branch: br.branch_code, p_from_account: String(b.from_account || ''), p_to_account: String(b.to_account || ''), p_amount: num(b.amount),
                     p_reference: b.reference || null, p_notes: b.notes || null, p_date: b.date || null, p_user_name: userName
                 })) });
             }
@@ -652,6 +664,15 @@ export default async function handler(req, res) {
             case 'internal_settle': {
                 need(FULL);
                 const out = await rpc('internal_settle', { p_warehouse: String(b.warehouse || '').toUpperCase(), p_branch: String(b.branch_code || '').toUpperCase(), p_amount: num(b.amount), p_method: PAY_MAP[b.method] || b.method, p_reference: b.reference || null, p_user_name: userName });
+                return res.status(200).json({ success: true, ...out });
+            }
+            case 'supplier_opening': {
+                // what a branch already owed an agent / supplier before the ERP (0 removes it while nothing is paid)
+                need(FULL);
+                const amount = num(b.amount);
+                if (amount === null || amount < 0) throw new UserError('Enter what we owe them (0 or more).');
+                const out = await rpc('supplier_opening_set', { p_supplier: Number(b.supplier_id) || null, p_branch: String(b.branch || '').toUpperCase(), p_currency: b.currency || null,
+                    p_amount: amount, p_date: b.date || null, p_notes: str(b.notes, 200) || null, p_user_name: userName });
                 return res.status(200).json({ success: true, ...out });
             }
             case 'internal_owed_set': {

@@ -540,3 +540,63 @@ test('money view: what the branch owes the warehouse, less what is on the way', 
     assert.deepEqual(r.body.warehouse, { code: 'AFWRSL', owed: 129.3, on_the_way: 29.3, left: 100 });
     assert.equal(r.body.materials_drawer, false);
 });
+
+test('cash_move: branch moves between its own accounts through branch_money_move (own branch only)', async () => {
+    let sent;
+    fake(MGR, { 'rpc/branch_money_move': (u, o, b) => { sent = b; return { transfer_no: 'TRF-ALFSLL-3', status: 'received' }; },
+        'branches?': (u) => /main_office/.test(u) ? [{ branch_code: 'ALFHO' }] : [{ branch_code: 'ALFSLL', currency: 'OMR' }] });
+    const r = res();
+    await accounts(req('POST', { body: { action: 'cash_move', branch: 'ALFKNR', from_account: '1000', to_account: '1020', amount: '10', reference: 'slip 1' } }), r);
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+    assert.deepEqual([sent.p_branch, sent.p_from_account, sent.p_to_account, sent.p_amount, sent.p_reference], ['ALFSLL', '1000', '1020', 10, 'slip 1']);
+});
+
+test('cash_move: refused by the database when not switched on', async () => {
+    fake(MGR, { 'rpc/branch_money_move': () => ({ __fail: { message: 'Moving money between its own accounts is not switched on for ALFSLL.' } }),
+        'branches?': (u) => /main_office/.test(u) ? [{ branch_code: 'ALFHO' }] : [{ branch_code: 'ALFSLL', currency: 'OMR' }] });
+    const r = res();
+    await accounts(req('POST', { body: { action: 'cash_move', from_account: '1000', to_account: '1020', amount: '10' } }), r);
+    assert.equal(r.code, 400);
+    assert.match(r.body.error || r.body.message || JSON.stringify(r.body), /not switched on/);
+});
+
+test('money view: money_moves comes from the branch setting', async () => {
+    fake(MGR, {
+        'branches?branch_code=eq.ALFSLL&select=money_moves': () => [{ money_moves: true }],
+        'branches?': (u) => /main_office/.test(u) ? [{ branch_code: 'ALFHO' }] : [],
+        'rpc/money_balances': () => [{ account_code: '1000', balance: 5, currency: 'OMR' }]
+    });
+    const r = res();
+    await accounts(req('GET', { query: { view: 'money' } }), r);
+    assert.equal(r.body.money_moves, true);
+});
+
+test('supplier_opening: admins only, passed to supplier_opening_set', async () => {
+    let sent;
+    fake(MGR, {});
+    let r = res();
+    await accounts(req('POST', { body: { action: 'supplier_opening', supplier_id: 3, branch: 'ALFSLL', amount: '50' } }), r);
+    assert.equal(r.code, 403);
+    fake(ADMIN, { 'rpc/supplier_opening_set': (u, o, b) => { sent = b; return { id: 9, bill_no: 'CST-ALFSNY-000001', amount: 50, currency: 'OMR', was: 0 }; } });
+    r = res();
+    await accounts(req('POST', { body: { action: 'supplier_opening', supplier_id: '3', branch: 'alfsny', amount: '50', date: '2026-11-30', notes: 'Before the ERP' } }), r);
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+    assert.deepEqual([sent.p_supplier, sent.p_branch, sent.p_amount, sent.p_date, sent.p_notes], [3, 'ALFSNY', 50, '2026-11-30', 'Before the ERP']);
+    r = res();
+    await accounts(req('POST', { body: { action: 'supplier_opening', supplier_id: 3, branch: 'ALFSNY', amount: '-5' } }), r);
+    assert.equal(r.code, 400);
+});
+
+test('parties view: admins get each party\'s opening balances', async () => {
+    fake(ADMIN, {
+        'suppliers?select=*': () => [{ id: 3, name: 'Agent X', kind: 'agent' }, { id: 4, name: 'Agent Y', kind: 'agent' }],
+        'cost_bills?cost_type=eq.opening': () => [{ id: 9, supplier_id: 3, branch_code: 'ALFSNY', currency: 'OMR', amount: 60, paid: 5 }],
+        'cost_bills?status=in': () => [{ supplier_id: 3, currency: 'OMR', balance: 55 }]
+    });
+    const r = res();
+    await accounts(req('GET', { query: { view: 'parties' } }), r);
+    assert.equal(r.body.can_set_opening, true);
+    assert.equal(r.body.parties[0].openings.length, 1);
+    assert.equal(r.body.parties[1].openings.length, 0);
+    assert.equal(r.body.parties[0].owed[0].balance, 55);
+});

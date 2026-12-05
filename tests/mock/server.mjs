@@ -313,7 +313,7 @@ http.createServer((req, res) => {
   }
   if (u.pathname === '/api/accounts' && req.method === 'GET' && ['parties','costs','profit','inventory','requests','internal'].includes(u.searchParams.get('view'))) {
     const v = u.searchParams.get('view');
-    if (v === 'parties') return send({ parties: [{ id: 1, name: 'Maersk Agent', kind: 'agent', contact_person: 'Ravi', phone: '+968 2400 1111', email: 'ops@agent.example', payment_terms_days: 30, services: ['sea', 'customs'], active: true, owed: [{ currency: 'OMR', balance: 40 }] }, { id: 2, name: 'Gulf Packaging', kind: 'supplier', phone: '+968 2400 0000', payment_terms_days: 0, services: ['materials'], active: true, owed: [] }] });
+    if (v === 'parties') return send({ can_set_opening: role === 'super_admin' || role === 'head_office', parties: [{ id: 1, name: 'Maersk Agent', kind: 'agent', contact_person: 'Ravi', phone: '+968 2400 1111', email: 'ops@agent.example', payment_terms_days: 30, services: ['sea', 'customs'], active: true, owed: [{ currency: 'OMR', balance: 40 }], openings: [{ id: 7, bill_no: 'CST-ALFSNY-000001', branch_code: 'ALFSNY', currency: 'OMR', amount: 25, paid: 0, bill_date: '2026-11-30' }] }, { id: 2, name: 'Gulf Packaging', kind: 'supplier', phone: '+968 2400 0000', payment_terms_days: 0, services: ['materials'], active: true, owed: [] }] });
     if (v === 'costs') return send({ bills: [{ id: 1, bill_no: 'CST-ALFSLL-000001', bill_date: '2026-11-16', consolidations: { mawb: 'MSKU1234567', kind: 'container' }, cost_type: 'freight', description: 'Ocean freight', suppliers: { name: 'Maersk Agent' }, currency: 'OMR', amount: 100, balance: 40, status: 'partial', bill_ref: 'INV-77' }, { id: 3, bill_no: 'CST-ALFSLL-000003', bill_date: '2026-11-15', bookings: { awb: 'AFC-849232' }, cost_type: 'trucking', currency: 'OMR', amount: 5, balance: 0, status: 'paid' }], consolidations: [{ id: 7, mawb: 'MSKU1234567', kind: 'container' }, { id: 1, mawb: '176-12345675', kind: 'mawb' }], parties: [{ id: 1, name: 'Maersk Agent', kind: 'agent' }] });
     if (v === 'profit') return send({ rows: [{ awb: 'AFC-849232', branch_code: 'ALFSLL', booked_at: new Date().toISOString(), consignee: 'Anil Kumar', dest_country: 'India', currency: 'OMR', revenue: 150, direct_cost: 5, allocated_cost: 84, profit: 61 }, { awb: 'AFC-849231', branch_code: 'ALFSLL', booked_at: new Date().toISOString(), consignee: 'Fathima S.', dest_country: 'India', currency: 'OMR', revenue: 30, direct_cost: 0, allocated_cost: 36, profit: -6 }] });
     if (v === 'inventory') return send({ branches: [{ branch_code: 'CWH', branch_name: 'Central Warehouse', currency: 'OMR', branch_type: 'warehouse' }, { branch_code: 'ALFSNY', branch_name: 'Sannayya', currency: 'OMR', branch_type: 'branch' }],
@@ -455,6 +455,7 @@ http.createServer((req, res) => {
     const b = u.searchParams.get('branch') || 'ALFSNY', T = (h) => new Date(Date.now() - h * 36e5).toISOString();
     return send({ branch: b, main_office: { branch_code: 'ALFHO', branch_name: 'Al-Farha Main Office', currency: 'OMR' },
       materials_drawer: b === 'ALFSLL',
+      money_moves: b === 'ALFSNY',
       warehouse: b === 'ALFSNY' ? { code: 'AFWRSL', owed: 129.3, on_the_way: 0, left: 129.3 } : null,
       money: [{ account_code: '1000', name: 'Cash', kind: 'cash', currency: 'OMR', balance: 214.25 }, ...(b === 'ALFSLL' ? [{ account_code: '1001', name: 'Cash — packing materials', kind: 'cash', currency: 'OMR', balance: 16.75 }, { account_code: '1023', name: 'Bank Dhofar — Salalah', kind: 'bank', currency: 'OMR', balance: 640 }] : [])],
       office: { branch_code: b, owes: 35.5, in_transit: 85, currency: 'OMR' },
@@ -472,6 +473,8 @@ http.createServer((req, res) => {
       if (j.action==='invoice') return send({ success:true, id:101, invoice_no:'INV-ALFSLL-000101', total:3, payment: j.pay_method==='credit'?null:{ receipt_no:'RCT-ALFSLL-000090' } });
       if (j.action==='payment') return send({ success:true, receipt_no:'RCT-ALFSLL-000091', amount:+j.amount, currency:'OMR' });
       if (j.action==='expense') return send({ success:true, expense_no:'EXP-ALFSLL-000012' });
+      if (j.action==='cash_move') return send({ success:true, transfer_no:'TRF-'+(j.branch||'ALFSNY')+'-000017', status:'received' });
+      if (j.action==='supplier_opening') return send({ success:true, id:8, bill_no:'CST-'+j.branch+'-000002', amount:+j.amount, currency:'OMR', was:25 });
       if (j.action==='internal_owed_set') return send({ success:true, id:2, was:2.5, owed:+j.owed, difference:+j.owed-2.5 });
       if (j.action==='cash_send') return send({ success:true, transfer_no:'TRF-'+(j.branch||'ALFSNY')+'-000016', status: j.to_account==='1000' ? 'sent' : 'received' });
       if (j.action==='pay_request') return send({ success:true, request_no:'PRQ-'+(j.branch||'ALFSNY')+'-000003' });

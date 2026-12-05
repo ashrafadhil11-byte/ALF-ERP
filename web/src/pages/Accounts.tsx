@@ -730,6 +730,23 @@ function AccountsPage({ only }: { only?: string }) {
                 toast(true, `${r.bill_no} saved.`); cache.current.costs = null;
             });
     };
+    // what a branch already owed an agent / supplier before the ERP: a bill booked against owner's equity, paid like any bill
+    const setOpening = (p: any) => {
+        const list = (p.openings || []) as any[];
+        const brs = ctxRef.current.branches as any[];
+        const first = list[0] || {};
+        form(`Opening balance · ${p.name}`, 'What a branch already owed them before the ERP. It is added to what we owe them and paid like any bill. It can be changed until something is paid on it; enter 0 to remove it.',
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" data-opening>
+                {list.length > 0 && <div className="sm:col-span-2 text-xs bg-[#F8F8FA] rounded-2xl p-3">{list.map((o: any) => <div key={o.id} className="flex justify-between gap-3 py-0.5"><span><b>{o.branch_code}</b>{` · ${o.bill_no} · ${day(o.bill_date)}`}</span><span className="money font-extrabold">{`${money(o.currency, o.amount)}${+o.paid ? ` · paid ${fmt(o.currency, o.paid)}` : ''}`}</span></div>)}</div>}
+                {field('obBranch', req('Branch that owes it'), <select id="obBranch" className="field" defaultValue={first.branch_code || curBranch() || brs[0]?.branch_code}>{brs.map((b: any) => <option key={b.branch_code} value={b.branch_code}>{`${b.branch_name} · ${b.currency || ''}`}</option>)}</select>)}
+                {field('obAmt', req('We owe them'), <input id="obAmt" type="number" min="0" step="0.001" className="field" defaultValue={first.amount ?? ''} required />)}
+                {field('obDate', 'As of', <input id="obDate" type="date" className="field" defaultValue={first.bill_date || iso(new Date())} max={iso(new Date())} />)}
+                {field('obNotes', 'Note', <input id="obNotes" className="field" placeholder="e.g. invoices before the ERP" />)}</div>,
+            async () => {
+                const r = await post({ action: 'supplier_opening', supplier_id: p.id, branch: val('obBranch'), amount: val('obAmt'), date: val('obDate'), notes: val('obNotes') });
+                toast(true, +r.amount ? `${r.bill_no}: opening balance ${money(r.currency, r.amount)}.` : 'Opening balance removed.');
+            }, 'Save');
+    };
     const payCost = (id: any, no: string, balance: any, cur: string) => {
         form(`Pay · ${no}`, `Owed ${money(cur, balance)}`,
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">{field('pcAmt', 'Amount', <input id="pcAmt" type="number" min="0" step="0.001" className="field" defaultValue={balance} required />)}
@@ -830,6 +847,25 @@ function AccountsPage({ only }: { only?: string }) {
                 const r = await post({ action: 'cash_send', branch: curBranch(), from_account: val('pwFrom'), for_warehouse: w.code, amount: val('pwAmt'), date: val('pwDate'), reference: val('pwRef'), notes: val('pwNotes') });
                 toast(true, `${r.transfer_no} sent to Main Office packing materials cash for ${w.code} — waiting for Main Office to confirm.`);
             }, 'Send');
+    };
+    // inside the branch (only when switched on in Branch Network): deposit, withdraw, bank to bank — booked at once,
+    // never an expense
+    const moveMoney = (d: any) => {
+        const accts = [...d.money.map((m: any) => ({ code: m.account_code, name: m.account_code === '1000' ? 'Cash drawer' : m.account_code === '1001' ? 'Packing materials cash' : m.name, bal: m.balance, cur: m.currency }))];
+        if (!accts.some(a => a.code !== '1000' && a.code !== '1001')) accts.push({ code: '1020', name: 'Bank (general)', bal: 0, cur: accts[0]?.cur });
+        form('Move money', `Between ${curBranch()}’s own cash and bank: deposit, withdraw or bank to bank. It is booked at once and is not an expense.`,
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" data-move-money>
+                {field('mmFrom', req('From'), <select id="mmFrom" className="field" defaultValue="1000">{accts.map(a => <option key={a.code} value={a.code}>{`${a.name} — ${money(a.cur, a.bal)}`}</option>)}</select>)}
+                {field('mmTo', req('To'), <select id="mmTo" className="field" defaultValue={accts.find(a => a.code !== '1000')?.code}>{accts.map(a => <option key={a.code} value={a.code}>{a.name}</option>)}</select>)}
+                {field('mmAmt', req('Amount'), <input id="mmAmt" type="number" min="0" step="0.001" className="field" required />)}
+                {field('mmDate', 'Date', <input id="mmDate" type="date" className="field" defaultValue={iso(new Date())} max={iso(new Date())} />)}
+                {field('mmRef', 'Reference', <input id="mmRef" className="field" placeholder="Deposit slip / cheque no." />)}
+                {field('mmNotes', 'Notes', <input id="mmNotes" className="field" />)}</div>,
+            async () => {
+                if (val('mmFrom') === val('mmTo')) { toast(false, 'From and to are the same account.'); return false; }
+                const r = await post({ action: 'cash_move', branch: curBranch(), from_account: val('mmFrom'), to_account: val('mmTo'), amount: val('mmAmt'), date: val('mmDate'), reference: val('mmRef'), notes: val('mmNotes') });
+                toast(true, `${r.transfer_no} done.`);
+            }, 'Move');
     };
     const askPay = (d: any) => form('Ask Main Office to pay', 'Main Office approves and pays it; it is then booked as your branch expense.',
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -941,7 +977,7 @@ function AccountsPage({ only }: { only?: string }) {
             const incoming = d.transfers.filter((t: any) => t.to_branch === me && t.status === 'sent');
             const SP: Record<string, string> = { requested: 'pill-amber', paid: 'pill-green', rejected: 'pill-coral', cancelled: 'pill-gray', sent: 'pill-amber', received: 'pill-green' };
             return <>{toolbar(<p className="text-xs text-gray-500">{'Cash and bank of '}<b>{me}</b>{'. Money sent to Main Office is a transfer, never an expense.'}</p>,
-                <>{addBtn('Send cash to Main Office', () => sendCash(d), 'btn btn-coral', 'cash')}{d.warehouse && +d.warehouse.left > 0 && addBtn('Pay the warehouse', () => payWarehouse(d), 'btn btn-dark')}{addBtn('Ask Main Office to pay', () => askPay(d), 'btn btn-light')}</>)}
+                <>{addBtn('Send cash to Main Office', () => sendCash(d), 'btn btn-coral', 'cash')}{d.warehouse && +d.warehouse.left > 0 && addBtn('Pay the warehouse', () => payWarehouse(d), 'btn btn-dark')}{d.money_moves && addBtn('Move money', () => moveMoney(d), 'btn btn-light')}{addBtn('Ask Main Office to pay', () => askPay(d), 'btn btn-light')}</>)}
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
                     {d.money.map((m: any) => <div key={m.account_code} className="bg-[#F8F8FA] rounded-[1.5rem] p-4"><p className="sd-label">{m.account_code === '1000' ? (d.materials_drawer ? 'Cargo cash' : 'Cash drawer') : m.account_code === '1001' ? 'Packing materials cash' : m.name}</p><p className="text-xl font-extrabold money">{money(m.currency, m.balance)}</p></div>)}
                     {d.warehouse && (+d.warehouse.owed > 0 || +d.warehouse.on_the_way > 0) && <div className="bg-[#F8F8FA] rounded-[1.5rem] p-4" data-wh-owed><p className="sd-label">{`Owed to warehouse`}</p><p className={`text-xl font-extrabold money ${+d.warehouse.owed > 0 ? 'text-[#D55C48]' : 'text-emerald-600'}`}>{money(o.currency, d.warehouse.owed)}</p><p className="text-[10px] text-gray-400 mt-0.5">{+d.warehouse.on_the_way ? `${money(o.currency, d.warehouse.on_the_way)} on the way` : `packing materials from ${d.warehouse.code}`}</p></div>}
@@ -955,7 +991,7 @@ function AccountsPage({ only }: { only?: string }) {
                 <div className="mb-6">{table([['Transfer'], ['Date'], ['From → to'], ['Amount', 'right'], ['Status'], ['']], d.transfers.map((t: any) => (
                     <tr key={t.id}><td className="p-3 pl-4 font-extrabold font-mono" data-label="Transfer">{t.transfer_no}{t.reference && <span className="block text-[10px] text-gray-400 font-sans">{`Ref ${t.reference}`}</span>}</td>
                         <td className="p-3" data-label="Date">{day(t.transfer_date)}</td>
-                        <td className="p-3" data-label="From → to">{`${t.from_branch === me ? moneyName(d, t.from_account) : 'Main Office'} → ${t.to_branch === me ? moneyName(d, t.to_account) : (d.destinations.find((x: any) => x.account_code === t.to_account) || {}).name || (t.to_account === '1001' ? 'Main Office Packing materials cash' : 'Main Office')}`}{t.for_warehouse && <span className="block text-[10px] text-gray-400">{`for the warehouse (${t.for_warehouse})`}</span>}</td>
+                        <td className="p-3" data-label="From → to">{`${t.from_branch === me ? moneyName(d, t.from_account) : 'Main Office'} → ${t.to_branch === me ? (t.to_account === '1020' ? 'Bank (general)' : moneyName(d, t.to_account)) : (d.destinations.find((x: any) => x.account_code === t.to_account) || {}).name || (t.to_account === '1001' ? 'Main Office Packing materials cash' : 'Main Office')}`}{t.for_warehouse && <span className="block text-[10px] text-gray-400">{`for the warehouse (${t.for_warehouse})`}</span>}</td>
                         <td className="p-3 text-right money font-extrabold" data-label="Amount">{money(t.currency, t.amount)}{t.received_amount != null && +t.received_amount !== +t.amount && <span className="block text-[10px] text-[#D55C48]">{`received ${fmt(t.currency, t.received_amount)}`}</span>}</td>
                         <td className="p-3" data-label="Status"><span className={`pill-tag ${SP[t.status]}`}>{t.status === 'sent' ? 'on the way' : t.status}</span></td>
                         <td className="p-3 pr-4 text-right" data-label="">{t.status === 'sent' && t.from_branch === me && <button type="button" className="btn btn-light btn-sm" onClick={() => cancelSend(t)}>Cancel</button>}</td></tr>)), 'No transfers yet.')}</div>
@@ -1071,14 +1107,15 @@ function AccountsPage({ only }: { only?: string }) {
             const KL: Record<string, string> = { supplier: 'Supplier', agent: 'Agent', both: 'Supplier & agent' };
             const kf = cache.current.partyKind || 'all';
             return <>{toolbar(opts([['all', 'All'], ['agent', 'Agents'], ['supplier', 'Suppliers']], 'data-pkind', kf, k => setCache('partyKind', k)), addBtn('Add supplier / agent', () => editSupplier()))}
-                {table([['Name'], ['Type'], ['Services'], ['Contact'], ['Terms'], ['We owe', 'right']], d.parties.filter((p: any) => kf === 'all' || p.kind === kf || p.kind === 'both').map((p: any) => (
+                {table([['Name'], ['Type'], ['Services'], ['Contact'], ['Terms'], ['We owe', 'right'], ...(d.can_set_opening ? [['']] as any : [])], d.parties.filter((p: any) => kf === 'all' || p.kind === kf || p.kind === 'both').map((p: any) => (
                     <tr key={p.id} className={`${p.active ? '' : 'opacity-50'} hover:bg-[#F8F8FA] cursor-pointer`} data-party={p.id} onClick={() => editSupplier(p.id)}>
                         <td className="p-3 pl-4" data-label="Name"><span className="font-extrabold">{p.name}</span>{p.contact_person && <span className="block text-[10px] text-gray-400">{p.contact_person}</span>}</td>
                         <td className="p-3" data-label="Type"><span className={`pill-tag ${p.kind === 'agent' ? 'pill-dark' : p.kind === 'both' ? 'pill-coral' : 'pill-gray'}`}>{KL[p.kind] || p.kind}</span></td>
                         <td className="p-3" data-label="Services">{(p.services || []).length ? p.services.map((s: string) => <span key={s} className="pill-tag pill-gray mr-1">{s}</span>) : '—'}</td>
                         <td className="p-3" data-label="Contact">{p.phone || ''}{p.email && <span className="block text-[10px] text-gray-400">{p.email}</span>}</td>
                         <td className="p-3" data-label="Terms">{p.payment_terms_days ? `${p.payment_terms_days} days` : 'Cash'}</td>
-                        <td className="p-3 pr-4 text-right" data-label="We owe">{p.owed.length ? p.owed.map((o: any, i: number) => <span key={i} className="block font-extrabold text-[#D55C48] money">{money(o.currency, o.balance)}</span>) : '—'}</td></tr>)), 'No suppliers or agents yet.')}</>;
+                        <td className="p-3 pr-4 text-right" data-label="We owe">{p.owed.length ? p.owed.map((o: any, i: number) => <span key={i} className="block font-extrabold text-[#D55C48] money">{money(o.currency, o.balance)}</span>) : '—'}{(p.openings || []).length > 0 && <span className="block text-[10px] text-gray-400">{`incl. opening ${p.openings.map((o: any) => `${o.branch_code} ${fmt(o.currency, +o.amount - +o.paid)}`).join(', ')}`}</span>}</td>
+                        {d.can_set_opening && <td className="p-3 pr-4 text-right" data-label=""><button type="button" className="btn btn-light btn-sm whitespace-nowrap" data-set-opening={p.id} onClick={e => { e.stopPropagation(); setOpening(p); }}>Opening balance</button></td>}</tr>)), 'No suppliers or agents yet.')}</>;
         },
         costs: d => {
             const sub = cache.current.costSub || 'bills';
@@ -1096,7 +1133,7 @@ function AccountsPage({ only }: { only?: string }) {
                             <td className={`p-3 pr-4 text-right money font-extrabold ${+r.profit < 0 ? 'text-[#D55C48]' : 'text-emerald-600'}`} data-label="Profit">{money(r.currency, r.profit)}</td></tr>)), 'No shipments with revenue or costs in this period.')}
                     <p className="text-[11px] text-gray-400 mt-3">Revenue = invoiced before tax. MAWB / container costs are split by chargeable weight (containers by CBM).</p></>;
             }
-            const TL: Record<string, string> = { freight: 'Freight', customs: 'Customs', trucking: 'Trucking', handling: 'Handling', other: 'Other' };
+            const TL: Record<string, string> = { freight: 'Freight', customs: 'Customs', trucking: 'Trucking', handling: 'Handling', other: 'Other', opening: 'Opening balance' };
             return <>{head}{toolbar(<p className="text-xs text-gray-500">Agent and supplier bills for a MAWB / container (split across its shipments) or for one shipment.</p>, addBtn('Add cost', newCost))}
                 {table([['No.'], ['Date'], ['For'], ['Cost'], ['Agent / supplier'], ['Amount', 'right'], ['Status'], ['']], d.bills.bills.map((b: any) => (
                     <tr key={b.id} className={b.status === 'void' ? 'opacity-50' : ''}>
