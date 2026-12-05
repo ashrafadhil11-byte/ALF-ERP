@@ -4,7 +4,7 @@
 // One shared form popup (#formModal) is filled by each action, like the old form(title, sub, body, save).
 // Data: /api/accounts?view=… and POST /api/accounts { action }
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Modal, useDismiss } from '../components/Modal';
 import { Empty, EmptyRow } from '../components/Empty';
@@ -404,17 +404,29 @@ function AccountsPage({ only }: { only?: string }) {
             ctxRef.current = c; setCtx(c);
             if (!TABS.some(([k, , f]) => k === tabRef.current && (!f || c.full))) { tabRef.current = 'overview'; setTabS('overview'); }
             show();
-            // + → Counter sale / New invoice / Add expense open here with ?do=…: the form opens straight away
-            const job = new URLSearchParams(location.search).get('do');
-            if (job) {
-                history.replaceState(null, '', `?tab=${tabRef.current}`);
-                // head office on "All branches": a sale needs one branch — ask for it, then open the sale
-                if (job === 'sale' && !curBranch()) { pendingJob.current = job; setTimeout(() => { const b = document.getElementById('fBranch') as HTMLSelectElement | null; b?.focus(); b?.classList.add('ring-4', 'ring-coral-500/30'); }, 50); toast(true, 'Which branch is selling? Pick it in the Branch box — the sale opens next.'); }
-                else runJob(job);
-            }
+            takeJob();
         })();
         // eslint-disable-next-line
     }, []);
+    // + → Counter sale / New invoice / Add expense open here with ?do=…: the form opens straight away
+    function takeJob(job = new URLSearchParams(location.search).get('do')) {
+        if (!job) return;
+        history.replaceState(null, '', `?tab=${tabRef.current}`);
+        // head office on "All branches": a sale needs one branch — ask for it, then open the sale
+        if (job === 'sale' && !curBranch()) { pendingJob.current = job; setTimeout(() => { const b = document.getElementById('fBranch') as HTMLSelectElement | null; b?.focus(); b?.classList.add('ring-4', 'ring-coral-500/30'); }, 50); toast(true, 'Which branch is selling? Pick it in the Branch box — the sale opens next.'); }
+        else runJob(job);
+    }
+    // already on Accounts when a + job (or a link to another tab) is picked: the page is not loaded again, so follow the
+    // new address here — switch tab, then open the form
+    const loc = useLocation();
+    const firstKey = useRef(loc.key);
+    useEffect(() => {
+        if (loc.key === firstKey.current || !ctxRef.current.loaded || only) return;
+        const q = new URLSearchParams(loc.search), t = q.get('tab');
+        if (t && t !== tabRef.current && TABS.some(([k, , f]) => k === t && (!f || ctxRef.current.full))) setTab(t);   // this rewrites the address
+        takeJob(q.get('do'));
+        // eslint-disable-next-line
+    }, [loc.key]);
 
     // ---------- the shared form popup ----------
     const [formOpen, setFormOpen] = useState(false);

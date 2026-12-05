@@ -4,6 +4,7 @@
 // ?t=<chat id> keeps the open chat in the address; ?to=<user id> opens the one-to-one chat with that user.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useLocation } from 'react-router-dom';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Modal } from '../components/Modal';
 import { Icon } from '../components/Icon';
@@ -334,6 +335,16 @@ export function ChatPanel({ popup = false, tools }: { popup?: boolean; tools?: R
     useEffect(() => { const to = params.get('to'); if (to && !popup) direct(to); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
     // ?farah=1 (the old AI Assistant page links here): open Farah's chat
     useEffect(() => { if (!popup && params.get('farah') && !active) { const f = threads.find(t => t.kind === 'assistant'); if (f) { pick(f.id); const ask = params.get('ask'); if (ask) setTimeout(() => setDraft(ask.slice(0, 1000)), 80); } } }, [threads.length]);   // eslint-disable-line react-hooks/exhaustive-deps
+    // "Ask Farah" / a chat link while already on this page: the page stays mounted, so follow the new link here.
+    const loc = useLocation();
+    const firstKey = useRef(loc.key);
+    useEffect(() => {
+        if (popup || loc.key === firstKey.current) return;
+        const q = new URLSearchParams(loc.search);
+        const to = q.get('to');
+        if (to) { direct(to); return; }
+        if (q.get('farah')) { const f = threads.find(t => t.kind === 'assistant'); if (f) { pick(f.id); const ask = q.get('ask'); if (ask) setTimeout(() => setDraft(ask.slice(0, 1000)), 80); } }
+    }, [loc.key]);   // eslint-disable-line react-hooks/exhaustive-deps
 
     const visible = [...threads].sort((a, b) => (b.kind === 'assistant' ? 1 : 0) - (a.kind === 'assistant' ? 1 : 0)).filter(t => !filter.trim() || threadName(t).toLowerCase().includes(filter.trim().toLowerCase()) || t.members.some(m => (m.branch || '').toLowerCase().includes(filter.trim().toLowerCase())));
     const current = threads.find(t => t.id === active);

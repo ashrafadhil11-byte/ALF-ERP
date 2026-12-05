@@ -46,6 +46,9 @@ export function Consolidation() {
     const [tab, setTabState] = useState<Tab>(() => { const t = params.get('tab') as Tab; return ['outbound', 'inbound', 'mawb'].includes(t) ? t : 'outbound'; });
     const [fade, setFade] = useState(0);
     const showTab = (t: Tab) => { setTabState(t); setFade(n => n + 1); setParams({ tab: t }, { replace: true }); };
+    // A link to another tab (a notification, a quick action) while already on this page: follow it.
+    const urlTab = params.get('tab') as Tab | null;
+    useEffect(() => { if (urlTab && urlTab !== tab && ['outbound', 'inbound', 'mawb'].includes(urlTab)) { setTabState(urlTab); setFade(n => n + 1); } }, [urlTab]);   // eslint-disable-line react-hooks/exhaustive-deps
     const [T, setT] = useState<any>({ held: [], incoming: [], outgoing: [], branches: [] });
     const [actBranch, setActBranch] = useState('');
     const [cons, setCons] = useState<any[] | null>(null);
@@ -166,6 +169,14 @@ export function Consolidation() {
     const [opsOn, setOpsOn] = useState(false);   // Operations staff unlocked with their PIN: loads for all branches
     const isHO = ['super_admin', 'head_office'].includes(session.role()) || opsOn;
     const [planOpen, setPlanOpen] = useState(() => isHO && params.get('plan') === '1');   // Home → "Plan a load"
+    // "Plan a load" from the quick actions while already on this page: the page stays mounted, so open it here.
+    const planAsked = params.get('plan') === '1';
+    useEffect(() => {
+        if (!planAsked || !isHO) return;
+        if (tab !== 'mawb') showTab('mawb'); else setParams({ tab: 'mawb' }, { replace: true });
+        setPlanOpen(true);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [planAsked]);
     const [cf, setCf] = useState(blankC);
     const cDest = useRef<ComboboxHandle>(null);
     const setC = (k: keyof typeof cf) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setCf(v => ({ ...v, [k]: e.target.value }));

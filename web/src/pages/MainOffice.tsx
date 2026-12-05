@@ -9,6 +9,7 @@
 //   Cash closing  the daily count of Main Office Cash
 // Data: /api/main-office with the unlock token in the x-office-token header.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useLocation } from 'react-router-dom';
 import { PinInput } from '../components/fields/PinInput';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Modal, useDismiss } from '../components/Modal';
@@ -145,6 +146,17 @@ export function MainOffice() {
         if (row && btn && row.scrollWidth > row.clientWidth) row.scrollTo({ left: row.scrollLeft + btn.getBoundingClientRect().left - row.getBoundingClientRect().left - (row.clientWidth - btn.offsetWidth) / 2, behavior: 'smooth' });
     }, [tab, phase]);
     const pick = (t: Tab) => { tabRef.current = t; setTab(t); history.replaceState(null, '', `?tab=${t}`); show(t); };
+    // A quick action (e.g. Approvals) while already on this page: the page stays mounted, so follow the new ?tab= here.
+    const loc = useLocation();
+    const firstKey = useRef(loc.key);
+    useEffect(() => {
+        if (loc.key === firstKey.current) return;
+        const t = new URLSearchParams(loc.search).get('tab') as Tab | null;
+        if (!t || !TABS.some(x => x[0] === t)) return;
+        if (phase === 'work') { if (t !== tabRef.current) pick(t); }
+        else { tabRef.current = t; setTab(t); }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [loc.key]);
 
     // ---------- popups ----------
     const [dlg, setDlg] = useState<Dlg | null>(null);
