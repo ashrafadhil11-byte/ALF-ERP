@@ -471,3 +471,72 @@ test('cash_send_split: both amounts in one call, each to its own Main Office acc
     assert.deepEqual([sent.p_branch, sent.p_cargo, sent.p_materials], ['ALFSLL', 9.5, 3]);
     assert.equal(r.body.materials.transfer_no, 'TRF-2');
 });
+
+test('pay the warehouse: cash_send for_warehouse goes to Main Office packing materials cash', async () => {
+    let sent;
+    fake(MGR, { 'rpc/money_transfer': (u, o, b) => { sent = b; return { transfer_no: 'TRF-ALFSLL-9', status: 'sent', for_warehouse: 'AFWRSL' }; },
+        'branches?': (u) => /main_office/.test(u) ? [{ branch_code: 'ALFHO', materials_drawer: false }] : [{ branch_code: 'ALFSLL', currency: 'OMR' }] });
+    const r = res();
+    await accounts(req('POST', { body: { action: 'cash_send', branch: 'ALFKNR', from_account: '1000', to_account: '1000', for_warehouse: 'afwrsl', amount: '129.3' } }), r);
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+    assert.deepEqual([sent.p_from_branch, sent.p_to_branch, sent.p_to_account, sent.p_for_warehouse, sent.p_amount], ['ALFSLL', 'ALFHO', '1001', 'AFWRSL', 129.3]);
+});
+
+test('plain cash_send passes no warehouse', async () => {
+    let sent;
+    fake(MGR, { 'rpc/money_transfer': (u, o, b) => { sent = b; return { transfer_no: 'T', status: 'sent' }; },
+        'branches?': (u) => /main_office/.test(u) ? [{ branch_code: 'ALFHO' }] : [{ branch_code: 'ALFSLL', currency: 'OMR' }] });
+    const r = res();
+    await accounts(req('POST', { body: { action: 'cash_send', branch: 'ALFSLL', amount: '5' } }), r);
+    assert.equal(r.code, 200);
+    assert.equal(sent.p_to_account, '1000');
+    assert.equal(sent.p_for_warehouse, null);
+});
+
+test('internal_owed_set: super admin only', async () => {
+    let sent;
+    fake(MGR, {});
+    let r = res();
+    await accounts(req('POST', { body: { action: 'internal_owed_set', warehouse: 'AFWRSL', branch_code: 'ALFSLL', owed: '10' } }), r);
+    assert.equal(r.code, 403);
+    fake({ ...ADMIN, role: 'head_office' }, {});
+    r = res();
+    await accounts(req('POST', { body: { action: 'internal_owed_set', warehouse: 'AFWRSL', branch_code: 'ALFSNY', owed: '129.3' } }), r);
+    assert.equal(r.code, 403);
+    fake(ADMIN, { 'rpc/internal_owed_set': (u, o, b) => { sent = b; return { id: 1, was: 20.65, owed: 129.3, difference: 108.65 }; } });
+    r = res();
+    await accounts(req('POST', { body: { action: 'internal_owed_set', warehouse: 'afwrsl', branch_code: 'alfsny', owed: '129.3', notes: 'Before the ERP' } }), r);
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+    assert.deepEqual([sent.p_warehouse, sent.p_branch, sent.p_owed, sent.p_notes], ['AFWRSL', 'ALFSNY', 129.3, 'Before the ERP']);
+    r = res();
+    await accounts(req('POST', { body: { action: 'internal_owed_set', warehouse: 'AFWRSL', branch_code: 'ALFSNY', owed: '-1' } }), r);
+    assert.equal(r.code, 400);
+});
+
+test('internal view: owed = supplies + corrections - settlements', async () => {
+    fake(ADMIN, {
+        'stock_requests?status': () => [{ warehouse: 'AFWRSL', branch_code: 'ALFSNY', currency: 'OMR', total: 20.65 }],
+        'internal_settlements?select=warehouse': () => [{ warehouse: 'AFWRSL', branch_code: 'ALFSNY', currency: 'OMR', amount: 108.65, kind: 'owed_set' },
+            { warehouse: 'AFWRSL', branch_code: 'ALFSNY', currency: 'OMR', amount: 29.3, kind: 'settle' }]
+    });
+    const r = res();
+    await accounts(req('GET', { query: { view: 'internal' } }), r);
+    assert.equal(r.body.balances[0].owed, 100);
+    assert.equal(r.body.can_set_owed, true);
+});
+
+test('money view: what the branch owes the warehouse, less what is on the way', async () => {
+    fake(MGR, {
+        'branches?': (u) => /main_office/.test(u) ? [{ branch_code: 'ALFHO' }] : [],
+        'rpc/money_balances': () => [{ account_code: '1000', balance: 500, currency: 'OMR' }],
+        'rpc/branch_warehouse': () => 'AFWRSL',
+        'rpc/warehouse_owed': () => 129.3,
+        'cash_transfers?': () => [{ from_branch: 'ALFSLL', for_warehouse: 'AFWRSL', status: 'sent', amount: 29.3 }, { from_branch: 'ALFSLL', for_warehouse: null, status: 'sent', amount: 7 }],
+        'rpc/interoffice_balances': () => []
+    });
+    const r = res();
+    await accounts(req('GET', { query: { view: 'money' } }), r);
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body.warehouse, { code: 'AFWRSL', owed: 129.3, on_the_way: 29.3, left: 100 });
+    assert.equal(r.body.materials_drawer, false);
+});

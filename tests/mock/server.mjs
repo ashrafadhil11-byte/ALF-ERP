@@ -321,7 +321,10 @@ http.createServer((req, res) => {
       moves: [{ created_at: new Date().toISOString(), branch_code: 'ALFSNY', products: { name: 'Carton large', unit: 'pcs' }, kind: 'transfer_in', qty: 30, unit_cost: 0.75, note: 'SRQ-ALFSNY-000001 from CWH' }, { created_at: new Date().toISOString(), branch_code: 'CWH', products: { name: 'Carton large', unit: 'pcs' }, kind: 'transfer_out', qty: -30, unit_cost: 0.5, note: 'SRQ-ALFSNY-000001 → ALFSNY' }] });
     if (v === 'requests') return send({ my_branch: null, warehouses: [{ branch_code: 'CWH', branch_name: 'Central Warehouse', currency: 'OMR' }], warehouse_stock: [{ branch_code: 'CWH', product_id: 1, qty: 70, sell_price: 0.75, products: { name: 'Carton large', unit: 'pcs' } }],
       requests: [{ id: 5, request_no: 'SRQ-ALFSNY-000002', warehouse: 'CWH', branch_code: 'ALFSNY', status: 'requested', lines: [{ product_id: 1, name: 'Carton large', qty_requested: 40 }], total: 0, requested_at: new Date().toISOString(), requested_by: 'Mgr' }, { id: 4, request_no: 'SRQ-ALFSNY-000001', warehouse: 'CWH', branch_code: 'ALFSNY', status: 'received', currency: 'OMR', lines: [{ product_id: 1, name: 'Carton large', qty_requested: 40, qty_sent: 30, unit_price: 0.75 }], total: 22.5, requested_at: new Date(Date.now() - 864e5).toISOString() }] });
-    if (v === 'internal') return send({ balances: [{ warehouse: 'CWH', branch_code: 'ALFSNY', currency: 'OMR', owed: 2.5 }], settlements: [{ settled_at: new Date().toISOString(), warehouse: 'CWH', branch_code: 'ALFSNY', method: 'bank', currency: 'OMR', amount: 20 }] });
+    if (v === 'internal') return send({ can_set_owed: role === 'super_admin', balances: [{ warehouse: 'CWH', branch_code: 'ALFSNY', currency: 'OMR', owed: 2.5 }], settlements: [
+      { settled_at: new Date().toISOString(), warehouse: 'CWH', branch_code: 'ALFSNY', method: 'transfer', kind: 'settle', reference: 'TRF-ALFSNY-000002', currency: 'OMR', amount: 129.3 },
+      { settled_at: new Date().toISOString(), warehouse: 'CWH', branch_code: 'ALFSNY', method: 'adjust', kind: 'owed_set', reference: 'Invoices before the ERP', currency: 'OMR', amount: 108.65 },
+      { settled_at: new Date().toISOString(), warehouse: 'CWH', branch_code: 'ALFSNY', method: 'bank', kind: 'settle', currency: 'OMR', amount: 20 }] });
   }
   if (u.pathname === '/api/postal-lookup') return import('node:url').then(url => import(url.pathToFileURL(path.join(ROOT,'api/_lib/postal.js')).href)).then(m=>m.lookupPostal(u.searchParams.get('code'),u.searchParams.get('countryCode'))).then(o=>send({...o,count:o.locations.length}));
   if (u.pathname === '/api/delivery') {
@@ -452,6 +455,7 @@ http.createServer((req, res) => {
     const b = u.searchParams.get('branch') || 'ALFSNY', T = (h) => new Date(Date.now() - h * 36e5).toISOString();
     return send({ branch: b, main_office: { branch_code: 'ALFHO', branch_name: 'Al-Farha Main Office', currency: 'OMR' },
       materials_drawer: b === 'ALFSLL',
+      warehouse: b === 'ALFSNY' ? { code: 'AFWRSL', owed: 129.3, on_the_way: 0, left: 129.3 } : null,
       money: [{ account_code: '1000', name: 'Cash', kind: 'cash', currency: 'OMR', balance: 214.25 }, ...(b === 'ALFSLL' ? [{ account_code: '1001', name: 'Cash — packing materials', kind: 'cash', currency: 'OMR', balance: 16.75 }, { account_code: '1023', name: 'Bank Dhofar — Salalah', kind: 'bank', currency: 'OMR', balance: 640 }] : [])],
       office: { branch_code: b, owes: 35.5, in_transit: 85, currency: 'OMR' },
       destinations: [{ account_code: '1000', name: 'Main Office Cash' }, { account_code: '1021', name: 'Bank Muscat — current (Bank Muscat)' }],
@@ -468,6 +472,7 @@ http.createServer((req, res) => {
       if (j.action==='invoice') return send({ success:true, id:101, invoice_no:'INV-ALFSLL-000101', total:3, payment: j.pay_method==='credit'?null:{ receipt_no:'RCT-ALFSLL-000090' } });
       if (j.action==='payment') return send({ success:true, receipt_no:'RCT-ALFSLL-000091', amount:+j.amount, currency:'OMR' });
       if (j.action==='expense') return send({ success:true, expense_no:'EXP-ALFSLL-000012' });
+      if (j.action==='internal_owed_set') return send({ success:true, id:2, was:2.5, owed:+j.owed, difference:+j.owed-2.5 });
       if (j.action==='cash_send') return send({ success:true, transfer_no:'TRF-'+(j.branch||'ALFSNY')+'-000016', status: j.to_account==='1000' ? 'sent' : 'received' });
       if (j.action==='pay_request') return send({ success:true, request_no:'PRQ-'+(j.branch||'ALFSNY')+'-000003' });
       if (j.action==='cash_close') return send({ success:true, difference: (+j.counted - 41.25).toFixed(3), cargo: +(+j.counted - 16.75).toFixed(3), materials: 16.75 });

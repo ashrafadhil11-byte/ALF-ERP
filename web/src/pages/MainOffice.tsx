@@ -308,7 +308,7 @@ export function MainOffice() {
             <p className="sd-label mb-2">Cash sent by branches — confirm what arrived</p>
             <div className="mb-6"><Table heads={[['Transfer'], ['From'], ['Sent'], ['Amount', 'right'], ['']]} empty="Nothing on the way.">
                 {d.transfers.map((t: any) => <tr key={t.id}><td className="p-3 pl-4 font-extrabold font-mono" data-label="Transfer">{t.transfer_no}{t.reference && <span className="block text-[10px] text-gray-400 font-sans">{`Ref ${t.reference}`}</span>}</td>
-                    <td className="p-3" data-label="From">{t.from_name}{t.notes && <span className="block text-[10px] text-gray-400">{t.notes}</span>}</td>
+                    <td className="p-3" data-label="From">{t.from_name}{t.for_warehouse && <span className="block text-[10px] font-bold text-gray-500">{`For the warehouse (${t.for_warehouse}) → packing materials cash`}</span>}{t.notes && <span className="block text-[10px] text-gray-400">{t.notes}</span>}</td>
                     <td className="p-3" data-label="Sent">{when(t.sent_at)}<span className="block text-[10px] text-gray-400">{t.sent_by_name || ''}</span></td>
                     <td className="p-3 text-right money font-extrabold" data-label="Amount">{money(t.amount, t.currency)}</td>
                     <td className="p-3 pr-4 text-right" data-label=""><button type="button" className="btn btn-dark btn-sm" onClick={() => openDlg('receive', t, { received: String(+t.amount) })}>Confirm received</button></td></tr>)}
@@ -353,7 +353,7 @@ export function MainOffice() {
         return <><div className="flex justify-end mb-3"><button type="button" className="btn btn-coral" onClick={() => openDlg('transfer', null, { to_branch: M, date: iso() })}><Icon name="plus" />New transfer</button></div>
             <Table heads={[['Transfer'], ['Date'], ['From'], ['To'], ['Amount', 'right'], ['Status'], ['']]} empty="No transfers yet.">
                 {d.transfers.map((t: any) => {
-                    const acct = (b: string, a: string) => a === '1000' ? `${b === M ? 'Main Office' : (b === t.from_branch ? t.from_name : t.to_name)} cash` : `${(d.banks.find((x: any) => x.branch_code === b && x.account_code === a) || {}).name || 'Bank'}${b === M ? '' : ` (${b === t.from_branch ? t.from_name : t.to_name})`}`;
+                    const acct = (b: string, a: string) => a === '1001' ? `${b === M ? 'Main Office' : (b === t.from_branch ? t.from_name : t.to_name)} packing materials cash` : a === '1000' ? `${b === M ? 'Main Office' : (b === t.from_branch ? t.from_name : t.to_name)} cash` : `${(d.banks.find((x: any) => x.branch_code === b && x.account_code === a) || {}).name || 'Bank'}${b === M ? '' : ` (${b === t.from_branch ? t.from_name : t.to_name})`}`;
                     return <tr key={t.id}><td className="p-3 pl-4 font-extrabold font-mono" data-label="Transfer">{t.transfer_no}{t.reference && <span className="block text-[10px] text-gray-400 font-sans">{`Ref ${t.reference}`}</span>}</td>
                         <td className="p-3" data-label="Date">{day(t.transfer_date)}</td>
                         <td className="p-3" data-label="From">{acct(t.from_branch, t.from_account)}</td>
@@ -397,7 +397,7 @@ export function MainOffice() {
     function dialogBody(): [string, string, ReactNode, string] {
         if (!dlg) return ['', '', null, ''];
         const d = dlg.data, k = dlg.kind, M = status?.main_office?.branch_code;
-        if (k === 'receive') return [`Confirm ${d.transfer_no}`, `${d.from_name} sent ${money(d.amount, d.currency)} on ${when(d.sent_at)}.`, <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        if (k === 'receive') return [`Confirm ${d.transfer_no}`, `${d.from_name} sent ${money(d.amount, d.currency)} on ${when(d.sent_at)}.${d.for_warehouse ? ` It is for the warehouse (${d.for_warehouse}): it goes into packing materials cash and comes off what ${d.from_name} owes the warehouse.` : ''}`, <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {field('fGot', 'Amount received (counted)', <input id="fGot" type="number" step="0.001" min="0" className="field" required value={f.received || ''} onChange={set('received')} />)}
             {field('fNotes', 'Note', <input id="fNotes" className="field" placeholder="Optional" value={f.notes || ''} onChange={set('notes')} />)}</div>, 'Confirm received'];
         if (k === 'pay_request') return [`Pay ${d.request_no}`, `${money(d.amount, d.currency)} for ${d.branch_name} — ${d.account_name}${d.payee ? ' · ' + d.payee : ''}. Booked as the branch's expense, paid from Main Office.`,

@@ -765,6 +765,13 @@ function AccountsPage({ only }: { only?: string }) {
                 {field('stMethod', 'Method', <select id="stMethod" className="field"><option value="bank">Bank</option><option value="cash">Cash</option><option value="card">Card</option></select>)}{field('stRef', 'Reference', <input id="stRef" className="field" />)}</div>,
             async () => { await post({ action: 'internal_settle', warehouse, branch_code: branch, amount: val('stAmt'), method: val('stMethod'), reference: val('stRef') }); toast(true, 'Settled.'); }, 'Settle');
     };
+    // super admin: what the branch really owes the warehouse (e.g. invoices from before the ERP); the difference is booked
+    const setOwed = (warehouse: string, branch: string, owed: any, cur: string) => {
+        form(`What ${branch} owes ${warehouse}`, `The books show ${money(cur, owed)}. Enter the real amount owed; the difference is recorded in both branches’ books.`,
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" data-set-owed>{field('soAmt', req('Amount owed'), <input id="soAmt" type="number" min="0" step="0.001" className="field" defaultValue={owed} required />)}
+                {field('soNotes', 'Reason', <input id="soNotes" className="field" placeholder="e.g. invoices from before the ERP" />)}</div>,
+            async () => { const r = await post({ action: 'internal_owed_set', warehouse, branch_code: branch, owed: val('soAmt'), notes: val('soNotes') }); toast(true, `${branch} now owes ${money(cur, r.owed)} (was ${money(cur, r.was)}).`); }, 'Save');
+    };
     // ---------- the branch and Main Office: send cash, confirm a float, ask Main Office to pay ----------
     const moneyName = (d: any, code: string) => code === '1000' ? 'Cash' : (d.money.find((m: any) => m.account_code === code) || {}).name || 'Bank';
     // a branch that keeps packing materials cash apart: both amounts on one form, a summary to confirm, then each goes
@@ -808,6 +815,22 @@ function AccountsPage({ only }: { only?: string }) {
             const r = await post({ action: 'cash_send', branch: curBranch(), from_account: val('scFrom'), to_account: val('scTo'), amount: val('scAmt'), date: val('scDate'), reference: val('scRef'), notes: val('scNotes') });
             toast(true, r.status === 'sent' ? `${r.transfer_no} sent — waiting for Main Office to confirm.` : `${r.transfer_no} done.`);
         }, 'Send');
+    // pay what the branch owes the central warehouse: the cash goes to Main Office packing materials cash, which pays
+    // the warehouse's suppliers; once Main Office confirms it, the branch no longer owes the warehouse
+    const payWarehouse = (d: any) => {
+        const w = d.warehouse, cur = (d.money.find((m: any) => m.account_code === '1000') || {}).currency || '';
+        form(`Pay the warehouse (${w.code})`, `Packing materials owed: ${money(cur, w.owed)}${+w.on_the_way ? `, ${money(cur, w.on_the_way)} already on the way` : ''}. The cash goes to Main Office packing materials cash; when Main Office confirms it, it comes off what you owe the warehouse.`,
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" data-pay-warehouse>
+                {field('pwFrom', 'From', <select id="pwFrom" className="field">{d.money.map((m: any) => <option key={m.account_code} value={m.account_code}>{`${m.account_code === '1000' ? 'Cash drawer' : m.name} — ${money(m.currency, m.balance)}`}</option>)}</select>)}
+                {field('pwAmt', req(`Amount (up to ${fmt(cur, w.left)})`), <input id="pwAmt" type="number" min="0" max={w.left} step="0.001" className="field" defaultValue={w.left} required />)}
+                {field('pwDate', 'Date', <input id="pwDate" type="date" className="field" defaultValue={iso(new Date())} max={iso(new Date())} />)}
+                {field('pwRef', 'Reference', <input id="pwRef" className="field" placeholder="Bag / slip no., carried by" />)}
+                <div className="sm:col-span-2">{field('pwNotes', 'Notes', <input id="pwNotes" className="field" />)}</div></div>,
+            async () => {
+                const r = await post({ action: 'cash_send', branch: curBranch(), from_account: val('pwFrom'), for_warehouse: w.code, amount: val('pwAmt'), date: val('pwDate'), reference: val('pwRef'), notes: val('pwNotes') });
+                toast(true, `${r.transfer_no} sent to Main Office packing materials cash for ${w.code} — waiting for Main Office to confirm.`);
+            }, 'Send');
+    };
     const askPay = (d: any) => form('Ask Main Office to pay', 'Main Office approves and pays it; it is then booked as your branch expense.',
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {field('prCat', req('What for'), <select id="prCat" className="field">{d.categories.map((c: any) => <option key={c.code} value={c.code}>{c.name}</option>)}</select>)}
@@ -918,9 +941,10 @@ function AccountsPage({ only }: { only?: string }) {
             const incoming = d.transfers.filter((t: any) => t.to_branch === me && t.status === 'sent');
             const SP: Record<string, string> = { requested: 'pill-amber', paid: 'pill-green', rejected: 'pill-coral', cancelled: 'pill-gray', sent: 'pill-amber', received: 'pill-green' };
             return <>{toolbar(<p className="text-xs text-gray-500">{'Cash and bank of '}<b>{me}</b>{'. Money sent to Main Office is a transfer, never an expense.'}</p>,
-                <>{addBtn('Send cash to Main Office', () => sendCash(d), 'btn btn-coral', 'cash')}{addBtn('Ask Main Office to pay', () => askPay(d), 'btn btn-light')}</>)}
+                <>{addBtn('Send cash to Main Office', () => sendCash(d), 'btn btn-coral', 'cash')}{d.warehouse && +d.warehouse.left > 0 && addBtn('Pay the warehouse', () => payWarehouse(d), 'btn btn-dark')}{addBtn('Ask Main Office to pay', () => askPay(d), 'btn btn-light')}</>)}
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
                     {d.money.map((m: any) => <div key={m.account_code} className="bg-[#F8F8FA] rounded-[1.5rem] p-4"><p className="sd-label">{m.account_code === '1000' ? (d.materials_drawer ? 'Cargo cash' : 'Cash drawer') : m.account_code === '1001' ? 'Packing materials cash' : m.name}</p><p className="text-xl font-extrabold money">{money(m.currency, m.balance)}</p></div>)}
+                    {d.warehouse && (+d.warehouse.owed > 0 || +d.warehouse.on_the_way > 0) && <div className="bg-[#F8F8FA] rounded-[1.5rem] p-4" data-wh-owed><p className="sd-label">{`Owed to warehouse`}</p><p className={`text-xl font-extrabold money ${+d.warehouse.owed > 0 ? 'text-[#D55C48]' : 'text-emerald-600'}`}>{money(o.currency, d.warehouse.owed)}</p><p className="text-[10px] text-gray-400 mt-0.5">{+d.warehouse.on_the_way ? `${money(o.currency, d.warehouse.on_the_way)} on the way` : `packing materials from ${d.warehouse.code}`}</p></div>}
                     <div className="bg-[#F8F8FA] rounded-[1.5rem] p-4"><p className="sd-label">With Main Office</p><p className={`text-xl font-extrabold money ${+o.owes > 0 ? 'text-[#D55C48]' : 'text-emerald-600'}`}>{+o.owes > 0 ? `owe ${money(o.currency, o.owes)}` : `sent ${money(o.currency, -o.owes)}`}</p><p className="text-[10px] text-gray-400 mt-0.5">{+o.in_transit ? `${money(o.currency, o.in_transit)} on the way` : 'costs paid for you, less cash sent'}</p></div>
                 </div>
                 {incoming.length > 0 && <><p className="sd-label mb-2">Cash from Main Office — confirm what arrived</p><div className="mb-6">{table([['Transfer'], ['Sent'], ['Amount', 'right'], ['']], incoming.map((t: any) => (
@@ -931,7 +955,7 @@ function AccountsPage({ only }: { only?: string }) {
                 <div className="mb-6">{table([['Transfer'], ['Date'], ['From → to'], ['Amount', 'right'], ['Status'], ['']], d.transfers.map((t: any) => (
                     <tr key={t.id}><td className="p-3 pl-4 font-extrabold font-mono" data-label="Transfer">{t.transfer_no}{t.reference && <span className="block text-[10px] text-gray-400 font-sans">{`Ref ${t.reference}`}</span>}</td>
                         <td className="p-3" data-label="Date">{day(t.transfer_date)}</td>
-                        <td className="p-3" data-label="From → to">{`${t.from_branch === me ? moneyName(d, t.from_account) : 'Main Office'} → ${t.to_branch === me ? moneyName(d, t.to_account) : (d.destinations.find((x: any) => x.account_code === t.to_account) || {}).name || 'Main Office'}`}</td>
+                        <td className="p-3" data-label="From → to">{`${t.from_branch === me ? moneyName(d, t.from_account) : 'Main Office'} → ${t.to_branch === me ? moneyName(d, t.to_account) : (d.destinations.find((x: any) => x.account_code === t.to_account) || {}).name || (t.to_account === '1001' ? 'Main Office Packing materials cash' : 'Main Office')}`}{t.for_warehouse && <span className="block text-[10px] text-gray-400">{`for the warehouse (${t.for_warehouse})`}</span>}</td>
                         <td className="p-3 text-right money font-extrabold" data-label="Amount">{money(t.currency, t.amount)}{t.received_amount != null && +t.received_amount !== +t.amount && <span className="block text-[10px] text-[#D55C48]">{`received ${fmt(t.currency, t.received_amount)}`}</span>}</td>
                         <td className="p-3" data-label="Status"><span className={`pill-tag ${SP[t.status]}`}>{t.status === 'sent' ? 'on the way' : t.status}</span></td>
                         <td className="p-3 pr-4 text-right" data-label="">{t.status === 'sent' && t.from_branch === me && <button type="button" className="btn btn-light btn-sm" onClick={() => cancelSend(t)}>Cancel</button>}</td></tr>)), 'No transfers yet.')}</div>
@@ -1136,10 +1160,10 @@ function AccountsPage({ only }: { only?: string }) {
             return <>{head}{table([['Branch'], ['Owes'], ['Balance', 'right'], ['']], d.balances.map((b: any, i: number) => (
                 <tr key={i}><td className="p-3 pl-4 font-extrabold" data-label="Branch">{b.branch_code}</td><td className="p-3" data-label="Owes">{b.warehouse}</td>
                     <td className={`p-3 text-right money font-extrabold ${b.owed > 0 ? 'text-[#D55C48]' : ''}`} data-label="Balance">{money(b.currency, b.owed)}</td>
-                    <td className="p-3 pr-4 text-right" data-label="">{ctxRef.current.full && b.owed > 0 && <button type="button" className="btn btn-dark btn-sm" onClick={() => settle(b.warehouse, b.branch_code, b.owed, b.currency)}>Settle</button>}</td></tr>)), 'No internal balances.')}
+                    <td className="p-3 pr-4 text-right whitespace-nowrap" data-label="">{d.can_set_owed && <button type="button" className="btn btn-light btn-sm mr-2" onClick={() => setOwed(b.warehouse, b.branch_code, b.owed, b.currency)}>Set amount owed</button>}{ctxRef.current.full && b.owed > 0 && <button type="button" className="btn btn-dark btn-sm" onClick={() => settle(b.warehouse, b.branch_code, b.owed, b.currency)}>Settle</button>}</td></tr>)), 'No internal balances.')}
                 <p className="sd-label mt-6 mb-2">Settlements</p>
                 {table([['Date'], ['Branch → warehouse'], ['Method'], ['Amount', 'right']], d.settlements.map((x: any, i: number) => (
-                    <tr key={i}><td className="p-3 pl-4" data-label="Date">{day(x.settled_at)}</td><td className="p-3" data-label="Branch → warehouse">{`${x.branch_code} → ${x.warehouse}`}</td><td className="p-3" data-label="Method">{`${METHOD_LABEL[x.method]}${x.reference ? ' · ' + x.reference : ''}`}</td><td className="p-3 pr-4 text-right money font-extrabold" data-label="Amount">{money(x.currency, x.amount)}</td></tr>)), 'No settlements yet.')}</>;
+                    <tr key={i}><td className="p-3 pl-4" data-label="Date">{day(x.settled_at)}</td><td className="p-3" data-label="Branch → warehouse">{`${x.branch_code} → ${x.warehouse}`}</td><td className="p-3" data-label="Method">{`${x.kind === 'owed_set' ? 'Amount owed corrected' : x.method === 'transfer' ? 'Through Main Office' : METHOD_LABEL[x.method] || x.method}${x.reference ? ' · ' + x.reference : ''}`}</td><td className={`p-3 pr-4 text-right money font-extrabold ${x.kind === 'owed_set' ? 'text-gray-500' : ''}`} data-label="Amount">{x.kind === 'owed_set' ? `${+x.amount > 0 ? '+' : '−'}${money(x.currency, Math.abs(+x.amount))}` : money(x.currency, x.amount)}</td></tr>)), 'No settlements yet.')}</>;
         },
         journal: d => {
             const name = (c: string) => d.accounts.find((a: any) => a.code === c)?.name || c;

@@ -178,8 +178,9 @@ export async function addDaybooks(get, branch, date, days, drawer = 'cash') {
 /** does this branch keep packing materials cash apart? Switched on (branches.materials_drawer), or 1001 has history there. */
 export async function keepsMaterials(get, branch, row) {
     if (row?.materials_drawer) return true;
-    const hit = await get(`journal_entries?branch_code=eq.${encodeURIComponent(branch)}&select=id,journal_lines!inner(account_code)&journal_lines.account_code=eq.1001&limit=1`);
-    return hit.length > 0;
+    // switched off: the drawer still shows while it holds money (an empty one left by a cancelled transfer does not)
+    const lines = await get(`journal_lines?account_code=eq.1001&select=debit,credit,journal_entries!inner(branch_code)&journal_entries.branch_code=eq.${encodeURIComponent(branch)}&limit=5000`);
+    return Math.abs(lines.reduce((s, l) => s + (+l.debit || 0) - (+l.credit || 0), 0)) > 0.0005;
 }
 
 /** one daybook for the whole drawer: the cargo cash daybook and the packing materials cash daybook added together.

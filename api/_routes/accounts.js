@@ -199,16 +199,25 @@ export default async function handler(req, res) {
             if (view === 'money') {
                 const b = writeBranch(q.branch);
                 const mo = await mainOffice();
-                const [money, transfers, requests, offices, categories, moBanks] = await Promise.all([
+                const [money, transfers, requests, offices, categories, moBanks, whCode] = await Promise.all([
                     rpc('money_balances', { p_branch: b }),
                     get(`cash_transfers?or=(from_branch.eq.${enc(b)},to_branch.eq.${enc(b)})&select=*&order=sent_at.desc&limit=100`),
                     get(`payment_requests?branch_code=eq.${enc(b)}&select=*,accounts(name)&order=requested_at.desc&limit=100`),
                     rpc('interoffice_balances', {}),
                     get('accounts?type=eq.expense&active=is.true&select=code,name&order=code'),
-                    mo ? get(`money_accounts?branch_code=eq.${enc(mo.branch_code)}&active=is.true&select=account_code,name,bank_name`) : []
+                    mo ? get(`money_accounts?branch_code=eq.${enc(mo.branch_code)}&active=is.true&select=account_code,name,bank_name`) : [],
+                    rpc('branch_warehouse', { p_branch: b }).catch(() => null)
                 ]);
+                // what the branch owes the central warehouse (paid by sending cash to Main Office packing materials cash)
+                let warehouse = null;
+                if (whCode && whCode !== b && mo && b !== mo.branch_code) {
+                    const owed = +(await rpc('warehouse_owed', { p_warehouse: whCode, p_branch: b })) || 0;
+                    const onWay = transfers.filter(t => t.from_branch === b && t.for_warehouse === whCode && t.status === 'sent').reduce((s, t) => s + +t.amount, 0);
+                    const r3 = (v) => Math.round(v * 1000) / 1000;
+                    warehouse = { code: whCode, owed: r3(owed), on_the_way: r3(onWay), left: r3(Math.max(owed - onWay, 0)) };
+                }
                 return res.status(200).json({
-                    branch: b, main_office: mo, money, transfers, requests, categories,
+                    branch: b, main_office: mo, money, transfers, requests, categories, warehouse,
                     office: offices.find(o => o.branch_code === b) || null,
                     // this branch keeps packing materials cash in its own drawer (Branches setting)
                     materials_drawer: money.some(m => m.account_code === '1001'),   // money_balances lists 1001 only then
@@ -296,16 +305,18 @@ export default async function handler(req, res) {
                 return res.status(200).json({ requests, warehouses, warehouse_stock: whStock, my_branch: session.branch || null });
             }
             if (view === 'internal') {
-                const [reqs, sets] = await Promise.all([
+                const [reqs, allSets, sets] = await Promise.all([
                     get('stock_requests?status=in.(dispatched,received)&select=warehouse,branch_code,currency,total'),
+                    get('internal_settlements?select=warehouse,branch_code,currency,amount,kind&limit=10000'),
                     get('internal_settlements?select=*&order=settled_at.desc&limit=100')
                 ]);
+                // owed = supplies sent + amount-owed corrections - settlements (same as warehouse_owed in the database)
                 const bal = {};
                 reqs.forEach(r => { const k = `${r.warehouse}|${r.branch_code}|${r.currency}`; bal[k] = (bal[k] || 0) + +r.total; });
-                sets.forEach(x => { const k = `${x.warehouse}|${x.branch_code}|${x.currency}`; bal[k] = (bal[k] || 0) - +x.amount; });
+                allSets.forEach(x => { const k = `${x.warehouse}|${x.branch_code}|${x.currency}`; bal[k] = (bal[k] || 0) + (x.kind === 'owed_set' ? 1 : -1) * +x.amount; });
                 const rows = Object.entries(bal).map(([k, v]) => { const [warehouse, branch_code, currency] = k.split('|'); return { warehouse, branch_code, currency, owed: Math.round(v * 1000) / 1000 }; })
                     .filter(r => full || r.branch_code === session.branch || r.warehouse === session.branch);
-                return res.status(200).json({ balances: rows, settlements: sets.filter(x => full || x.branch_code === session.branch || x.warehouse === session.branch) });
+                return res.status(200).json({ balances: rows, settlements: sets.filter(x => full || x.branch_code === session.branch || x.warehouse === session.branch), can_set_owed: role === 'super_admin' });
             }
             if (view === 'purchases') {
                 const [purchases, suppliers] = await Promise.all([
@@ -405,11 +416,13 @@ export default async function handler(req, res) {
             case 'cash_send': {
                 const br = await branchRow(writeBranch(b.branch));
                 if (!moCode) throw new UserError('There is no Main Office yet.');
-                const to = String(b.to_account || '1000');
+                const forWh = b.for_warehouse ? String(b.for_warehouse).toUpperCase() : null;
+                const to = forWh ? '1001' : String(b.to_account || '1000');   // money for the warehouse: Main Office packing materials cash
                 if (!['1000', '1001'].includes(to) && !(await get(`money_accounts?branch_code=eq.${enc(moCode)}&account_code=eq.${enc(to)}&active=is.true&select=id`)).length) throw new UserError('Choose where it goes.');
                 return res.status(200).json({ success: true, ...(await rpc('money_transfer', {
                     p_from_branch: br.branch_code, p_from_account: String(b.from_account || '1000'), p_to_branch: moCode, p_to_account: to,
-                    p_amount: num(b.amount), p_reference: b.reference || null, p_notes: b.notes || null, p_date: b.date || null, p_user_name: userName
+                    p_amount: num(b.amount), p_reference: b.reference || null, p_notes: b.notes || null, p_date: b.date || null, p_user_name: userName,
+                    p_for_warehouse: forWh
                 })) });
             }
             case 'cash_receive': {
@@ -639,6 +652,14 @@ export default async function handler(req, res) {
             case 'internal_settle': {
                 need(FULL);
                 const out = await rpc('internal_settle', { p_warehouse: String(b.warehouse || '').toUpperCase(), p_branch: String(b.branch_code || '').toUpperCase(), p_amount: num(b.amount), p_method: PAY_MAP[b.method] || b.method, p_reference: b.reference || null, p_user_name: userName });
+                return res.status(200).json({ success: true, ...out });
+            }
+            case 'internal_owed_set': {
+                // the super admin sets what a branch really owes the warehouse (e.g. invoices from before the ERP)
+                if (role !== 'super_admin') throw new UserError('Only the super admin can set what a branch owes.', 403);
+                const owed = num(b.owed);
+                if (owed === null || owed < 0) throw new UserError('Enter what the branch owes (0 or more).');
+                const out = await rpc('internal_owed_set', { p_warehouse: String(b.warehouse || '').toUpperCase(), p_branch: String(b.branch_code || '').toUpperCase(), p_owed: owed, p_notes: str(b.notes, 200) || null, p_user_name: userName });
                 return res.status(200).json({ success: true, ...out });
             }
             case 'account_save': {
