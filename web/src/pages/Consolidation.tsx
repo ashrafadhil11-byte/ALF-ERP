@@ -197,7 +197,7 @@ export function Consolidation() {
     const [bulkOpen, setBulkOpen] = useState(false);
     const [bTarget, setBTarget] = useState(''), [bTicks, setBTicks] = useState<number[]>([]);
     const [bStatus, setBStatus] = useState('');
-    const [bf, setBf] = useState({ agent: '', docket: '', loc: '', remark: '' });
+    const [bf, setBf] = useState({ agent: '', docket: '', loc: '', remark: '', at: '' });
     const bulkRef = useRef<HTMLDetailsElement>(null);
     async function openDetail(id: number | string, keepOpen = false) {
         let d: any;
@@ -298,7 +298,7 @@ export function Consolidation() {
         } else items.forEach((i: any) => { if (i.boxes_in) pieces[i.awb] = i.boxes_in; });   // only the boxes inside move
         if (!await confirm({ title: `Set ${bTarget ? bTarget : awbs.length + ' shipment(s)'} to “${s.label}”?`, message: bTarget ? (pieces[bTarget] ? `Boxes ${pieces[bTarget].join(', ')} only.` : 'All boxes.') : `Everything in ${detail.consolidation.mawb}.`, confirmText: 'Update' })) return;
         try {
-            const r = await api('/api/status', { method: 'POST', body: { awbs, pieces, code: s.code, location: bf.loc, remark: [bf.remark, `${detail.consolidation.kind.toUpperCase()}: ${detail.consolidation.mawb}`].filter(Boolean).join(' • '), fwd_agent: bf.agent, fwd_docket: bf.docket, mawb: detail.consolidation.mawb } });
+            const r = await api('/api/status', { method: 'POST', body: { awbs, pieces, code: s.code, location: bf.loc, remark: [bf.remark, `${detail.consolidation.kind.toUpperCase()}: ${detail.consolidation.mawb}`].filter(Boolean).join(' • '), fwd_agent: bf.agent, fwd_docket: bf.docket, mawb: detail.consolidation.mawb, event_at: bf.at ? new Date(bf.at).toISOString() : undefined } });
             toast(true, `${r.updated ?? awbs.length} updated to ${s.label}.`);
             await openDetail(detail.consolidation.id, true);
         } catch (err) { toast(false, (err as Error).message); }
@@ -419,6 +419,7 @@ export function Consolidation() {
                         <div data-need="agent_docket" className={st.requires.includes('agent_docket') ? '' : 'hidden'}><label className="ui-label" htmlFor="bAgent">Forwarding agent</label><input id="bAgent" className="field" list="cAgentList" autoComplete="off" value={bf.agent} onChange={e => setBf({ ...bf, agent: e.target.value })} /></div>
                         <div data-need="agent_docket" className={st.requires.includes('agent_docket') ? '' : 'hidden'}><label className="ui-label" htmlFor="bDocket">Agent docket no.</label>
                             <ScanInput mode="fill" inputProps={{ id: 'bDocket', className: 'field', 'aria-label': 'agent docket number', autoComplete: 'off', placeholder: 'Scan or type', value: bf.docket, onChange: e => setBf({ ...bf, docket: e.target.value }) }} /></div>
+                        <div className="sm:col-span-2"><label className="ui-label" htmlFor="bAt">Date &amp; time</label><input id="bAt" type="datetime-local" className="field" value={bf.at} max={new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16)} onChange={e => setBf({ ...bf, at: e.target.value })} /><p className="text-[10px] text-gray-400 mt-1">Leave empty for now.</p></div>
                         <div><label className="ui-label" htmlFor="bLoc">Location</label><input id="bLoc" className="field" placeholder="Optional" value={bf.loc} onChange={e => setBf({ ...bf, loc: e.target.value })} /></div>
                         <div><label className="ui-label" htmlFor="bRemark">Note</label><input id="bRemark" className="field" placeholder="Optional" value={bf.remark} onChange={e => setBf({ ...bf, remark: e.target.value })} /></div>
                         <button id="bApply" type="button" className="btn btn-dark sm:col-span-2" onClick={applyStatus}><Icon name="refresh" />Update</button>

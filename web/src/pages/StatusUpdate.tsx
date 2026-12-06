@@ -25,7 +25,7 @@ const EXTRA: Record<string, Extra[]> = {
     driver: [{ id: 'driver', label: 'Driver', kind: 'text' }]
 };
 type Status = { code: string; label: string; stage: number; is_exception?: boolean; requires: string[] };
-type Item = { awb: string; consignee?: string; status?: string; error?: string; pieces?: number[] | null; total?: number; docket?: string; offline?: boolean };
+type Item = { awb: string; mawb?: string; consignee?: string; status?: string; error?: string; pieces?: number[] | null; total?: number; docket?: string; offline?: boolean };
 const STATUS_CACHE = 'alf_status_list';   // milestones kept on the phone, so a status can be chosen with no signal
 type LogLine = { status: string; awbs: string[]; at: string; waiting?: boolean };
 
@@ -71,9 +71,26 @@ export function StatusUpdate() {
             item.pieces = pick.pieces; item.total = pick.total;
         } catch (e) {
             // no signal: keep it; the server checks the AWB when the update goes out
-            if (isOffline(e)) { item.offline = true; item.status = ''; beep(true); } else { item.error = (e as Error).message; beep(false); }
+            if (isOffline(e)) { item.offline = true; item.status = ''; beep(true); }
+            else if (await addMawb(raw, item)) return;
+            else { item.error = (e as Error).message; beep(false); }
         }
         rerender();
+    }
+    // not a shipment: a MAWB / bag number brings every shipment in that load (only the boxes loaded in it)
+    async function addMawb(raw: string, placeholder: Item) {
+        let d: { consolidation: { mawb: string }; items: { awb: string; consignee?: string; current_status?: string; boxes_in?: number[] | null; boxes_total?: number }[] };
+        try { d = await api('/api/consolidation?mawb=' + encodeURIComponent(raw.trim())); } catch { return false; }
+        const mawb = d.consolidation.mawb;
+        batch.current = batch.current.filter(b => b !== placeholder);
+        if (!d.items.length) { rerender(); toast(false, `MAWB ${mawb} has no shipments in it.`); beep(false); return true; }
+        const fresh = d.items.filter(i => !batch.current.some(b => b.awb === i.awb))
+            .map(i => ({ awb: i.awb, mawb, consignee: i.consignee, status: i.current_status, pieces: i.boxes_in || null, total: i.boxes_total } as Item));
+        batch.current = [...fresh, ...batch.current];
+        setExtra(x => (x.mawb ? x : { ...x, mawb }));
+        rerender(); beep(true);
+        toast(true, `MAWB ${mawb}: ${fresh.length} shipment${fresh.length === 1 ? '' : 's'} added${fresh.length < d.items.length ? ` (${d.items.length - fresh.length} already in the batch)` : ''}.`);
+        return true;
     }
     const onScan = (e: React.FormEvent) => { e.preventDefault(); const el = scan.current!; const v = el.value; el.value = ''; el.focus(); addAwb(v); };
     const addPasted = async () => { const list = paste.split(/[\s,;]+/).filter(Boolean); setPaste(''); for (const a of list) await addAwb(a); };
@@ -89,6 +106,9 @@ export function StatusUpdate() {
         const pieces = Object.fromEntries(ok.filter(b => b.pieces).map(b => [b.awb, b.pieces]));
         const body: Record<string, unknown> = { awbs, pieces, code: st!.code, location: locationV, remark, event_at: eventAt ? new Date(eventAt).toISOString() : undefined };
         extras.forEach(x => { body[x.id] = (extra[x.id] || '').trim(); });
+        // everything came from one MAWB: the timeline says which
+        const mawbs = [...new Set(ok.map(b => b.mawb))];
+        if (!body.mawb && mawbs.length === 1 && mawbs[0]) body.mawb = mawbs[0];
         if (eachDocket) {
             const missing = ok.filter(b => !(b.docket || '').trim()).map(b => b.awb);
             if (missing.length) { toast(false, `Enter the docket number for ${missing.slice(0, 5).join(', ')}${missing.length > 5 ? '…' : ''}`); return; }
@@ -205,7 +225,7 @@ export function StatusUpdate() {
                                 </div>
                             </div>
                             <form id="scanForm" onSubmit={onScan}>
-                                <ScanInput ref={scan} mode="submit" continuous inputProps={{ id: 'scanInput', className: 'field scan !h-12 !rounded-2xl !border-0 !bg-white !text-gray-900 font-mono uppercase placeholder:normal-case placeholder:font-sans placeholder:text-gray-400', placeholder: 'Scan or type AWB', autoComplete: 'off', 'aria-label': 'AWB', enterKeyHint: 'go' }} />
+                                <ScanInput ref={scan} mode="submit" continuous inputProps={{ id: 'scanInput', className: 'field scan !h-12 !rounded-2xl !border-0 !bg-white !text-gray-900 font-mono uppercase placeholder:normal-case placeholder:font-sans placeholder:text-gray-400', placeholder: 'Scan or type AWB or MAWB', autoComplete: 'off', 'aria-label': 'AWB', enterKeyHint: 'go' }} />
                             </form>
                             <div className="flex flex-wrap gap-2">
                                 <details className="group open:w-full">
@@ -236,6 +256,7 @@ export function StatusUpdate() {
                                             <p className="text-[11px] text-gray-500 truncate">{b.offline ? 'No signal · checked when it is sent' : b.consignee || (b.status === undefined ? 'Looking up…' : '—')}</p>
                                             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5">
                                                 {b.status && <span className="pill-tag pill-coral !whitespace-normal !text-left leading-tight max-w-full">{b.status}</span>}
+                                                {b.mawb && <span className="pill-tag pill-gray">{`MAWB ${b.mawb}`}</span>}
                                                 {(b.total || 0) > 1 && <button type="button" onClick={() => reBoxes(b)} className={`text-[10px] font-extrabold ${b.pieces ? 'text-[#D55C48]' : 'text-gray-400'}`}>{(b.pieces ? `Boxes ${b.pieces.join(', ')} of ${b.total}` : `All ${b.total} boxes`) + ' · change'}</button>}
                                             </div>
                                             {eachDocket && <input className="field !py-2 mt-2" data-docket={b.awb} value={b.docket || ''} placeholder="Docket / LR no." aria-label={`Docket number for ${b.awb}`} onChange={e => { b.docket = e.target.value; rerender(); }} />}
@@ -261,7 +282,7 @@ export function StatusUpdate() {
                             <span id="batchCount" className="pill-tag pill-dark">{`${ok.length} in batch`}</span>
                         </div>
                         <form id="scanForm" className="flex flex-col sm:flex-row gap-2" onSubmit={onScan}>
-                            <ScanInput ref={scan} mode="submit" continuous inputProps={{ id: 'scanInput', className: 'field scan', placeholder: 'Scan or type AWB, press Enter', autoComplete: 'off', 'aria-label': 'AWB' }} />
+                            <ScanInput ref={scan} mode="submit" continuous inputProps={{ id: 'scanInput', className: 'field scan', placeholder: 'Scan or type AWB or MAWB, press Enter', autoComplete: 'off', 'aria-label': 'AWB' }} />
                             <button className="btn btn-dark">Add</button>
                         </form>
                         <details>
@@ -281,6 +302,7 @@ export function StatusUpdate() {
                                         <tr key={b.awb} className={b.error ? 'bg-[#FFF5F3]' : ''}>
                                             <td className="cell-main p-3 pl-4 font-extrabold"><PageLink page="shipments.html" search={`?awb=${encodeURIComponent(b.awb)}`} className="hover:text-coral-500">{b.awb}</PageLink></td>
                                             <td className="p-3 truncate max-w-[180px]" data-label="Consignee">{b.error ? <span className="text-coral-600 font-bold">{b.error}</span> : b.consignee || '—'}
+                                                {b.mawb && <span className="block text-[10px] text-gray-400 font-mono">{`MAWB ${b.mawb}`}</span>}
                                                 {!b.error && (b.total || 0) > 1 && <button type="button" onClick={() => reBoxes(b)} className={`block text-[10px] font-extrabold ${b.pieces ? 'text-[#D55C48]' : 'text-gray-400'} hover:underline`}>{(b.pieces ? `Boxes ${b.pieces.join(', ')} of ${b.total}` : `All ${b.total} boxes`) + ' · change'}</button>}</td>
                                             <td className="p-3" data-label="Status">{b.error ? '' : b.offline ? <span className="pill-tag">No signal</span> : <span className="pill-tag pill-coral">{b.status || 'New'}</span>}</td>
                                             {eachDocket && <td className="p-2" data-label="Docket / LR no.">{!b.error && <input className="field !py-1.5 !w-36" data-docket={b.awb} value={b.docket || ''} placeholder="Docket / LR" aria-label={`Docket number for ${b.awb}`}

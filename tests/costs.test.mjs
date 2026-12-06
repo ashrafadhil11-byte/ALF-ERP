@@ -41,6 +41,19 @@ test('status: shipments with some boxes ticked go one by one, the rest in one ba
     assert.deepEqual(calls.find(c => c.url.endsWith('rpc/set_status')).body.p_awbs, ['A2']);
 });
 
+test('status: the date & time entered goes with box-only updates too', async () => {
+    const calls = fake(STAFF, {
+        '/rest/v1/statuses?code=eq.': () => [{ code: 'OUTBOUND_HUB', label: 'In Transit to Hub', requires: [] }],
+        '/rest/v1/bookings?awb=in.': () => [{ awb: 'A1', branch_code: 'SLL' }, { awb: 'A2', branch_code: 'SLL' }],
+        'rpc/set_status_pieces': () => ({ updated: 1 }),
+        'rpc/set_status': () => 1
+    });
+    const at = '2026-12-05T06:30:00.000Z';
+    await status(req('POST', { body: { awbs: ['A1', 'A2'], code: 'OUTBOUND_HUB', pieces: { A1: [1] }, event_at: at } }), res());
+    assert.equal(calls.find(c => c.url.includes('set_status_pieces')).body.p_event_at, at);
+    assert.equal(calls.find(c => c.url.endsWith('rpc/set_status')).body.p_event_at, at);
+});
+
 test('status: ?boxes= lists the boxes; other branch hidden from staff', async () => {
     fake(STAFF, { '/rest/v1/bookings?or=': () => [{ id: 'b', awb: 'A1', branch_code: 'SLL', booking_pieces: [{ piece_no: 2 }, { piece_no: 1 }] }] });
     let r = res();

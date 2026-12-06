@@ -99,7 +99,7 @@ export default async function handler(req, res) {
                     p_awb: a, p_pieces: picked[a].map(Number).filter(Number.isInteger), p_code: status.code, p_user_id: session.user.id,
                     p_user_name: session.employee?.full_name || session.user.email, p_branch: session.branch || 'HQ',
                     p_location: b.location ? String(b.location).trim() : null, p_remark: remark,
-                    p_allow_back: CAN_GO_BACK.includes(session.role), p_source: 'scan'
+                    p_allow_back: CAN_GO_BACK.includes(session.role), p_source: 'scan', p_event_at: b.event_at || null
                 })
             });
             const po = await rp.json().catch(() => ({}));
