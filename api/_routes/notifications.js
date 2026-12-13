@@ -8,7 +8,8 @@
 //   cash sent → the receiving location; cash received → the sender; payment requests → Main Office,
 //   paid / rejected → the branch; material requests → the warehouse, dispatched / rejected → the branch,
 //   received → the warehouse; cargo manifest received → the sender; a shared agent bill → each branch;
-//   leave asked → the branch's managers (head office: all), approved / rejected → the person who asked.
+//   leave asked → the branch's managers (head office: all), approved / rejected → the person who asked;
+//   every new update of a shipment you asked to hear about ("Notify me", 056).
 // Your own actions are left out.
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { canMainOffice } from '../_lib/pin.js';
@@ -180,6 +181,22 @@ export async function notificationItems(session) {
         }))
     ];
 
+    // Notify me: each update saved since you asked (back-dated ones count when they are saved: recorded_at)
+    const watched = await get(`shipment_watchers?employee_id=eq.${enc(me)}&select=booking_id,created_at,bookings(awb,consignee,dest_country)&limit=200`);
+    const watchEvents = watched.length
+        ? await get(`tracking_events?booking_id=in.(${watched.map(w => enc(w.booking_id)).join(',')})&recorded_at=gte.${enc(since)}${notMine}&select=id,booking_id,status,location,remark,event_at,recorded_at,created_by_name,source&order=recorded_at.desc&limit=${LIMIT}`)
+        : [];
+    const watchOf = Object.fromEntries(watched.map(w => [w.booking_id, w]));
+    const followed = watchEvents.filter(e => watchOf[e.booking_id] && e.recorded_at >= watchOf[e.booking_id].created_at).map(e => {
+        const w = watchOf[e.booking_id], b = w.bookings || {};
+        const when = new Date(e.event_at).toLocaleString('en-GB', { timeZone: 'Asia/Muscat', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+        return {
+            id: `sw-${e.id}`, kind: 'inbound', at: e.recorded_at, href: `shipments.html?awb=${enc(b.awb || '')}`,
+            title: `${e.status} · ${b.awb || ''}`,
+            body: [b.consignee, e.location, when, e.remark, e.source === 'carrier_api' ? 'carrier update' : e.created_by_name].filter(Boolean).join(' · ')
+        };
+    });
+
     const [events, manifests, carrier] = await Promise.all([
         get(`tracking_events?event_at=gte.${enc(since)}&status_code=in.(${codes})${notMine}&select=id,status_code,status,remark,event_at,created_by_name,bookings!inner(awb,branch_code,current_status_code)${inBranch}&order=event_at.desc&limit=${LIMIT}`),
         branch || isAdmin
@@ -188,8 +205,10 @@ export async function notificationItems(session) {
         isAdmin ? get(`bookings?carrier_error=not.is.null&updated_at=gte.${enc(since)}&select=awb,carrier,carrier_error,updated_at&order=updated_at.desc&limit=10`) : []
     ]);
 
+    const shown = new Set(followed.map(f => f.id.slice(3)));   // a followed exception shows once
     return [
         ...between,
+        ...followed,
         ...manifests.map(m => {
             const left = (m.transfers || []).filter(t => t.status === 'pending').length;
             return {
@@ -200,7 +219,7 @@ export async function notificationItems(session) {
         }),
         // a problem shows only while the shipment is still in that problem — once it moved on (e.g. delivered after a
         // failed attempt) it is solved and leaves the bell and Farah's check-in. Reviews always show.
-        ...events.filter(e => e.status_code === 'REVIEWED' || e.bookings?.current_status_code === e.status_code).map(e => ({
+        ...events.filter(e => !shown.has(String(e.id)) && (e.status_code === 'REVIEWED' || e.bookings?.current_status_code === e.status_code)).map(e => ({
             id: `ev-${e.id}`, kind: e.status_code === 'REVIEWED' ? 'review' : 'exception', at: e.event_at,
             href: `shipments.html?awb=${enc(e.bookings.awb)}`,
             title: e.status_code === 'REVIEWED' ? `New review · ${e.bookings.awb}` : `${e.status} · ${e.bookings.awb}`,

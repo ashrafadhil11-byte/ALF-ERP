@@ -10,6 +10,7 @@ import { openPacking } from './PackingList';
 import { openPayment, PayTag, type Money } from './PaymentDialog';
 import { useLive } from '../lib/live';
 import { toast } from '../lib/toast';
+import { enablePush, pushState } from '../lib/push';
 import type { IconName } from '../lib/icons';
 
 export const STAGE_ICONS: IconName[] = ['box', 'clipboard', 'truck', 'warehouse', 'stamp', 'plane', 'building', 'truck', 'boxCheck'];
@@ -28,6 +29,26 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
     statusInfo.current = Object.fromEntries((statusQ.data?.statuses || []).map((s: any) => [s.code, s]));
     const drawerOpen = Boolean(awb);
     const [card, setCard] = useState<{ state: 'loading' } | { state: 'error'; msg: string } | { state: 'ok'; b: any; events: any[]; money?: Money | null }>({ state: 'loading' });
+    const [watching, setWatching] = useState(false);
+    const [watchBusy, setWatchBusy] = useState(false);
+    // Notify me: every update of this shipment comes to my bell — and as a phone / desktop alert when they are on
+    async function toggleWatch(a: string) {
+        const on = !watching;
+        setWatchBusy(true);
+        try {
+            // turning it on is a tap: the moment the browser lets us ask for alerts on this device
+            let alerts = await pushState().catch(() => 'unsupported' as const);
+            if (on && alerts === 'off') alerts = await enablePush().catch(() => 'off' as const);
+            await api('/api/bookings', { method: 'POST', body: { action: 'watch', awb: a, on } });
+            setWatching(on);
+            toast(true, !on ? `You will no longer be notified about ${a}.`
+                : alerts === 'on' ? `You will be notified of every update on ${a}, also on this device.`
+                : alerts === 'denied' ? `Updates on ${a} will be in your bell. Alerts are blocked in this browser's settings.`
+                : alerts === 'needs-install' ? `Updates on ${a} will be in your bell. For phone alerts, add the app to your Home Screen.`
+                : `You will be notified of every update on ${a} in your bell.`);
+        } catch (e) { toast(false, (e as Error).message); }
+        setWatchBusy(false);
+    }
     const [cardTab, setCardTab] = useState<'info' | 'track' | 'pod'>('info');
     const [pod, setPod] = useState<{ b: any; list: any[] } | null>(null);
     const [copied, setCopied] = useState(false);
@@ -36,9 +57,9 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
         const mine = ++drawerSeq.current;
         setCard({ state: 'loading' }); setCardTab('info'); setPod(null); setCopied(false);
         try {
-            const { booking, events, money } = await api('/api/bookings?awb=' + encodeURIComponent(a));
+            const { booking, events, money, watching: w } = await api('/api/bookings?awb=' + encodeURIComponent(a));
             if (mine !== drawerSeq.current) return;
-            setCard({ state: 'ok', b: booking, events, money });
+            setCard({ state: 'ok', b: booking, events, money }); setWatching(Boolean(w));
             loadPod(booking, mine);
         } catch (e) { if (mine === drawerSeq.current) setCard({ state: 'error', msg: (e as Error).message }); }
     }
@@ -153,6 +174,10 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
                                 <span className={`pill-tag ${statusTone}`}>{b.current_status || 'New'}</span>
                                 <span className="pill-tag pill-gray">{b.branch_code || '—'}</span>
                                 <span className="pill-tag pill-gray">{b.intake_mode === 'pickup' ? 'Pickup' : 'Drop-off'}</span>
+                                <button type="button" id="watchBtn" aria-pressed={watching} disabled={watchBusy} onClick={() => toggleWatch(b.awb)}
+                                    title={watching ? 'You get every update of this shipment. Tap to stop.' : 'Get every update of this shipment in your bell and as a phone alert'}
+                                    className={`pill-tag inline-flex items-center gap-1 cursor-pointer ${watching ? '!bg-[#111827] !text-white' : '!bg-white !text-gray-700 border border-gray-200'}`}>
+                                    <Icon name="bell" cls="w-3 h-3" />{watching ? 'Notifying you' : 'Notify me'}</button>
                             </div>
                         </div>
                     </section>

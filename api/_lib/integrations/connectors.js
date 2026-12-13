@@ -128,6 +128,36 @@ export function alfarhaPayment(o = {}) {
     return { status, paid, method };
 }
 
+// Al-Farha Online sends phone numbers without the country code ("91607441", "6201902617"): the code comes from the
+// order's country (sender: order_from, receiver: receiver_country). [dial code, national length (0 = any)]
+const DIAL = {
+    oman: ['968', 8], india: ['91', 10], nepal: ['977', 10], pakistan: ['92', 10], bangladesh: ['880', 10], 'sri lanka': ['94', 9],
+    philippines: ['63', 10], indonesia: ['62', 0], 'united arab emirates': ['971', 9], uae: ['971', 9], 'saudi arabia': ['966', 9], ksa: ['966', 9],
+    qatar: ['974', 8], kuwait: ['965', 8], bahrain: ['973', 8], yemen: ['967', 9], egypt: ['20', 10], sudan: ['249', 9], ethiopia: ['251', 9],
+    kenya: ['254', 9], uganda: ['256', 9], tanzania: ['255', 9], somalia: ['252', 0], afghanistan: ['93', 9], myanmar: ['95', 0], jordan: ['962', 9],
+    syria: ['963', 9], lebanon: ['961', 0], iran: ['98', 10], iraq: ['964', 10], thailand: ['66', 9], malaysia: ['60', 0], vietnam: ['84', 9],
+    'united kingdom': ['44', 10], uk: ['44', 10], 'united states': ['1', 10], usa: ['1', 10], canada: ['1', 10], australia: ['61', 9]
+};
+/** "6201902617" + "India" → "+91 6201902617"; a number that already has a code keeps it; unknown country → as sent */
+export function alfarhaPhone(v, country) {
+    let t = String(v ?? '').trim().replace(/^'/, '');
+    if (!t) return null;
+    if (/^(\+|00)/.test(t)) { const d = t.replace(/^00/, '').replace(/\D/g, ''); return d ? `+${d}` : null; }
+    let d = t.replace(/\D/g, '').replace(/^0+/, '');                                                                          // trunk 0
+    if (!d) return null;
+    const hit = DIAL[String(country ?? '').trim().toLowerCase()];
+    if (!hit) return d;
+    const [code, len] = hit;
+    if (d.startsWith(code) && (len ? d.length === code.length + len : d.length > code.length + 7)) d = d.slice(code.length);   // sent with its code, no +
+    return `+${code} ${d}`;
+}
+/** Al-Farha Online "order_item": [{ items: "CLOTHS, UTENSILLS,", unit: "KG" }] → "Cloths, Utensills" (the shipment's contents) */
+export function alfarhaItems(resp = {}) {
+    const list = Array.isArray(resp?.order_item) ? resp.order_item : [];
+    const words = list.flatMap(i => String(i?.items ?? i?.item ?? '').split(/[,;\n]+/)).map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    return [...new Set(words.map(w => w.toLowerCase()))].map(w => w.replace(/\b\w/g, c => c.toUpperCase())).join(', ').slice(0, 500) || null;
+}
+
 // Saudi National Address short address: 4 letters + 4 digits, e.g. RAAA2919
 /** Al-Farha Online "order_box" (top level, beside data): [{ box_num, o_box_weight, o_box_packed_items }] → the booking's
  *  boxes in box order, same shape as a counter booking ({ weight, l, w, h, vol }). Empty when the order has no box list. */
@@ -211,11 +241,11 @@ export default {
                 source: 'alfarhaonline',
                 branch_code: branch.branch_code,
                 shipper: properCase(o.sender_name) || null,
-                shipper_phone: first(o.sender_phone, o.sender_whatsappno) || null,
+                shipper_phone: alfarhaPhone(first(o.sender_phone, o.sender_whatsappno), first(o.order_from, 'Oman')),
                 // the shipper's ID (civil ID / passport) as Al-Farha Online has it ("0" or empty = none)
                 shipper_id_no: (() => { const id = clean(first(o.sender_id, o.sender_civil_id, o.sender_idno)); return id && !/^0+$/.test(id) ? id : null; })(),
                 consignee: properCase(o.receiver_name) || null,
-                consignee_phone: first(o.receiver_mobile, o.receiver_phone, o.receiver_whatsapp) || null,
+                consignee_phone: alfarhaPhone(first(o.receiver_mobile, o.receiver_phone, o.receiver_whatsapp), o.receiver_country),
                 consignee_address: address || null,
                 origin_city: branch.location || branch.branch_name || null,
                 origin_country: properCase(first(o.order_from, 'Oman')),
@@ -226,9 +256,12 @@ export default {
                 pieces: Number.isFinite(pieces) && pieces > 0 ? pieces : 1,
                 boxes: boxes.length ? boxes : undefined,
                 declared_value: num(first(o.declared_value)),
-                amount: num(first(o.amount, o.total_amount, o.net_amount, o.grand_total)),
+                contents: alfarhaItems(resp),
+                // the order's invoice total (updated API: grand_amount, at the top level)
+                amount: num(first(resp.grand_amount, o.grand_amount, o.amount, o.total_amount, o.net_amount, o.grand_total)),
                 payment_method: alfarhaPayment(o).method,
-                raw: { ...o, total_box: resp.total_box, total_weight: resp.total_weight, order_box: Array.isArray(resp.order_box) ? resp.order_box : undefined },
+                raw: { ...o, total_box: resp.total_box, total_weight: resp.total_weight, grand_amount: resp.grand_amount ?? o.grand_amount,
+                       order_box: Array.isArray(resp.order_box) ? resp.order_box : undefined, order_item: Array.isArray(resp.order_item) ? resp.order_item : undefined },
                 fetched_at: new Date().toISOString()
             };
         },
@@ -239,7 +272,7 @@ export default {
             const resp = await call('getOrder', { orderNo: input.value });
             const o = resp.data[0];
             const bx = alfarhaBoxes(resp);
-            return { ok: true, message: `Found ${o.o_unique_id}: ${o.sender_name} → ${o.receiver_name}, ${o.receiver_country} (${resp.total_box} box, ${resp.total_weight} kg${bx.length ? ` · boxes ${bx.map(b => b.weight ?? '?').join(' + ')} kg` : ''})` };
+            return { ok: true, message: `Found ${o.o_unique_id}: ${o.sender_name} → ${o.receiver_name}, ${o.receiver_country} (${resp.total_box} box, ${resp.total_weight} kg${resp.grand_amount != null ? `, total ${resp.grand_amount}` : ''}${bx.length ? ` · boxes ${bx.map(b => b.weight ?? '?').join(' + ')} kg` : ''})` };
         }
     },
 

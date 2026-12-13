@@ -7,12 +7,14 @@
 //   POST   { action:'create', awb, fields, branch?, source?, external_ref?, raw? }   save one shipment
 //   POST   { action:'create_many', rows:[{ awb, ...fields }], branch? }            CSV upload (after review)
 //   POST   { action:'import', order_nos:[...], branch?, intake_mode? }            bulk import without review
+//   POST   { action:'watch', awb, on }                                            Notify me: every update of this shipment
+//                                                                                  goes to my bell / phone (or stop)
 //   PATCH  { awb, fields }                edit details (logged on the timeline)
 //   DELETE ?awb=XXX                       delete (managers and admins only)
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { autoInvoice, bookingMoney, bookingPayment, pickPayAccount, receiveAccounts } from '../_lib/accounts.js';
 import { callApi, loadIntegration } from '../_lib/integrations/http.js';
-import CONNECTORS, { alfarhaPayment, alfarhaBoxes, packedItems } from '../_lib/integrations/connectors.js';
+import CONNECTORS, { alfarhaPayment, alfarhaBoxes, alfarhaItems, packedItems } from '../_lib/integrations/connectors.js';
 import { cleanOrderNo, cleanFields } from '../_lib/booking-map.js';
 import { customerUpdates } from '../_lib/customerEmail.js';
 import { validEmail } from '../_lib/customerEmail.js';
@@ -140,8 +142,12 @@ export default async function handler(req, res) {
             const q = req.query || {};
             if (q.awb) {
                 const booking = await findBooking(q.awb);
-                const ev = await fetch(`${rest}/tracking_events?booking_id=eq.${booking.id}&select=status,status_code,location,remark,event_at,created_by_name,source&order=event_at.desc`, { headers: serviceHeaders() });
-                return res.status(200).json({ booking, events: ev.ok ? await ev.json() : [], can_delete: CAN_DELETE.includes(session.role), money: await bookingMoney(booking.awb).catch(() => null) });
+                const [ev, watch] = await Promise.all([
+                    fetch(`${rest}/tracking_events?booking_id=eq.${booking.id}&select=status,status_code,location,remark,event_at,created_by_name,source&order=event_at.desc`, { headers: serviceHeaders() }),
+                    fetch(`${rest}/shipment_watchers?booking_id=eq.${booking.id}&employee_id=eq.${enc(session.user.id)}&select=created_at`, { headers: serviceHeaders() })
+                ]);
+                return res.status(200).json({ booking, events: ev.ok ? await ev.json() : [], can_delete: CAN_DELETE.includes(session.role), money: await bookingMoney(booking.awb).catch(() => null),
+                    watching: watch.ok ? (await watch.json()).length > 0 : false });
             }
             const branch = isAdmin ? q.branch : session.branch;
             const filters = ['archived=is.false'];
@@ -189,6 +195,17 @@ export default async function handler(req, res) {
             } catch (e) { throw new UserError(e.message, e.status || 400); }
         }
 
+        // ---------------- NOTIFY ME (each update of this shipment → my bell and phone alerts) ----------------
+        if (req.method === 'POST' && body.action === 'watch') {
+            const booking = await findBooking(body.awb);
+            const on = body.on !== false;
+            const r = on
+                ? await fetch(`${rest}/shipment_watchers?on_conflict=employee_id,booking_id`, { method: 'POST', headers: { ...serviceHeaders(), Prefer: 'resolution=ignore-duplicates,return=minimal' }, body: JSON.stringify({ employee_id: session.user.id, booking_id: booking.id }) })
+                : await fetch(`${rest}/shipment_watchers?employee_id=eq.${enc(session.user.id)}&booking_id=eq.${booking.id}`, { method: 'DELETE', headers: { ...serviceHeaders(), Prefer: 'return=minimal' } });
+            if (!r.ok) throw new UserError('Could not save that. Try again.', 500);
+            return res.status(200).json({ success: true, watching: on, awb: booking.awb });
+        }
+
         // ---------------- PREVIEW (fetch, don't save) ----------------
         if (req.method === 'POST' && body.action === 'preview') {
             const orderNo = cleanOrderNo(body.order_no);
@@ -212,6 +229,8 @@ export default async function handler(req, res) {
                 const id = String(body.raw.sender_id ?? '').trim();
                 if (id && !/^0+$/.test(id)) fields.shipper_id_no = id.slice(0, 40);
             }
+            // …and its items (order_item) as the contents, when staff left them empty
+            if (fromApi && !fields.contents && body.raw && typeof body.raw === 'object') fields.contents = alfarhaItems(body.raw) || undefined;
 
             // Full booking form: reference D B C NNNNNN generated in the database (imports keep their own number).
             let awb = cleanOrderNo(body.awb);

@@ -4,7 +4,7 @@ import assert from 'node:assert';
 import bookings from '../api/_routes/bookings.js';
 import status from '../api/_routes/status.js';
 import { cleanOrderNo } from '../api/_lib/booking-map.js';
-import CONNECTORS from '../api/_lib/integrations/connectors.js';
+import CONNECTORS, { alfarhaPhone, alfarhaItems } from '../api/_lib/integrations/connectors.js';
 
 process.env.SUPABASE_URL = 'https://x.supabase.co';
 
@@ -40,13 +40,30 @@ test('alfarhaonline.toBooking: maps the documented response', () => {
     const r = CONNECTORS.alfarhaonline.toBooking(DOC_RESPONSE, '412 0431', { branch_code: 'SLL', location: 'Salalah' });
     assert.deepEqual(
         [r.awb, r.external_ref, r.shipper, r.shipper_phone, r.consignee, r.consignee_phone, r.dest_city, r.dest_country, r.package_type, r.pieces, r.weight, r.origin_city],
-        ['4120431', '4120431', 'Sangita Tamang', '99419783', 'Subash Tamang', '9843468814', 'Bhaktapur', 'Nepal', 'Air Freight', 1, 21.5, 'Salalah']);
+        ['4120431', '4120431', 'Sangita Tamang', '+968 99419783', 'Subash Tamang', '+977 9843468814', 'Bhaktapur', 'Nepal', 'Air Freight', 1, 21.5, 'Salalah']);
     assert.equal(r.consignee_address, 'GATTTHAGHAR  MARG BISAUNI RESTO, BHAKTAPUR, BHAKTAPUR, BAGMATI PROVINCE'); // "X" and pincode 0 dropped
     assert.equal(r.raw.total_weight, 21.5);
     assert.equal(cleanOrderNo(" 'x 1 "), 'X1');
 });
 
 const ORDER = { response: 'success', data: [{ o_unique_id: 'ALF1', sender_name: 'A', receiver_name: 'B', receiver_country: 'Nepal' }] };
+test('alfarhaonline: phones get the code of the order country; invoice total and items from the updated API', () => {
+    assert.equal(alfarhaPhone('91607441', 'Oman'), '+968 91607441');
+    assert.equal(alfarhaPhone('6201902617', 'India'), '+91 6201902617');
+    assert.equal(alfarhaPhone('916201902617', 'India'), '+91 6201902617');     // sent with its code, no +
+    assert.equal(alfarhaPhone('9198765432', 'India'), '+91 9198765432');       // 10 digits: a number that starts with 91
+    assert.equal(alfarhaPhone('096891607441', 'Oman'), '+968 91607441');
+    assert.equal(alfarhaPhone('+91 98765 43210', 'Oman'), '+919876543210');    // has its own code
+    assert.equal(alfarhaPhone('', 'Oman'), null);
+    assert.equal(alfarhaItems({ order_item: [{ items: 'CLOTHS, UTENSILLS,', unit: 'KG' }, { items: 'cloths; toys' }] }), 'Cloths, Utensills, Toys');
+    const resp = { response: 'success', data: [{ o_unique_id: '322 16245', order_from: 'Oman', sender_name: 'NANHE KUMAR DAS', sender_phone: '91607441', receiver_name: 'NATHUNI DAS',
+        receiver_mobile: '6201902617', receiver_country: 'India', cargotype: 'SEA' }], order_box: [{ o_box_weight: '32.40', o_box_packed_items: null, box_num: 1 }],
+        order_item: [{ items: 'CLOTHS, UTENSILLS,', unit: 'KG' }], total_box: 1, total_weight: '32.40', grand_amount: '35.90' };
+    const r = CONNECTORS.alfarhaonline.toBooking(resp, '322 16245', { branch_code: 'SLL', location: 'Salalah' });
+    assert.deepEqual([r.shipper_phone, r.consignee_phone, r.amount, r.contents, r.weight, r.raw.grand_amount, r.raw.order_item.length],
+        ['+968 91607441', '+91 6201902617', 35.9, 'Cloths, Utensills', 32.4, '35.90', 1]);
+});
+
 const importRoutes = (extra = {}) => ({
     '/rest/v1/branches': () => [{ branch_code: 'MCT', branch_name: 'Muscat', location: 'Muscat' }],
     '/rest/v1/integrations?adapter': () => [{ id: 'i1', adapter: 'alfarhaonline', active: true, base_url: 'https://api.test', secret: { api_key: 'K' } }],

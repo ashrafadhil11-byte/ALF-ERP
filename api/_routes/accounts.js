@@ -7,6 +7,8 @@
 // GET  ?view=quote&branch&dest&cargo&boxes=<JSON [{weight,l,w,h,commodity}]>   (or &kg&pieces for a simple quote)
 // GET  ?view=booking_options&branch&dest      packages, extra charges, materials, commodities (any role)
 // GET  ?view=pricing | materials | purchases | parties | costs | profit | inventory | requests | internal   (branch manager +)
+// GET  ?view=statement&party=ID&from&to[&branch]   an agent / supplier's statement of account: bills (what we owe) and
+//                                                  payments, opening balance and running balance, per currency
 // GET  ?view=overview|invoices|invoice&id|payments|expenses|balances|cash&date|rates|ledger&from&to|journal   [&branch]
 // POST { action: invoice | payment | invoice_void | payment_void | expense | expense_void | cash_close | cash_reopen (admins)
 //                | rate_save | rate_delete | account_save | journal, ... }
@@ -279,6 +281,40 @@ export default async function handler(req, res) {
                 const owed = {};
                 [...pur, ...cb].forEach(o => { if (!o.supplier_id) return; const k = `${o.supplier_id}|${o.currency}`; owed[k] = (owed[k] || 0) + +o.balance; });
                 return res.status(200).json({ can_set_opening: full, parties: parties.map(x => ({ ...x, openings: openings.filter(o => o.supplier_id === x.id), owed: Object.entries(owed).filter(([k]) => k.startsWith(x.id + '|')).map(([k, v]) => ({ currency: k.split('|')[1], balance: Math.round(v * 1000) / 1000 })) })) });
+            }
+            if (view === 'statement') {
+                const id = Number(q.party);
+                const party = Number.isInteger(id) && id > 0 ? (await get(`suppliers?id=eq.${id}&select=*`))[0] : null;
+                if (!party) throw new UserError('Choose the agent / supplier.');
+                const [bills, buys, pays] = await Promise.all([
+                    get(`cost_bills?supplier_id=eq.${id}&status=neq.void${bf(branch)}&select=id,bill_no,branch_code,cost_type,description,currency,amount,bill_ref,bill_date,consolidations(mawb,kind),bookings(awb)&order=bill_date,id&limit=3000`),
+                    get(`purchases?supplier_id=eq.${id}&status=neq.void${bf(branch)}&select=id,purchase_no,branch_code,currency,total,bill_ref,purchase_date,notes&order=purchase_date,id&limit=3000`),
+                    get(`supplier_payments?supplier_id=eq.${id}&void=is.false&select=id,payment_no,branch_code,paid_from_branch,currency,amount,method,reference,paid_at,cost_bill_id,purchase_id&order=paid_at,id&limit=5000`)
+                ]);
+                // a branch's statement: payments on its own bills (Main Office may have paid them)
+                const billIds = new Set(bills.map(b => b.id)), buyIds = new Set(buys.map(b => b.id));
+                const myPays = branch ? pays.filter(p => (p.cost_bill_id && billIds.has(p.cost_bill_id)) || (p.purchase_id && buyIds.has(p.purchase_id)) || (!p.cost_bill_id && !p.purchase_id && p.branch_code === branch)) : pays;
+                const billNo = Object.fromEntries([...bills.map(b => [`c${b.id}`, b.bill_no]), ...buys.map(b => [`p${b.id}`, b.purchase_no])]);
+                const TYPE = { freight: 'Freight', customs: 'Customs & clearance', trucking: 'Trucking', handling: 'Handling', other: 'Other', opening: 'Opening balance' };
+                const day = (t) => String(t || '').slice(0, 10);
+                const all = [
+                    ...bills.map(b => ({ date: b.bill_date, kind: b.cost_type === 'opening' ? 'opening' : 'bill', ref: b.bill_no, their_ref: b.bill_ref || '', branch: b.branch_code, currency: b.currency, billed: +b.amount, paid: 0,
+                        what: [TYPE[b.cost_type] || b.cost_type, b.consolidations ? `${String(b.consolidations.kind || '').toUpperCase()} ${b.consolidations.mawb}` : b.bookings?.awb ? `AWB ${b.bookings.awb}` : '', b.description && b.description !== 'Opening balance' ? b.description.replace(/^Opening balance · /, '') : ''].filter(Boolean).join(' · ') })),
+                    ...buys.map(b => ({ date: b.purchase_date, kind: 'purchase', ref: b.purchase_no, their_ref: b.bill_ref || '', branch: b.branch_code, currency: b.currency, billed: +b.total, paid: 0, what: ['Purchase', b.notes].filter(Boolean).join(' · ') })),
+                    ...myPays.map(p => ({ date: day(p.paid_at), kind: 'payment', ref: p.payment_no, their_ref: p.reference || '', branch: p.paid_from_branch || p.branch_code, currency: p.currency, billed: 0, paid: +p.amount,
+                        what: [`Paid · ${p.method === 'bank' ? 'bank' : p.method}`, billNo[p.cost_bill_id ? `c${p.cost_bill_id}` : `p${p.purchase_id}`] && `for ${billNo[p.cost_bill_id ? `c${p.cost_bill_id}` : `p${p.purchase_id}`]}`].filter(Boolean).join(' ') }))
+                ].sort((a, b) => a.date.localeCompare(b.date) || (a.kind === 'payment') - (b.kind === 'payment'));
+                const r3 = (v) => Math.round(v * 1000) / 1000;
+                const currencies = [...new Set(all.map(l => l.currency))].sort().map(cur => {
+                    const mine = all.filter(l => l.currency === cur);
+                    const before = mine.filter(l => l.date < from), inside = mine.filter(l => l.date >= from && l.date <= to);
+                    let bal = r3(before.reduce((s, l) => s + l.billed - l.paid, 0));
+                    const opening = bal;
+                    const lines = inside.map(l => { bal = r3(bal + l.billed - l.paid); return { ...l, balance: bal }; });
+                    return { currency: cur, opening, billed: r3(inside.reduce((s, l) => s + l.billed, 0)), paid: r3(inside.reduce((s, l) => s + l.paid, 0)), closing: bal, lines };
+                }).filter(c => c.lines.length || c.opening);
+                return res.status(200).json({ party: { id: party.id, name: party.name, kind: party.kind, phone: party.phone, email: party.email, address: party.address, city: party.city, country: party.country, tax_no: party.tax_no },
+                    branch, from, to, currencies });
             }
             if (view === 'costs') {
                 const [bills, cons, parties] = await Promise.all([

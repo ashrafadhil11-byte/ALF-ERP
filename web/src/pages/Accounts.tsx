@@ -22,6 +22,7 @@ import './accounts.css';
 import { whatsapp } from '../lib/whatsapp';
 import { BankPickFor } from '../components/fields/BankPick';
 import { RoundOffFor } from '../components/fields/RoundOff';
+import { PartyStatement } from '../components/PartyStatement';
 import { CashDay, CashReportDialog, cashReportOpen as buildCashReport, useCashSplit, type ReportOpen } from '../components/CashClose';
 
 const THREE = ['OMR', 'BHD', 'KWD', 'JOD', 'TND', 'LYD', 'IQD'];
@@ -337,6 +338,7 @@ function AccountsPage({ only }: { only?: string }) {
     const [cashSplit, setCashSplit] = useCashSplit();
     // 'chat': WhatsApp opens with the report written and staff pick the chat (e.g. the Accounts group); 'number': one number
     const [cashReportOpen, setCashReportOpen] = useState<ReportOpen | null>(null);
+    const [stParty, setStParty] = useState<{ id: number; name: string } | null>(null);   // an agent / supplier's statement
 
     const setRange = (r: string) => {
         const t = iso(new Date());
@@ -1119,7 +1121,7 @@ function AccountsPage({ only }: { only?: string }) {
             const KL: Record<string, string> = { supplier: 'Supplier', agent: 'Agent', both: 'Supplier & agent' };
             const kf = cache.current.partyKind || 'all';
             return <>{toolbar(opts([['all', 'All'], ['agent', 'Agents'], ['supplier', 'Suppliers']], 'data-pkind', kf, k => setCache('partyKind', k)), addBtn('Add supplier / agent', () => editSupplier()))}
-                {table([['Name'], ['Type'], ['Services'], ['Contact'], ['Terms'], ['We owe', 'right'], ...(d.can_set_opening ? [['']] as any : [])], d.parties.filter((p: any) => kf === 'all' || p.kind === kf || p.kind === 'both').map((p: any) => (
+                {table([['Name'], ['Type'], ['Services'], ['Contact'], ['Terms'], ['We owe', 'right'], ['']], d.parties.filter((p: any) => kf === 'all' || p.kind === kf || p.kind === 'both').map((p: any) => (
                     <tr key={p.id} className={`${p.active ? '' : 'opacity-50'} hover:bg-[#F8F8FA] cursor-pointer`} data-party={p.id} onClick={() => editSupplier(p.id)}>
                         <td className="p-3 pl-4" data-label="Name"><span className="font-extrabold">{p.name}</span>{p.contact_person && <span className="block text-[10px] text-gray-400">{p.contact_person}</span>}</td>
                         <td className="p-3" data-label="Type"><span className={`pill-tag ${p.kind === 'agent' ? 'pill-dark' : p.kind === 'both' ? 'pill-coral' : 'pill-gray'}`}>{KL[p.kind] || p.kind}</span></td>
@@ -1127,7 +1129,8 @@ function AccountsPage({ only }: { only?: string }) {
                         <td className="p-3" data-label="Contact">{p.phone || ''}{p.email && <span className="block text-[10px] text-gray-400">{p.email}</span>}</td>
                         <td className="p-3" data-label="Terms">{p.payment_terms_days ? `${p.payment_terms_days} days` : 'Cash'}</td>
                         <td className="p-3 pr-4 text-right" data-label="We owe">{p.owed.length ? p.owed.map((o: any, i: number) => <span key={i} className="block font-extrabold text-[#D55C48] money">{money(o.currency, o.balance)}</span>) : '—'}{(p.openings || []).length > 0 && <span className="block text-[10px] text-gray-400">{`incl. opening ${p.openings.map((o: any) => `${o.branch_code} ${fmt(o.currency, +o.amount - +o.paid)}`).join(', ')}`}</span>}</td>
-                        {d.can_set_opening && <td className="p-3 pr-4 text-right" data-label=""><button type="button" className="btn btn-light btn-sm whitespace-nowrap" data-set-opening={p.id} onClick={e => { e.stopPropagation(); setOpening(p); }}>Opening balance</button></td>}</tr>)), 'No suppliers or agents yet.')}</>;
+                        <td className="p-3 pr-4 text-right whitespace-nowrap" data-label=""><button type="button" className="btn btn-dark btn-sm" data-statement-for={p.id} onClick={e => { e.stopPropagation(); setStParty({ id: p.id, name: p.name }); }}><Icon name="receipt" cls="w-3.5 h-3.5" />Statement</button>
+                            {d.can_set_opening && <>{' '}<button type="button" className="btn btn-light btn-sm whitespace-nowrap" data-set-opening={p.id} onClick={e => { e.stopPropagation(); setOpening(p); }}>Opening balance</button></>}</td></tr>)), 'No suppliers or agents yet.')}</>;
         },
         costs: d => {
             const sub = cache.current.costSub || 'bills';
@@ -1297,6 +1300,7 @@ function AccountsPage({ only }: { only?: string }) {
                 </div>
             </div>
             {cashReportOpen && <CashReportDialog r={cashReportOpen} onClose={() => setCashReportOpen(null)} />}
+            <PartyStatement party={stParty} branch={curBranch() || undefined} onClose={() => setStParty(null)} />
         </AppFrame>
     );
 }
