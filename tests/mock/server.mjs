@@ -312,7 +312,7 @@ http.createServer((req, res) => {
       allocation: [{ awb: 'AFC-849231', basis: 0.108, share: 0.3, currency: 'OMR', allocated: 36 }, { awb: 'AFC-849232', basis: 0.252, share: 0.7, currency: 'OMR', allocated: 84 }] });
   }
   if (u.pathname === '/api/accounts' && req.method === 'GET' && u.searchParams.get('view') === 'statement') return send({ party: { id: +u.searchParams.get('party'), name: 'Maersk Agent', kind: 'agent', phone: '+968 2400 1111', email: 'ops@agent.example', city: 'Muscat', country: 'Oman' },
-    branch: u.searchParams.get('branch') || null, from: u.searchParams.get('from'), to: u.searchParams.get('to'), currencies: [{ currency: 'OMR', opening: 40, billed: 290, paid: 240, closing: 90, lines: [
+    branch: u.searchParams.get('branch') || null, from: u.searchParams.get('from'), to: u.searchParams.get('to'), currencies: [{ currency: 'OMR', opening: 40, billed: 290, paid: 240, closing: 90, oldest_unpaid: '2026-11-18', lines: [
       { date: '2026-11-05', kind: 'bill', ref: 'CST-ALFSLL-000002', their_ref: 'INV-77', branch: 'ALFSLL', what: 'Freight · CONTAINER MSKU1234567', billed: 250, paid: 0, balance: 290 },
       { date: '2026-11-08', kind: 'payment', ref: 'SP-ALFSLL-000004', their_ref: 'TT-1', branch: 'ALFSLL', what: 'Paid · cash for CST-ALFSLL-000002', billed: 0, paid: 200, balance: 90 },
       { date: '2026-11-10', kind: 'bill', ref: 'CST-ALFSNY-000003', their_ref: '', branch: 'ALFSNY', what: 'Customs & clearance · AWB AFC-849232', billed: 40, paid: 0, balance: 130 },
@@ -570,7 +570,7 @@ http.createServer((req, res) => {
       data: [{ o_unique_id: j.order_no, order_date: '2026-12-02', booking_branch: 'AL-FARHA CARGO SALALAH', cargotype: 'SEA', order_from: 'Oman', sender_name: 'NANHE KUMAR DAS', sender_id: '76927146', sender_phone: '91607441', sender_whatsappno: '',
         receiver_name: 'NATHUNI DAS', receiver_mobile: '6201902617', receiver_aadhar_id: '', receiver_housename: 'X', receiver_postoffice: 'MATIARIYA', receiver_pincode: 845455, receiver_street: 'DHUMNAGAR', receiver_district: 'WEST CHAMPARAN',
         receiver_state: 'Bihar', receiver_country: 'India', receiver_landmark: '', receiver_whatsapp: '7644938605' }],
-      order_box: [{ o_box_weight: '32.40', o_box_packed_items: null, box_num: 1 }], order_item: [{ items: 'CLOTHS, UTENSILLS,', unit: 'KG' }], total_box: 1, total_weight: '32.40', grand_amount: '35.90' },
+      order_box: [{ o_box_weight: '49.00', o_box_packed_items: 'Cloths, Blanket set', box_num: 1 }, { o_box_weight: '37.90', o_box_packed_items: null, box_num: 2 }], order_item: [{ items: 'CLOTHS, UTENSILLS,', unit: 'KG' }], total_box: 2, total_weight: '86.90', grand_amount: '35.90' },
       j.order_no, { branch_code: 'ALFSLL', location: 'Salalah' }) })); return; }
     if (j.action==='create') return send({ result:'imported', awb: j.auto_ref ? '311000001' : j.awb, got: j });
     if (j.action==='create_many') return send({ results: j.rows.map(r=>({awb:r.awb,result:'imported'})) });

@@ -134,14 +134,28 @@ export function Shipments() {
     }
 
     const dupText = (a: string, refused: boolean) => refused ? `Shipment ${a} already exists — saving will be refused. Open it from the list to edit.` : `Shipment ${a} already exists — open it from the list to edit.`;
-    // the boxes an Al-Farha Online order came with (weight + packed items per box), shown on the review form
-    const [orderRaw, setOrderRaw] = useState<any>(null);
+    // an Al-Farha Online order on the review form: every detail it sent, in fields staff can correct before adding
+    const [ox, setOx] = useState<OrderExtra | null>(null);
+    const shipperWa = useRef<PhoneHandle>(null), receiverWa = useRef<PhoneHandle>(null);
+    const setX = (k: keyof Omit<OrderExtra, 'boxes'>) => (e: React.ChangeEvent<HTMLInputElement>) => setOx(v => v && { ...v, [k]: e.target.value });
+    function applyOrder(row: any) {
+        const x = row ? orderExtra(row) : null;
+        setOx(x);
+        if (row?.shipper_whatsapp) shipperWa.current?.setValue(String(row.shipper_whatsapp)); else shipperWa.current?.reset();
+        if (row?.receiver_whatsapp) receiverWa.current?.setValue(String(row.receiver_whatsapp)); else receiverWa.current?.reset();
+    }
+    // box rows: the total weight and the number of boxes follow them
+    function setBoxes(boxes: OrderBox[]) {
+        setOx(v => v && { ...v, boxes });
+        const kg = boxes.reduce((t, b) => t + (parseFloat(b.weight) || 0), 0);
+        setPlain(v => ({ ...v, pieces: String(Math.max(1, boxes.length)), ...(kg > 0 ? { weight: String(Math.round(kg * 100) / 100) } : {}) }));
+    }
     function openForm(m: FormState['mode'], data: any = {}) {
         form.current = { mode: m, source: data.source || 'manual', raw: data.raw || null, external_ref: data.external_ref || null, original: data.original || null };
-        setOrderRaw(form.current.source === 'alfarhaonline' && m !== 'edit' ? data.raw || null : null);
         setMode(m);
         setFormSource(form.current.source === 'alfarhaonline' ? `Source: Al-Farha Online order ${form.current.external_ref || ''}` : m === 'edit' ? '' : 'Source: manual entry');
         fillForm({ branch_code: workBranch() || branches[0]?.branch_code, ...(data.row || {}) });
+        applyOrder(form.current.source === 'alfarhaonline' && m !== 'edit' && data.row ? { ...data.row, raw: data.raw || data.row.raw } : null);
         setDup(data.exists ? { text: dupText(data.exists, true) } : null);
         setFOpen(true);
         setTimeout(() => (m === 'new' ? fetchInput.current : weightInput.current)?.focus(), 0);
@@ -155,8 +169,8 @@ export function Shipments() {
         try {
             const { row, exists } = await fetchPreview(no, fBranch);
             form.current.source = 'alfarhaonline'; form.current.raw = row.raw; form.current.external_ref = row.external_ref;
-            setOrderRaw(row.raw || null);
             fillForm(row);
+            applyOrder(row);
             setFormSource(`Source: Al-Farha Online order ${row.external_ref}`);
             setDup(exists ? { text: dupText(exists, false) } : null);
             beep(true);
@@ -200,7 +214,19 @@ export function Shipments() {
             {`${[fields.dest_city, fields.dest_country].filter(Boolean).join(', ') || 'No destination'} • ${fields.intake_mode === 'pickup' ? 'Pickup' : 'Drop-off'} • Branch ${branch || '—'}`}</span>;
         if (!await confirm({ title: 'Add this shipment?', message: <>{'Please check the details. Choose '}<b>Cancel</b>{' to go back and edit.'}{summary}</>, confirmText: 'Add shipment' })) return;
         try {
-            const out = await api('/api/bookings', { method: 'POST', body: { action: 'create', awb, fields, branch, source: f.source, external_ref: f.external_ref, raw: f.raw } });
+            const more: Record<string, unknown> = {};
+            if (ox && f.source === 'alfarhaonline') {
+                const parts = { house: ox.house.trim(), street: ox.street.trim(), landmark: ox.landmark.trim(), po: ox.po.trim(), district: ox.district.trim(), state: ox.state.trim(), pin: ox.pin.trim(), id_no: ox.rid.trim(), city: fields.dest_city || '' };
+                Object.assign(fields, {
+                    consignee_address: [parts.house, parts.street, parts.landmark, parts.po, parts.district, parts.state, parts.pin].filter(Boolean).join(', '),
+                    shipper_whatsapp: shipperWa.current?.value || '', receiver_whatsapp: receiverWa.current?.value || '',
+                    shipper_id_no: ox.sid.trim(), receiver_id_no: ox.rid.trim(), receiver_state: parts.state, receiver_district: parts.district, contents: ox.items.trim()
+                });
+                const boxes = ox.boxes.filter(b => b.weight.trim() || b.packed.trim());
+                if (boxes.length) (fields as Record<string, unknown>).boxes = boxes.map(b => ({ weight: b.weight }));
+                Object.assign(more, { receiver_parts: parts, box_items: boxes.map(b => ({ weight: parseFloat(b.weight) || null, packed: b.packed.trim() })) });
+            }
+            const out = await api('/api/bookings', { method: 'POST', body: { action: 'create', awb, fields, branch, source: f.source, external_ref: f.external_ref, raw: f.raw, ...more } });
             toast(true, `Shipment ${out.awb} added.`); beep(true);
             setFOpen(false); loadList();
             // welcome the customer on WhatsApp (asked, never automatic) — Al-Farha Online orders and counter entries alike
@@ -446,6 +472,12 @@ export function Shipments() {
                     </div>
                 </div>
 
+                {ox && <div id="orderFetched" className="flex flex-wrap items-center gap-x-5 gap-y-2 bg-[#F0FDF4] border border-green-100 rounded-2xl px-4 py-3 text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-extrabold text-green-700"><Icon name="checkCircle" cls="w-4 h-4" />{`Fetched from Al-Farha Online · order ${form.current.external_ref || ''}`}</span>
+                    {ox.date && <span><span className="text-gray-400">{'Order date '}</span><b>{ox.date}</b></span>}
+                    {ox.booked && <span><span className="text-gray-400">{'Booked at '}</span><b>{ox.booked}</b></span>}
+                    <span className="text-gray-500">Check every field below and correct it before adding.</span>
+                </div>}
                 <fieldset className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <legend className="text-[10px] font-extrabold text-gray-400 uppercase mb-2">Package</legend>
                     <div><label className="ui-label" htmlFor="f_package_type">Package type</label>
@@ -455,7 +487,6 @@ export function Shipments() {
                     <div><label className="ui-label" htmlFor="f_weight">Weight (kg)</label><input id="f_weight" ref={weightInput} className="field" type="number" step="0.01" min="0" placeholder="0.00" value={plain.weight} onChange={setP('weight')} /></div>
                     <div><label className="ui-label" htmlFor="f_pieces">Pieces / boxes</label><input id="f_pieces" className="field" type="number" min="1" step="1" placeholder="1" value={plain.pieces} onChange={setP('pieces')} /></div>
                 </fieldset>
-                {orderRaw && <OrderPreview raw={orderRaw} />}
 
                 <fieldset className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <legend className="text-[10px] font-extrabold text-gray-400 uppercase mb-2">Sender</legend>
@@ -463,21 +494,46 @@ export function Shipments() {
                     <div><label className="ui-label" htmlFor="f_shipper_phone">Phone</label><PhoneField ref={shipperPh} country="OM" inputProps={{ id: 'f_shipper_phone', className: 'field', placeholder: 'Mobile number' }} /></div>
                     <div><label className="ui-label" htmlFor="f_origin_city">Origin city</label><CityField ref={oCity} country={originCountry} inputProps={{ id: 'f_origin_city', className: 'field', placeholder: 'Select or type city' }} /></div>
                     <div><label className="ui-label" htmlFor="f_origin_country">Origin country</label><CountryField ref={oCountry} onChange={n => setOriginCountry(n)} inputProps={{ id: 'f_origin_country', className: 'field', placeholder: 'Select country' }} /></div>
+                    <div className={ox ? '' : 'hidden'}><label className="ui-label" htmlFor="f_shipper_wa">WhatsApp</label><PhoneField ref={shipperWa} country="OM" inputProps={{ id: 'f_shipper_wa', className: 'field', placeholder: 'Same as phone' }} /></div>
+                    {ox && <div><label className="ui-label" htmlFor="f_shipper_id">ID no.</label><input id="f_shipper_id" className="field" placeholder="Not sent" value={ox.sid} onChange={setX('sid')} /></div>}
                 </fieldset>
 
                 <fieldset className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <legend className="text-[10px] font-extrabold text-gray-400 uppercase mb-2">Receiver</legend>
                     <div><label className="ui-label" htmlFor="f_consignee">Name <span className="req">*</span></label><input id="f_consignee" className="field" placeholder="Receiver's name" value={plain.consignee} onChange={setP('consignee')} /></div>
                     <div><label className="ui-label" htmlFor="f_consignee_phone">Phone</label><PhoneField ref={consigneePh} country="IN" inputProps={{ id: 'f_consignee_phone', className: 'field', placeholder: 'Mobile number' }} /></div>
-                    <div className="sm:col-span-2"><label className="ui-label" htmlFor="f_consignee_address">Address</label><input id="f_consignee_address" className="field" placeholder="House, street, post office, district, state, PIN" value={plain.consignee_address} onChange={setP('consignee_address')} /></div>
+                    {!ox && <div className="sm:col-span-2"><label className="ui-label" htmlFor="f_consignee_address">Address</label><input id="f_consignee_address" className="field" placeholder="House, street, post office, district, state, PIN" value={plain.consignee_address} onChange={setP('consignee_address')} /></div>}
+                    <div className={ox ? '' : 'hidden'}><label className="ui-label" htmlFor="f_receiver_wa">WhatsApp</label><PhoneField ref={receiverWa} country="IN" inputProps={{ id: 'f_receiver_wa', className: 'field', placeholder: 'Same as mobile' }} /></div>
+                    {ox && <>
+                        <div><label className="ui-label" htmlFor="f_receiver_id">Aadhaar / ID no.</label><input id="f_receiver_id" className="field" placeholder="Not sent" value={ox.rid} onChange={setX('rid')} /></div>
+                        <div className="sm:col-span-2 grid grid-cols-2 sm:grid-cols-4 gap-3" id="receiverParts">
+                            {([['house', 'House name'], ['street', 'Street'], ['landmark', 'Landmark'], ['po', 'Post office'], ['district', 'District'], ['state', 'State'], ['pin', 'PIN']] as const).map(([k, label]) =>
+                                <div key={k}><label className="ui-label" htmlFor={`f_rp_${k}`}>{label}</label><input id={`f_rp_${k}`} className="field" placeholder="Not sent" value={ox[k]} onChange={setX(k)} /></div>)}
+                        </div>
+                    </>}
                     <div><label className="ui-label" htmlFor="f_dest_city">Destination city</label><CityField ref={dCity} country={destCountry} inputProps={{ id: 'f_dest_city', className: 'field', placeholder: 'Select or type city' }} /></div>
                     <div><label className="ui-label" htmlFor="f_dest_country">Destination country</label><CountryField ref={dCountry} onChange={n => setDestCountry(n)} inputProps={{ id: 'f_dest_country', className: 'field', placeholder: 'Select country' }} /></div>
                 </fieldset>
 
+                {ox && <fieldset id="orderBoxes" className="space-y-3">
+                    <legend className="w-full flex justify-between text-[10px] font-extrabold text-gray-400 uppercase mb-2"><span>Items and boxes</span>
+                        <span className="normal-case">{`${ox.boxes.length} box${ox.boxes.length === 1 ? '' : 'es'} · ${Math.round(ox.boxes.reduce((t, b) => t + (parseFloat(b.weight) || 0), 0) * 100) / 100} kg`}</span></legend>
+                    <div><label className="ui-label" htmlFor="f_items">Items</label><input id="f_items" className="field" placeholder="What is inside" value={ox.items} onChange={setX('items')} /></div>
+                    {ox.boxes.map((b, i) => <div key={i} className="grid grid-cols-[3rem_6.5rem_minmax(0,1fr)_2.25rem] gap-2 items-end" data-box={i + 1}>
+                        <div>{i === 0 && <label className="ui-label">Box</label>}<input className="field soft text-center" value={i + 1} readOnly tabIndex={-1} aria-label={`Box ${i + 1}`} /></div>
+                        <div>{i === 0 && <label className="ui-label">Weight (kg)</label>}<input className="field" type="number" step="0.01" min="0" placeholder="0.00" aria-label={`Box ${i + 1} weight`} value={b.weight}
+                            onChange={e => setBoxes(ox.boxes.map((x, n) => n === i ? { ...x, weight: e.target.value } : x))} /></div>
+                        <div>{i === 0 && <label className="ui-label">Packed items</label>}<input className="field" placeholder="Not sent" aria-label={`Box ${i + 1} packed items`} value={b.packed}
+                            onChange={e => setBoxes(ox.boxes.map((x, n) => n === i ? { ...x, packed: e.target.value } : x))} /></div>
+                        <button type="button" className="icon-btn" aria-label={`Remove box ${i + 1}`} onClick={() => setBoxes(ox.boxes.filter((_, n) => n !== i))}><Icon name="x" /></button>
+                    </div>)}
+                    <button type="button" id="addBox" className="btn btn-light btn-sm" onClick={() => setBoxes([...ox.boxes, { weight: '', packed: '' }])}><Icon name="plus" />Add box</button>
+                </fieldset>}
+
                 <fieldset className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <legend className="text-[10px] font-extrabold text-gray-400 uppercase mb-2">Value (optional)</legend>
+                    <legend className="text-[10px] font-extrabold text-gray-400 uppercase mb-2">{ox ? 'Charge' : 'Value (optional)'}</legend>
                     <div><label className="ui-label" htmlFor="f_declared_value">Declared value</label><input id="f_declared_value" className="field" type="number" step="0.01" min="0" value={plain.declared_value} onChange={setP('declared_value')} /></div>
-                    <div><label className="ui-label" htmlFor="f_amount">Charge / amount</label><input id="f_amount" className="field" type="number" step="0.01" min="0" value={plain.amount} onChange={setP('amount')} /></div>
+                    <div><label className="ui-label" htmlFor="f_amount">{ox ? 'Invoice total' : 'Charge / amount'}</label><input id="f_amount" className="field" type="number" step="0.01" min="0" value={plain.amount} onChange={setP('amount')} /></div>
                 </fieldset>
             </div>
             <div className="flex justify-between items-center pt-4 border-t border-gray-100 gap-2">
@@ -745,34 +801,22 @@ export function Shipments() {
     );
 }
 
-// everything Al-Farha Online sent for the order, shown on the review form before saving
-function OrderPreview({ raw: o }: { raw: any }) {
-    const t = (v: any) => { const x = String(v ?? '').trim(); return x && x !== 'X' && x !== '0' ? x : ''; };
-    const row = (label: string, v: any) => t(v) ? <div className="flex gap-2 min-w-0"><dt className="text-gray-400 w-24 flex-shrink-0">{label}</dt><dd className="font-bold text-gray-800 min-w-0 break-words">{t(v)}</dd></div> : null;
-    const boxes = Array.isArray(o.order_box) ? [...o.order_box].sort((a, b) => (+a.box_num || 0) - (+b.box_num || 0)) : [];
-    const items = Array.isArray(o.order_item) ? o.order_item.filter((i: any) => t(i?.items ?? i?.item)) : [];
-    const packed = (v: any) => Array.isArray(v) ? v.map((x: any) => typeof x === 'object' ? `${x.qty ?? x.quantity ?? ''} ${x.item ?? x.name ?? ''}`.trim() : x).join(', ') : String(v);
-    const sec = 'bg-white rounded-xl p-3 space-y-1.5';
-    return <section id="orderPreview" className="bg-[#F0F9FF] border border-sky-100 rounded-2xl p-3 text-xs space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="font-extrabold text-sky-800">{`Fetched from Al-Farha Online · order ${t(o.o_unique_id)}`}</p>
-            {t(o.grand_amount) && <span className="text-[13px] font-extrabold text-gray-900 tabular-nums">{`Invoice total ${(+o.grand_amount).toFixed(3)}`}</span>}
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <dl className={sec}><p className="sd-label">Order</p>{row('Date', o.order_date)}{row('Branch', o.booking_branch)}{row('Cargo', o.cargotype)}{row('From', o.order_from)}
-                {row('Boxes', o.total_box)}{row('Weight', t(o.total_weight) && `${+o.total_weight} kg`)}{row('Total', t(o.grand_amount) && (+o.grand_amount).toFixed(3))}</dl>
-            <dl className={sec}><p className="sd-label">Sender</p>{row('Name', o.sender_name)}{row('ID', o.sender_id)}{row('Phone', o.sender_phone)}{row('WhatsApp', o.sender_whatsappno)}</dl>
-            <dl className={sec}><p className="sd-label">Receiver</p>{row('Name', o.receiver_name)}{row('Mobile', o.receiver_mobile)}{row('WhatsApp', o.receiver_whatsapp)}{row('Aadhaar', o.receiver_aadhar_id)}
-                {row('House', o.receiver_housename)}{row('Street', o.receiver_street)}{row('Landmark', o.receiver_landmark)}{row('Post office', o.receiver_postoffice)}
-                {row('District', o.receiver_district)}{row('State', o.receiver_state)}{row('PIN', o.receiver_pincode)}{row('Country', o.receiver_country)}</dl>
-        </div>
-        {(items.length > 0 || boxes.length > 0) && <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {items.length > 0 && <div className={sec}><p className="sd-label">Items</p><ul className="space-y-1">{items.map((i: any, n: number) => <li key={n} className="flex justify-between gap-2"><span className="font-bold text-gray-800">{t(i.items ?? i.item).replace(/,\s*$/, '')}</span>{t(i.unit) && <span className="text-gray-400">{t(i.unit)}</span>}</li>)}</ul></div>}
-            {boxes.length > 0 && <div className={sec}><p className="sd-label">{`${boxes.length} box${boxes.length === 1 ? '' : 'es'} · saved with the shipment`}</p><ul className="space-y-1">{boxes.map((b, n) => <li key={n} className="flex flex-wrap gap-x-2">
-                <b className="whitespace-nowrap">{`Box ${b.box_num ?? n + 1}`}</b><span className="tabular-nums">{b.o_box_weight ? `${+b.o_box_weight} kg` : 'no weight'}</span>
-                <span className="text-gray-500">{b.o_box_packed_items ? packed(b.o_box_packed_items) : 'no packing list yet'}</span></li>)}</ul></div>}
-        </div>}
-    </section>;
+// an Al-Farha Online order's details for the review form (each one editable there)
+type OrderBox = { weight: string; packed: string };
+type OrderExtra = { date: string; booked: string; items: string; sid: string; rid: string; house: string; street: string; landmark: string; po: string; district: string; state: string; pin: string; boxes: OrderBox[] };
+function orderExtra(row: any): OrderExtra {
+    const o = row.raw || {};
+    const t = (v: any) => { const x = String(v ?? '').trim(); return x && !/^(0+|x|-)$/i.test(x) ? x : ''; };
+    const proper = (v: string) => v.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+    const rp = row.receiver_parts || {};
+    const packed = (v: any) => Array.isArray(v) ? v.map((x: any) => typeof x === 'object' ? `${x.qty ?? x.quantity ?? ''} ${x.item ?? x.name ?? ''}`.trim() : x).join(', ') : t(v);
+    const boxes = (Array.isArray(o.order_box) ? [...o.order_box] : []).sort((a, b) => (+a.box_num || 0) - (+b.box_num || 0))
+        .map((b: any) => ({ weight: +b.o_box_weight > 0 ? String(+b.o_box_weight) : '', packed: packed(b.o_box_packed_items) }));
+    return {
+        date: t(o.order_date), booked: proper(t(o.booking_branch)), items: t(row.contents), sid: t(row.shipper_id_no), rid: t(rp.id_no ?? row.receiver_id_no),
+        house: t(rp.house), street: t(rp.street), landmark: t(rp.landmark), po: t(rp.po), district: t(rp.district), state: t(rp.state), pin: t(rp.pin),
+        boxes: boxes.length ? boxes : Array.from({ length: Math.max(1, +row.pieces || 1) }, () => ({ weight: '', packed: '' }))
+    };
 }
 
 function CloseBtn({ noShrink = false }: { noShrink?: boolean }) {

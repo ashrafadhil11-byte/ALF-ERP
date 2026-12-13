@@ -4,7 +4,7 @@
 //                                         view=delivered: delivered in the last 30 days (with delivered_on)
 //   GET    ?awb=XXX                       one booking + tracking timeline
 //   POST   { action:'preview', order_no, branch? }            fetch from Al-Farha Online, NOT saved — for review
-//   POST   { action:'create', awb, fields, branch?, source?, external_ref?, raw? }   save one shipment
+//   POST   { action:'create', awb, fields, branch?, source?, external_ref?, raw?, receiver_parts?, box_items? }   save one shipment
 //   POST   { action:'create_many', rows:[{ awb, ...fields }], branch? }            CSV upload (after review)
 //   POST   { action:'import', order_nos:[...], branch?, intake_mode? }            bulk import without review
 //   POST   { action:'watch', awb, on }                                            Notify me: every update of this shipment
@@ -232,6 +232,10 @@ export default async function handler(req, res) {
             // …and its items (order_item) as the contents, when staff left them empty
             if (fromApi && !fields.contents && body.raw && typeof body.raw === 'object') fields.contents = alfarhaItems(body.raw) || undefined;
 
+            // the boxes and their packed items as edited on the review form ([{ box_num, weight, packed }]), else the order's own
+            const orderBoxes = fromApi && Array.isArray(body.box_items) && body.box_items.length
+                ? body.box_items.slice(0, 100).map((b, i) => ({ box_num: i + 1, o_box_weight: b?.weight ?? null, o_box_packed_items: String(b?.packed ?? '').slice(0, 1000) || null }))
+                : fromApi && Array.isArray(body.raw?.order_box) ? body.raw.order_box : [];
             // Full booking form: reference D B C NNNNNN generated in the database (imports keep their own number).
             let awb = cleanOrderNo(body.awb);
             if (body.auto_ref && !fromApi) {
@@ -255,10 +259,13 @@ export default async function handler(req, res) {
                 origin_city: fields.origin_city || branch.location || branch.branch_name,
                 source: fromApi ? 'alfarhaonline' : 'manual',
                 raw: fromApi && body.raw && typeof body.raw === 'object' ? body.raw : null,
-                // a reviewed Al-Farha Online order: its boxes (weights) as their API sent them
-                boxes: fromApi && Array.isArray(body.raw?.order_box) && body.raw.order_box.length ? alfarhaBoxes({ order_box: body.raw.order_box }) : undefined
+                // a reviewed Al-Farha Online order: the boxes as staff checked them on the review form, else as their API sent them
+                boxes: fields.boxes || (fromApi && orderBoxes.length ? alfarhaBoxes({ order_box: orderBoxes }) : undefined)
             }, fields.intake_mode);
-            if (fromApi) await applyOrderBoxes(out.awb || awb, body.raw?.order_box);
+            if (fromApi) await applyOrderBoxes(out.awb || awb, orderBoxes);
+            // contact details the save function does not take: set them on the new shipment
+            const extra = Object.fromEntries(['shipper_whatsapp', 'receiver_id_no', 'receiver_state', 'receiver_district'].filter(k => fields[k]).map(k => [k, fields[k]]));
+            if (Object.keys(extra).length) await fetch(`${rest}/bookings?awb=eq.${enc(out.awb || awb)}`, { method: 'PATCH', headers: { ...serviceHeaders(), Prefer: 'return=minimal' }, body: JSON.stringify(extra) }).catch(() => {});
             // Counter bookings with a charge get an invoice (+ receipt when paid now). Imports are paid online.
             // receiver address parts → the customer's saved receivers (to refill the form next time)
             if (body.receiver_parts && typeof body.receiver_parts === 'object') {

@@ -247,6 +247,15 @@ export default {
                 consignee: properCase(o.receiver_name) || null,
                 consignee_phone: alfarhaPhone(first(o.receiver_mobile, o.receiver_phone, o.receiver_whatsapp), o.receiver_country),
                 consignee_address: address || null,
+                // each contact / address part in its own field (the review form shows them to edit)
+                shipper_whatsapp: (() => { const v = clean(o.sender_whatsappno); return v && !/^0+$/.test(v) ? alfarhaPhone(v, first(o.order_from, 'Oman')) : null; })(),
+                receiver_whatsapp: (() => { const v = clean(o.receiver_whatsapp); return v && !/^0+$/.test(v) ? alfarhaPhone(v, o.receiver_country) : null; })(),
+                receiver_id_no: (() => { const v = clean(first(o.receiver_aadhar_id, o.receiver_id)); return v && !/^(0+|x)$/i.test(v) ? v : null; })(),
+                receiver_state: properCase(o.receiver_state) || null,
+                receiver_district: properCase(o.receiver_district) || null,
+                receiver_parts: (() => { const t = (v) => { const x = clean(first(v)); return x && !/^(0+|x|-)$/i.test(x) ? x : ''; };
+                    return { house: t(o.receiver_housename), street: properCase(t(o.receiver_street)), landmark: properCase(t(o.receiver_landmark)), po: properCase(t(o.receiver_postoffice)),
+                        district: properCase(t(o.receiver_district)), state: properCase(t(o.receiver_state)), pin: t(o.receiver_pincode), id_no: t(first(o.receiver_aadhar_id, o.receiver_id)) }; })(),
                 origin_city: branch.location || branch.branch_name || null,
                 origin_country: properCase(first(o.order_from, 'Oman')),
                 dest_city: properCase(first(o.receiver_district, o.receiver_postoffice)) || null,

@@ -287,8 +287,8 @@ export default async function handler(req, res) {
                 const party = Number.isInteger(id) && id > 0 ? (await get(`suppliers?id=eq.${id}&select=*`))[0] : null;
                 if (!party) throw new UserError('Choose the agent / supplier.');
                 const [bills, buys, pays] = await Promise.all([
-                    get(`cost_bills?supplier_id=eq.${id}&status=neq.void${bf(branch)}&select=id,bill_no,branch_code,cost_type,description,currency,amount,bill_ref,bill_date,consolidations(mawb,kind),bookings(awb)&order=bill_date,id&limit=3000`),
-                    get(`purchases?supplier_id=eq.${id}&status=neq.void${bf(branch)}&select=id,purchase_no,branch_code,currency,total,bill_ref,purchase_date,notes&order=purchase_date,id&limit=3000`),
+                    get(`cost_bills?supplier_id=eq.${id}&status=neq.void${bf(branch)}&select=id,bill_no,branch_code,cost_type,description,currency,amount,status,bill_ref,bill_date,consolidations(mawb,kind),bookings(awb)&order=bill_date,id&limit=3000`),
+                    get(`purchases?supplier_id=eq.${id}&status=neq.void${bf(branch)}&select=id,purchase_no,branch_code,currency,total,status,bill_ref,purchase_date,notes&order=purchase_date,id&limit=3000`),
                     get(`supplier_payments?supplier_id=eq.${id}&void=is.false&select=id,payment_no,branch_code,paid_from_branch,currency,amount,method,reference,paid_at,cost_bill_id,purchase_id&order=paid_at,id&limit=5000`)
                 ]);
                 // a branch's statement: payments on its own bills (Main Office may have paid them)
@@ -311,7 +311,9 @@ export default async function handler(req, res) {
                     let bal = r3(before.reduce((s, l) => s + l.billed - l.paid, 0));
                     const opening = bal;
                     const lines = inside.map(l => { bal = r3(bal + l.billed - l.paid); return { ...l, balance: bal }; });
-                    return { currency: cur, opening, billed: r3(inside.reduce((s, l) => s + l.billed, 0)), paid: r3(inside.reduce((s, l) => s + l.paid, 0)), closing: bal, lines };
+                    // the oldest bill still not fully paid (for "waiting N days")
+                    const open = [...bills.filter(b => b.currency === cur && ['unpaid', 'partial'].includes(b.status)).map(b => b.bill_date), ...buys.filter(b => b.currency === cur && ['unpaid', 'partial'].includes(b.status)).map(b => b.purchase_date)].sort();
+                    return { currency: cur, opening, billed: r3(inside.reduce((s, l) => s + l.billed, 0)), paid: r3(inside.reduce((s, l) => s + l.paid, 0)), closing: bal, oldest_unpaid: open[0] || null, lines };
                 }).filter(c => c.lines.length || c.opening);
                 return res.status(200).json({ party: { id: party.id, name: party.name, kind: party.kind, phone: party.phone, email: party.email, address: party.address, city: party.city, country: party.country, tax_no: party.tax_no },
                     branch, from, to, currencies });

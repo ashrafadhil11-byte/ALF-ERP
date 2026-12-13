@@ -28,7 +28,7 @@ const ROUTES = {
     '/rest/v1/suppliers?id=eq.7': () => [{ id: 7, name: 'Emirates Agent', kind: 'agent', phone: '+968 9000' }],
     '/rest/v1/cost_bills?supplier_id=eq.7': () => [
         { id: 1, bill_no: 'CST-SLL-1', branch_code: 'SLL', cost_type: 'opening', description: 'Opening balance', currency: 'OMR', amount: 100, bill_date: '2026-10-01' },
-        { id: 2, bill_no: 'CST-SLL-2', branch_code: 'SLL', cost_type: 'freight', currency: 'OMR', amount: 250, bill_ref: 'EK-77', bill_date: '2026-11-05', consolidations: { mawb: '176-1', kind: 'mawb' } },
+        { id: 2, bill_no: 'CST-SLL-2', branch_code: 'SLL', cost_type: 'freight', currency: 'OMR', amount: 250, status: 'partial', bill_ref: 'EK-77', bill_date: '2026-11-05', consolidations: { mawb: '176-1', kind: 'mawb' } },
         { id: 3, bill_no: 'CST-SNY-3', branch_code: 'SNY', cost_type: 'customs', currency: 'OMR', amount: 40, bill_date: '2026-11-10' },
         { id: 4, bill_no: 'CST-SLL-4', branch_code: 'SLL', cost_type: 'freight', currency: 'INR', amount: 5000, bill_date: '2026-11-12' }
     ],
@@ -55,6 +55,7 @@ test('statement: opening balance before the period, then bills and payments with
     assert.equal(omr.lines[0].their_ref, 'EK-77');
     assert.match(omr.lines[1].what, /for CST-SLL-2/);
     assert.deepEqual(r.body.currencies.map(c => c.currency), ['INR', 'OMR']);
+    assert.equal(omr.oldest_unpaid, '2026-11-05');                      // the oldest bill not fully paid
 });
 
 test('statement: a branch manager sees their own branch only (payments on their bills, also when Main Office paid)', async () => {
