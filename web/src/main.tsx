@@ -10,9 +10,12 @@ import { queryClient } from './lib/query';
 import { router } from './App';
 import { installWheelGuard } from './lib/wheelGuard';
 import { reloadForNewRelease } from './components/RouteError';
+import { startEarly } from './lib/warm';
+import { PageSkeleton } from './components/Skeleton';
 import '../../admin/components/countries.js'; // window.ALF_COUNTRIES (same data file as the old pages)
 import '../../admin/components/oman-places.js'; // window.ALF_OMAN, ALF_OMAN_SEARCH
 
+startEarly();          // the Home numbers start downloading now, while the page's code loads (lib/warm.ts)
 installWheelGuard();   // the mouse wheel never changes a number box (lib/wheelGuard.ts)
 // a file of an older release failed to load (the app was left open over an update): reload once to the new release
 window.addEventListener('vite:preloadError', (e) => { if (reloadForNewRelease()) e.preventDefault(); });
@@ -20,7 +23,7 @@ window.addEventListener('vite:preloadError', (e) => { if (reloadForNewRelease())
 createRoot(document.getElementById('root')!).render(
     <StrictMode>
         <QueryClientProvider client={queryClient}>
-            <RouterProvider router={router} />
+            <RouterProvider router={router} fallbackElement={<PageSkeleton />} />
         </QueryClientProvider>
     </StrictMode>
 );

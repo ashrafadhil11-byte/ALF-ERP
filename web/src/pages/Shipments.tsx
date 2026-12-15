@@ -2,6 +2,8 @@
 // CSV upload, the shipment list with filters and row menu, new / review / edit form, cancel, delete, carrier sync
 // and the shipment card drawer (details, tracking timeline, delivery & POD).
 // Data: /api/bookings, /api/status, /api/branches, /api/delivery, /api/carrier-sync
+import { recall, remember } from '../lib/warm';
+import { CardsSkeleton, RowsSkeleton } from '../components/Skeleton';
 import { useEffect, useRef, useState } from 'react';
 import { openBook } from '../components/BookChoice';
 import { AppFrame } from '../components/frame/AppFrame';
@@ -67,7 +69,8 @@ export function Shipments() {
     const statusInfo = useRef<Record<string, any>>({});
     // Active (not delivered) and Delivered (last 30 days) load together; a search or status filter looks through everything
     // the last lists stay for the next visit (shown at once, then refreshed): no "Loading…" each time you come back
-    const [lists, setLists] = useState<Lists | null>(() => lastLists);
+    // ...also when the app opens again: the lists kept on this device (lib/warm.ts)
+    const [lists, setLists] = useState<Lists | null>(() => lastLists ?? recall<Lists>('shipments'));
     const [view, setView] = useState<'active' | 'issues' | 'delivered'>('active');
     const listCache = useRef<any[]>([]);
     const [search, setSearch] = useState(''), [statusF, setStatusF] = useState(''), [branchF, setBranchF] = useState('');
@@ -93,7 +96,7 @@ export function Shipments() {
                 listCache.current = [...a.bookings, ...d.bookings];
                 const next: Lists = { active: a.bookings, delivered: d.bookings, issues: a.issues || [], total: a.total ?? null, issuesTotal: a.issues_total ?? null, found: null };
                 setLists(next);
-                if (!(isAdmin && branchF)) lastLists = next;
+                if (!(isAdmin && branchF)) { lastLists = next; remember('shipments', next); }
             }
         } catch (e) { toast(false, (e as Error).message); }
     }
@@ -689,7 +692,7 @@ export function Shipments() {
         </PhoneHero>
 
         <ul className="flex flex-col gap-2.5 mt-5" data-find-list>
-            {!list ? <li className="text-center text-xs text-gray-400 py-8">Loading…</li>
+            {!list ? <CardsSkeleton />
                 : shown.length ? shown.map(b => {
                     const k = kind(b);
                     return (
@@ -772,7 +775,7 @@ export function Shipments() {
                                 <th className="p-3 font-extrabold">Status</th><th className="p-3 font-extrabold text-right">{showDelivered ? 'Delivered' : 'Booked'}</th><th className="p-3 w-12"></th>
                             </tr></thead>
                             <tbody id="rows" className="divide-y divide-gray-100">
-                                {!list ? <tr><td colSpan={8} className="cell-empty p-8 text-center text-gray-400">Loading…</td></tr>
+                                {!list ? <RowsSkeleton cols={8} />
                                     : list.length ? list.map(b => (
                                         <tr key={b.awb} className="hover:bg-[#F8F8FA] cursor-pointer" onClick={() => openDrawer(b.awb)}>
                                             <td className="cell-main p-3 pl-4" data-label="AWB">

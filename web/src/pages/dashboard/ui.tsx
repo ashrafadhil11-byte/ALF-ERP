@@ -1,4 +1,5 @@
 // Helpers every dashboard widget uses so they look the same — same as window.dashUI in admin/widgets/dashboard-data.js.
+import { WidgetSkeleton } from '../../components/Skeleton';
 import type { ReactNode } from 'react';
 
 const STAGE_NAMES = ['', 'Booking', 'Pickup', 'Origin', 'Export', 'Transit', 'Destination', 'Last Mile', 'Delivered', 'Review'];
@@ -56,5 +57,5 @@ export function Card({ title, badge = '', dark = false, pad = 'p-6', children }:
         </div>
     );
 }
-export const Loading = () => <div className="h-full bg-white rounded-[2rem] border border-gray-100/80 flex items-center justify-center"><span className="text-xs font-bold text-gray-300 animate-pulse">Loading live data…</span></div>;
+export const Loading = () => <WidgetSkeleton />;
 export const Empty = ({ msg }: { msg: string }) => <div className="flex-1 flex items-center justify-center text-center px-4"><p className="text-xs text-gray-400 font-medium">{msg}</p></div>;

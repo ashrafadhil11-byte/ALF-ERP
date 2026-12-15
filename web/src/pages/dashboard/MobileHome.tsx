@@ -6,6 +6,7 @@
 //     Super admin, cashiers  Main Office cash
 //     Drivers, managers   My deliveries / Deliveries · Pickups
 //   Recent         the last shipments, tap to open
+import { Bone } from '../../components/Skeleton';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Icon, Svg } from '../../components/Icon';
@@ -65,7 +66,7 @@ export function MobileHome({ access, dash }: { access: HomeAccess; dash: Dash | 
         : <PageLink key={t.id} page={t.page!} search={t.search} className={cls} data-tile={t.id}>{body}</PageLink>;
     const stat = (n: number | undefined, label: string) => (
         <PageLink page="shipments.html" className="flex-1 min-w-0 active:opacity-70 transition-opacity">
-            <span className="block text-[24px] font-extrabold leading-none tabular-nums">{n == null ? '–' : n.toLocaleString()}</span>
+            <span className="block text-[24px] font-extrabold leading-none tabular-nums">{n == null ? <Bone className="h-6 w-10 !bg-none !bg-white/25" /> : n.toLocaleString()}</span>
             <span className="block text-[11px] font-semibold text-white/80 mt-1 truncate">{label}</span>
         </PageLink>
     );
@@ -108,6 +109,19 @@ export function MobileHome({ access, dash }: { access: HomeAccess; dash: Dash | 
             </section>
 
             {/* Recent */}
+            {!dash && (
+                <section aria-hidden="true">
+                    <Bone className="h-4 w-36 mb-2.5 mx-1" />
+                    <div className="rounded-[1.5rem] bg-white border border-gray-100 divide-y divide-gray-100 overflow-hidden">
+                        {Array.from({ length: 4 }, (_, i) => (
+                            <div key={i} className="flex items-center gap-3 px-3.5 py-3" data-skeleton>
+                                <Bone className="w-10 h-10 rounded-xl" />
+                                <span className="flex-1 space-y-1.5"><Bone className="h-3.5 w-28" /><Bone className="h-3 w-40" /></span>
+                                <Bone className="h-5 w-16 rounded-full" />
+                            </div>))}
+                    </div>
+                </section>
+            )}
             {!!dash?.latest?.length && (
                 <section>
                     <div className="flex items-center justify-between px-1 mb-2.5">

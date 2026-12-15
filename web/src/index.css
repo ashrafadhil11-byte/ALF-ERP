@@ -92,3 +92,8 @@ main > .overflow-y-auto { padding-bottom: 6.5rem !important; }
     .ui-modal.cf-warn.open > .panel { animation: sheet-up .28s cubic-bezier(.2, .9, .3, 1) both, cf-shake .5s ease .3s both !important; }
 }
 @media (prefers-reduced-motion: reduce) { .ui-modal.cf-warn.open > .panel { animation: none !important; } }
+
+/* loading skeletons (components/Skeleton.tsx) */
+.skel { background: linear-gradient(90deg, #ECECEF 0%, #F6F6F8 40%, #ECECEF 80%); background-size: 300% 100%; animation: skel 1.3s ease-in-out infinite; border-radius: 0.75rem; }
+@keyframes skel { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .skel { animation: none; } }

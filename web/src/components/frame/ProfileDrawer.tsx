@@ -1,5 +1,5 @@
 // Employee identity card drawer — same as admin/components/profile-modal.js (details + change password).
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { allowClose, markClean } from '../../lib/guard';
 import { jwtPayload, session } from '../../lib/session';
@@ -9,9 +9,11 @@ import { useInstall } from '../../lib/install';
 import { IosSteps } from '../InstallCard';
 import { toast } from '../../lib/toast';
 import { device } from '../../lib/appLock';
-import { ChangePin } from '../../pages/AppLogin';
 
 type Profile = { full_name?: string; username?: string; role?: string; branch?: string; recovery_email?: string; contact_number?: string; oman_civil_id?: string; date_of_birth?: string };
+
+// downloaded only when opened (keeps the sign-in screens out of every page's first download)
+const ChangePin = lazy(() => import('../../pages/AppLogin').then(m => ({ default: m.ChangePin })));
 
 export const formatRoleTitle = (role?: string) => !role ? 'Employee' : role.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 export const formatBranchTitle = (branch?: string, role?: string) =>
@@ -210,7 +212,7 @@ export function ProfileDrawer({ open, onClose }: { open: boolean; onClose: () =>
                 </div>
 
                 {/* on the page itself: the sliding panel would hold a fixed screen inside it */}
-                {pinOpen && createPortal(<ChangePin onClose={(changed) => { setPinOpen(false); if (changed) toast(true, 'PIN changed. Use the new PIN next time.'); }} />, document.body)}
+                {pinOpen && createPortal(<Suspense fallback={null}><ChangePin onClose={(changed) => { setPinOpen(false); if (changed) toast(true, 'PIN changed. Use the new PIN next time.'); }} /></Suspense>, document.body)}
                 <InstallRow />
                 <div className="p-5 border-t border-gray-100 bg-[#F8F8FA] flex items-center justify-between">
                     <div>

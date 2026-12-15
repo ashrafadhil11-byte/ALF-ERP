@@ -8,6 +8,7 @@ import { useLive } from '../../lib/live';
 import { Loading, type Dash } from './ui';
 import { WIDGETS } from './widgets';
 import { MobileHome } from './MobileHome';
+import { dashUrl, recall, remember, takeEarly } from '../../lib/warm';
 import { usePhone } from '../../lib/usePhone';
 import './dashboard.css';
 
@@ -44,7 +45,8 @@ export function Dashboard() {
     const [modal, setModal] = useState(false);
     const [branch, setBranch] = useState(() => readLS('alfarha_dash_branch') || '');
     // the last numbers stay for the next visit (shown at once, then refreshed): no "–" each time you come back
-    const [dash, setDash] = useState<Dash | null>(() => lastDash?.branch === branch ? lastDash.data : null);
+    // ...also when the app opens again: the numbers kept on this device (lib/warm.ts)
+    const [dash, setDash] = useState<Dash | null>(() => lastDash?.branch === branch ? lastDash.data : recall<Dash>(`dash:${branch}`));
     const [allBranches, setAllBranches] = useState<{ branch_code: string; branch_name?: string }[] | null>(null);
     const [sync, setSync] = useState({ text: 'Connecting…', cls: SYNC_BASE });
     const [query, setQuery] = useState('');
@@ -88,12 +90,14 @@ export function Dashboard() {
     async function loadData(code = branch) {
         const token = session.token(); if (!token) return;
         try {
-            const res = await fetch(`/api/dashboard${code ? `?branch=${encodeURIComponent(code)}` : ''}`, { headers: { Authorization: `Bearer ${token}` } });
+            const url = dashUrl(code);
+            const res = await (takeEarly(url) ?? fetch(url, { headers: { Authorization: `Bearer ${token}` } }));   // asked for at app start
             if (res.status === 401) { localStorage.removeItem('cargo_auth_token'); location.replace('/app/login'); return; }
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || 'Failed to load');
             setDash(data);
             lastDash = { branch: code, data };
+            remember(`dash:${code}`, data);
             setSync({ text: `Live • ${new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`, cls: 'text-[10px] font-bold text-emerald-600 bg-emerald-50/80 px-3 py-1.5 rounded-full border border-emerald-100' });
         } catch (e) {
             setSync({ text: (e as Error).message || 'Offline', cls: 'text-[10px] font-bold text-amber-600 bg-amber-50 px-3 py-1.5 rounded-full border border-amber-100' });
@@ -109,7 +113,7 @@ export function Dashboard() {
     const pickBranch = (code: string) => {
         setBranch(code);
         try { localStorage.setItem('alfarha_dash_branch', code); } catch { /* ignore */ }
-        setDash(null);
+        setDash(recall<Dash>(`dash:${code}`));
         loadData(code);
     };
 
