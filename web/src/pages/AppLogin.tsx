@@ -1,10 +1,11 @@
 // Sign-in inside the installed phone app (Login.tsx shows this only there):
-//   PIN       this phone has a PIN: "Welcome back" + keypad; "Use password instead"
-//   password  first time on this phone (or after sign-out / 5 wrong PINs): username + password
-//   set PIN   right after the password: 6 digits, then once more to confirm; "Not now" skips it
+//   PIN       this phone has a PIN (also after signing out): "Welcome back" + keypad; "Use password instead"
+//   password  first time on this phone (or after 5 wrong PINs): username + password
+//   set PIN   only when this phone has no PIN yet: 6 digits, then once more to confirm; "Not now" skips it
+// A password sign-in on a phone that has a PIN keeps that PIN. ChangePin (profile) sets a new one.
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { usePublicPage } from '../lib/publicPage';
-import { device, dropDevice, keepSignIn, pinSignIn, setupPin, PIN_LENGTH, type SignIn } from '../lib/appLock';
+import { changePin, device, dropDevice, keepSignIn, pinSignIn, renewPin, setupPin, PIN_LENGTH, type SignIn } from '../lib/appLock';
 
 const CORAL = '#D55C48', PLUM = '#3B1F5E';
 // the sign-in screen: deep navy, with the logo's orange and purple as a gradient
@@ -24,6 +25,16 @@ function usePageColor(color: string) {
             if (meta && before.meta) meta.setAttribute('content', before.meta);
         };
     }, [color]);
+}
+/** iPhone keeps a zoom it made on a text box (under 16px) on the next screen: undo it when the screen changes. */
+export function resetZoom() {
+    const m = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    if (!m) return;
+    const was = m.content;
+    if (/maximum-scale/.test(was)) return;
+    m.content = `${was}, maximum-scale=1`;
+    setTimeout(() => { m.content = was; }, 400);
 }
 const initials = (n: string) => n.trim().split(/\s+/).slice(0, 2).map(w => w[0]?.toUpperCase() || '').join('') || 'AF';
 const first = (n: string) => n.trim().split(/\s+/)[0] || '';
@@ -45,10 +56,10 @@ function Dots({ n, shake }: { n: number; shake?: boolean }) {
 function Keypad({ onKey, disabled }: { onKey: (k: string) => void; disabled?: boolean }) {
     const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'];
     return (
-        <div className="grid grid-cols-3 gap-x-6 gap-y-3.5 justify-center mx-auto w-max" data-keypad>
+        <div className="grid grid-cols-3 gap-x-6 gap-y-3.5 justify-center mx-auto w-max touch-manipulation" data-keypad>
             {keys.map((k, i) => k === '' ? <span key={i} /> : (
                 <button key={i} type="button" disabled={disabled} onClick={() => onKey(k)} aria-label={k === 'del' ? 'Delete' : k}
-                    className={`w-[4.5rem] h-[4.5rem] rounded-full flex items-center justify-center text-2xl font-semibold text-gray-900 select-none transition-transform active:scale-90 disabled:opacity-40 ${k === 'del' ? 'bg-transparent' : 'bg-[#F3F3F5] active:bg-[#E7E7EA]'}`}>
+                    className={`w-[4.5rem] h-[4.5rem] rounded-full flex items-center justify-center text-2xl font-semibold text-gray-900 select-none touch-manipulation transition-transform active:scale-90 disabled:opacity-40 ${k === 'del' ? 'bg-transparent' : 'bg-[#F3F3F5] active:bg-[#E7E7EA]'}`}>
                     {k === 'del'
                         ? <svg className="w-7 h-7" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M21 5H9l-6 7 6 7h12a1 1 0 001-1V6a1 1 0 00-1-1zM17 9l-6 6M11 9l6 6" /></svg>
                         : k}
@@ -147,17 +158,19 @@ function PasswordSignIn({ onSignedIn, hasPin }: { onSignedIn: (r: SignIn, userna
             onSignedIn(r, username);
         } catch (e2) { setErr((e2 as Error).message); setBusy(false); }
     };
-    const field = 'w-full h-[3.25rem] pl-11 pr-4 rounded-2xl bg-[#F6F6F8] border border-[#ECECEF] text-[15px] text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:border-transparent';
+    const field = 'w-full h-[3.25rem] pl-11 pr-4 rounded-2xl bg-[#F6F6F8] border border-[#ECECEF] text-base text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:border-transparent';
     return (
         <div className="min-h-[100dvh] w-full flex flex-col" style={{ background: NAVY }} data-app-login="password">
-            <div className="relative overflow-hidden px-7 pb-14 text-white" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 3rem)' }}>
-                {/* the logo's orange and purple, as soft light on the navy */}
-                <span className="absolute -right-20 -top-24 w-72 h-72 rounded-full opacity-45 blur-3xl" style={{ background: ORANGE }} aria-hidden="true" />
-                <span className="absolute -left-24 top-16 w-72 h-72 rounded-full opacity-40 blur-3xl" style={{ background: PURPLE }} aria-hidden="true" />
+            {/* the logo's orange and purple as soft light on the navy: a small orange glow in the top-right corner that runs up
+                into the clock area, purple low on the left. Plain gradients (blurred layers drew a box around the logo on iPhone) */}
+            <div className="px-7 pb-14 text-white" style={{
+                paddingTop: 'calc(env(safe-area-inset-top) + 3rem)',
+                backgroundImage: `radial-gradient(13rem 11rem at 100% 0%, ${ORANGE}66, ${ORANGE}1f 45%, transparent 75%), radial-gradient(18rem 15rem at 0% 100%, ${PURPLE}80, transparent 70%)`
+            }}>
                 {/* navy header: the logo with white letters */}
-                <img src="/assets/LOGO%20BG%20B.svg" alt="Al-Farha Cargo" className="relative h-14 w-auto object-contain" />
-                <span className="relative block mt-5 h-[3px] w-14 rounded-full" style={{ background: LOGO_GRADIENT }} aria-hidden="true" />
-                <p className="relative mt-3 text-sm text-white/75">Staff app · sign in to start</p>
+                <img src="/assets/LOGO%20BG%20B.svg" alt="Al-Farha Cargo" className="h-14 w-auto object-contain" />
+                <span className="block mt-5 h-[3px] w-14 rounded-full" style={{ background: LOGO_GRADIENT }} aria-hidden="true" />
+                <p className="mt-3 text-sm text-white/75">Staff app · sign in to start</p>
             </div>
             <form onSubmit={submit} className="relative z-10 flex-1 -mt-6 rounded-t-[1.75rem] bg-white px-6 pt-7 flex flex-col gap-3.5" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 1.5rem)' }}>
                 <h2 className="text-lg font-bold text-gray-900 mb-1">Welcome back</h2>
@@ -196,13 +209,79 @@ export function AppLogin() {
     const [step, setStep] = useState<'pin' | 'password' | 'setpin'>(d ? 'pin' : 'password');
     const [setup, setSetup] = useState<{ name: string; refresh: string } | null>(null);
     usePageColor((step === 'pin' && d) || (step === 'setpin' && setup) ? '#ffffff' : NAVY);
+    useEffect(() => { resetZoom(); }, [step]);
     if (step === 'pin' && d) return <PinUnlock name={d.name} onPassword={() => setStep('password')} />;
     if (step === 'setpin' && setup) return <SetPin name={setup.name} refresh={setup.refresh} />;
-    return <PasswordSignIn hasPin={!!d} onSignedIn={(r, username) => {
+    return <PasswordSignIn hasPin={!!d} onSignedIn={async (r, username) => {
         keepSignIn(r);
-        // a new password sign-in replaces this phone's old PIN
+        const name = r.name || username;
+        // the PIN is set once: a phone that has one keeps it
+        if (r.refresh_token && d && await renewPin(r.refresh_token, name)) { window.location.replace(nextPage()); return; }
         dropDevice();
-        if (r.refresh_token) { setSetup({ name: r.name || username, refresh: r.refresh_token }); setStep('setpin'); }
+        if (r.refresh_token) { setSetup({ name, refresh: r.refresh_token }); setStep('setpin'); }
         else window.location.replace(nextPage());
     }} />;
+}
+
+/** Profile → Change PIN (installed app): current PIN (or the password, if forgotten), then the new PIN twice. */
+export function ChangePin({ onClose }: { onClose: (changed: boolean) => void }) {
+    const [step, setStep] = useState<'current' | 'password' | 'new' | 'confirm'>('current');
+    const [check, setCheck] = useState<{ pin: string } | { password: string } | null>(null);
+    const [newPin, setNewPin] = useState(''), [password, setPassword] = useState('');
+    const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [shake, setShake] = useState(false);
+    useEffect(() => { resetZoom(); }, [step]);
+    const fail = (m: string) => { setErr(m); setShake(true); setTimeout(() => setShake(false), 400); };
+    const save = async (c: { pin: string } | { password: string }, pin: string) => {
+        setBusy(true);
+        try { await changePin(c, pin); onClose(true); }
+        catch (e) {
+            const x = e as Error & { forget?: boolean; status?: number };
+            setBusy(false); fail(x.message);
+            if (x.forget) { setTimeout(() => onClose(false), 1800); return; }
+            // a wrong current PIN or password: ask for it again
+            if (x.status === 401) { setCheck(null); setNewPin(''); setStep('pin' in c ? 'current' : 'password'); }
+            else { setNewPin(''); setStep('new'); }
+        }
+    };
+    const p = usePin(async (pin) => {
+        p.clear();
+        if (step === 'current') { setCheck({ pin }); setErr(''); setStep('new'); return; }
+        if (step === 'new') { setNewPin(pin); setErr(''); setStep('confirm'); return; }
+        if (pin !== newPin) { fail('The PINs did not match. Start again.'); setNewPin(''); setStep('new'); return; }
+        if (check) await save(check, pin);
+    }, busy || step === 'password');
+    const title = { current: 'Enter your current PIN', password: 'Enter your password', new: 'Choose a new PIN', confirm: 'Confirm your new PIN' }[step];
+    const hint = busy ? 'Saving…' : { current: 'The 6 digits you sign in with.', password: 'Your account password, to set a new PIN.', new: '6 digits. Not 111111 or 123456.', confirm: 'Enter the same 6 digits again.' }[step];
+    return (
+        <div className="fixed inset-0 z-[70] bg-white flex flex-col text-gray-900 overscroll-contain" role="dialog" aria-modal="true" aria-label="Change PIN"
+            style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }} data-change-pin={step}>
+            <div className="flex justify-end px-3 pt-2">
+                <button type="button" onClick={() => onClose(false)} className="w-11 h-11 rounded-full flex items-center justify-center text-gray-500 touch-manipulation" aria-label="Close">
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" d="M6 18L18 6M6 6l12 12" /></svg>
+                </button>
+            </div>
+            <div className="flex-1 flex flex-col items-center text-center px-6 pt-4">
+                <span className="w-16 h-16 rounded-[1.25rem] flex items-center justify-center" style={{ background: '#FFF0EC', color: CORAL }}>
+                    <svg className="w-8 h-8" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2" /><path d="M8 10V7a4 4 0 018 0v3" /><path d="M9 15.5h.01M12 15.5h.01M15 15.5h.01" strokeLinecap="round" strokeWidth="2.6" /></svg>
+                </span>
+                <h1 className="mt-4 text-[22px] font-bold">{title}</h1>
+                <p className="text-sm text-gray-500 mt-1 max-w-[17rem]">{hint}</p>
+                {step === 'password' ? (
+                    <form className="w-full max-w-sm mt-6 flex flex-col gap-3" onSubmit={e => { e.preventDefault(); if (!password) return; setCheck({ password }); setPassword(''); setErr(''); setStep('new'); }}>
+                        <input type="password" autoComplete="current-password" autoFocus value={password} onChange={e => setPassword(e.target.value)} placeholder="Password" aria-label="Password"
+                            className="w-full h-[3.25rem] px-4 rounded-2xl bg-[#F6F6F8] border border-[#ECECEF] text-base focus:outline-none focus:ring-2" style={{ ['--tw-ring-color' as string]: ORANGE }} />
+                        <p className="h-5 text-xs font-semibold" style={{ color: CORAL }} role="alert">{err}</p>
+                        <button type="submit" className="h-[3.25rem] rounded-2xl text-white font-semibold" style={{ background: LOGO_GRADIENT }}>Next</button>
+                    </form>
+                ) : (<>
+                    <Dots n={p.pin.length} shake={shake} />
+                    <p className="h-5 -mt-3 mb-4 text-xs font-semibold" style={{ color: CORAL }} role="alert">{err}</p>
+                    <Keypad onKey={p.key} disabled={busy} />
+                </>)}
+            </div>
+            {step === 'current' && (
+                <button type="button" onClick={() => { setErr(''); setStep('password'); }} className="mx-auto mb-7 mt-4 text-sm font-semibold px-4 py-2" style={{ color: PLUM }}>Forgot your PIN? Use your password</button>
+            )}
+        </div>
+    );
 }

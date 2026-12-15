@@ -8,13 +8,23 @@
 //   POST { username, password, device: true }          → also returns refresh_token (only to set up the PIN)
 //   POST { action:'pin_setup', pin, refresh_token }     (signed in) → { device_id, device_secret } kept by the phone
 //   POST { action:'pin', device_id, device_secret, pin } → same answer as a password sign-in
-//   POST { action:'pin_forget', device_id, device_secret } (sign out) → the phone needs the password again
+//   POST { action:'pin_renew', device_id, device_secret, refresh_token } (signed in with the password again) → the same PIN
+//        keeps working with the new sign-in; another person's phone answers "forget" (then that person sets their own PIN)
+//   POST { action:'pin_change', device_id, device_secret, pin | password, new_pin } (signed in) → a new PIN for this phone
+//   POST { action:'pin_forget', device_id, device_secret } → the phone needs the password again
+// Signing out keeps the PIN: the PIN is set once and used from then on.
 // The renewal token is stored encrypted with a key made from the phone's secret; 5 wrong PINs forget the phone.
 import crypto from 'node:crypto';
 import { normalizeRole, serviceHeaders, requireSession } from '../_lib/auth.js';
 
 const PIN_TRIES = 5;
 const PIN_RE = /^\d{6}$/;
+/** why this PIN can't be used, or '' */
+export function pinProblem(pin) {
+    if (!PIN_RE.test(pin)) return 'The PIN must be 6 digits.';
+    if (/^(\d)\1{5}$/.test(pin) || '0123456789'.includes(pin) || '9876543210'.includes(pin)) return 'Choose a PIN that is harder to guess (not 111111 or 123456).';
+    return '';
+}
 const sha = (v) => crypto.createHash('sha256').update(String(v)).digest();
 const keyOf = (secret) => sha(`alf-device:${secret}`);
 export function sealToken(token, secret) {
@@ -47,7 +57,7 @@ export default async function handler(req, res) {
     }
 
     const body = req.body || {};
-    if (['pin_setup', 'pin', 'pin_forget'].includes(body.action)) return pinAction(req, res, body);
+    if (['pin_setup', 'pin', 'pin_renew', 'pin_change', 'pin_forget'].includes(body.action)) return pinAction(req, res, body);
     const { username, password } = body;
     if (!username || !password) {
         return res.status(400).json({ error: 'Username and password are required.' });
@@ -135,8 +145,8 @@ async function pinAction(req, res, body) {
             const session = await requireSession(req, res);
             if (!session) return;
             const pin = String(body.pin ?? '');
-            if (!PIN_RE.test(pin)) return res.status(400).json({ error: 'The PIN must be 6 digits.' });
-            if (/^(\d)\1{5}$/.test(pin) || '0123456789'.includes(pin) || '9876543210'.includes(pin)) return res.status(400).json({ error: 'Choose a PIN that is harder to guess (not 111111 or 123456).' });
+            const bad = pinProblem(pin);
+            if (bad) return res.status(400).json({ error: bad });
             if (!body.refresh_token) return res.status(400).json({ error: 'Sign in with your password again to set a PIN.' });
             const secret = crypto.randomBytes(32).toString('base64url');
             const r = await db('app_devices', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({
@@ -158,6 +168,38 @@ async function pinAction(req, res, body) {
         }
         const gone = (msg = 'Sign in with your password.') => res.status(410).json({ error: msg, forget: true });
         if (!secretOk) return gone();
+
+        // signed in again with the password on this phone: keep its PIN, with the new sign-in behind it
+        if (body.action === 'pin_renew' || body.action === 'pin_change') {
+            const session = await requireSession(req, res);
+            if (!session) return;
+            if (dev.employee_id !== session.user.id) return gone('This phone\'s PIN belongs to someone else.');
+            if (body.action === 'pin_renew') {
+                if (!body.refresh_token) return res.status(400).json({ error: 'Sign in with your password again.' });
+                await db(`app_devices?id=eq.${id}`, { method: 'PATCH', body: JSON.stringify({ pin_failed: 0, enc_refresh: sealToken(body.refresh_token, secret), last_used_at: new Date().toISOString() }) });
+                return res.status(200).json({ success: true, kept: true });
+            }
+            // change the PIN: the current PIN, or the account password when the PIN is forgotten
+            const next = String(body.new_pin ?? '');
+            const bad = pinProblem(next);
+            if (bad) return res.status(400).json({ error: bad });
+            if (body.password != null) {
+                const emp = (await (await db(`employees?id=eq.${session.user.id}&select=recovery_email`)).json().catch(() => []))[0];
+                const t = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json', apikey: process.env.SUPABASE_ANON_KEY },
+                    body: JSON.stringify({ email: emp?.recovery_email || session.user.email, password: String(body.password) })
+                });
+                if (!t.ok) return res.status(t.status === 429 ? 429 : 401).json({ error: t.status === 429 ? 'Too many attempts. Wait a minute and try again.' : 'Wrong password.' });
+            } else if (!pinMatches(String(body.pin ?? ''), dev.pin_hash)) {
+                const tries = (+dev.pin_failed || 0) + 1;
+                if (tries >= PIN_TRIES) { await forget(id); return gone(`Wrong PIN ${PIN_TRIES} times. Sign in with your password next time.`); }
+                await db(`app_devices?id=eq.${id}`, { method: 'PATCH', body: JSON.stringify({ pin_failed: tries }) });
+                const left = PIN_TRIES - tries;
+                return res.status(401).json({ error: `Wrong PIN. ${left} tr${left === 1 ? 'y' : 'ies'} left.` });
+            }
+            await db(`app_devices?id=eq.${id}`, { method: 'PATCH', body: JSON.stringify({ pin_hash: hashPin(next), pin_failed: 0 }) });
+            return res.status(200).json({ success: true });
+        }
 
         const emp = (await (await db(`employees?id=eq.${dev.employee_id}&select=*`)).json().catch(() => []))[0];
         if (!emp || emp.active === false) { await forget(id); return gone('This account is switched off. Ask an admin.'); }

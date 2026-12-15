@@ -1,5 +1,6 @@
-// The installed phone app (home-screen app, not the browser): after the password sign-in, staff set a 6-digit PIN;
-// when the sign-in ends, the PIN signs them in again on this phone (api/_routes/login.js, migration 057).
+// The installed phone app (home-screen app, not the browser): after the first password sign-in, staff set a 6-digit PIN
+// once; from then on the PIN signs them in on this phone, also after signing out (api/_routes/login.js, migration 057).
+// A later password sign-in keeps the same PIN. Change it in the profile.
 // The phone keeps only its device id and random secret; the server keeps the PIN and the sign-in renewal, locked.
 import { isStandalone } from './install';
 
@@ -57,9 +58,24 @@ export async function pinSignIn(pin: string): Promise<SignIn> {
     return r.data;
 }
 
-/** Sign out: this phone needs the password again. */
-export function forgetPin() {
+/** Signed in with the password on a phone that already has a PIN: keep that PIN. false = set a new one
+ *  (the PIN was someone else's, or was forgotten after 5 wrong tries). */
+export async function renewPin(refreshToken: string, name: string): Promise<boolean> {
     const d = device();
-    dropDevice();
-    if (d) fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'pin_forget', device_id: d.id, device_secret: d.secret }), keepalive: true }).catch(() => {});
+    if (!d) return false;
+    const r = await post({ action: 'pin_renew', device_id: d.id, device_secret: d.secret, refresh_token: refreshToken }, localStorage.getItem('cargo_auth_token') || '').catch(() => null);
+    if (r?.ok) { saveDevice({ ...d, name: name || d.name }); return true; }
+    if (!r || r.data.forget) dropDevice();
+    return false;
+}
+
+/** A new PIN, checked with the current PIN or (forgotten PIN) the account password. */
+export async function changePin(check: { pin: string } | { password: string }, newPin: string) {
+    const d = device();
+    if (!d) throw new Error('This phone has no PIN.');
+    const r = await post({ action: 'pin_change', device_id: d.id, device_secret: d.secret, new_pin: newPin, ...check }, localStorage.getItem('cargo_auth_token') || '');
+    if (!r.ok) {
+        if (r.data.forget) dropDevice();
+        throw Object.assign(new Error(r.data.error || 'Could not change the PIN.'), { forget: !!r.data.forget, status: r.status });
+    }
 }

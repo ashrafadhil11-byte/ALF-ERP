@@ -1,4 +1,4 @@
-// The installed phone app's PIN sign-in (057): POST /api/login actions pin_setup / pin / pin_forget.
+// The installed phone app's PIN sign-in (057): POST /api/login actions pin_setup / pin / pin_renew / pin_change / pin_forget.
 // Run: node --test tests/
 import test from 'node:test';
 import assert from 'node:assert';
@@ -18,6 +18,7 @@ function fakeDb(state) {
         calls.push({ url, method, body });
         const json = (b, ok = true, status = 200) => ({ ok, status, json: async () => b, text: async () => JSON.stringify(b) });
         if (url.includes('/auth/v1/user')) return json({ id: 'e1', email: 'a@b.c' });
+        if (url.includes('/auth/v1/token?grant_type=password')) return body.password === 'right-pass' ? json({ access_token: 'x' }) : json({ error: 'invalid' }, false, 400);
         if (url.includes('/auth/v1/token?grant_type=refresh_token')) return body.refresh_token === state.refresh ? json({ access_token: 'new-access', refresh_token: 'rt-2', user: { id: 'e1' } }) : json({ error: 'invalid' }, false, 400);
         if (url.includes('/rest/v1/employees?id=eq.e1')) return json([EMP]);
         if (url.includes('/rest/v1/app_devices') && method === 'POST') { state.dev = { id: '11111111-2222-3333-4444-555555555555', pin_failed: 0, ...body }; return json([state.dev]); }
@@ -91,4 +92,61 @@ test('pin: sign out forgets the phone', async () => {
     r = res();
     await login(req({ action: 'pin_forget', device_id, device_secret }, false), r);
     assert.equal(state.dev, null);
+});
+
+test('pin: set once — a password sign-in on the same phone keeps the PIN; someone else\'s phone does not', async () => {
+    const state = { refresh: 'rt-1' };
+    fakeDb(state);
+    let r = res();
+    await login(req({ action: 'pin_setup', pin: '482913', refresh_token: 'rt-1' }), r);
+    const { device_id, device_secret } = r.body;
+    const pinHash = state.dev.pin_hash;
+
+    r = res();
+    await login(req({ action: 'pin_renew', device_id, device_secret, refresh_token: 'rt-9' }), r);
+    assert.deepEqual([r.code, r.body.kept], [200, true]);
+    assert.equal(state.dev.pin_hash, pinHash);                                     // same PIN
+    assert.equal(openToken(state.dev.enc_refresh, device_secret), 'rt-9');        // new sign-in behind it
+
+    r = res();
+    await login(req({ action: 'pin_renew', device_id, device_secret, refresh_token: 'rt-9' }, false), r);
+    assert.equal(r.code, 401);                                                     // must be signed in
+
+    state.dev.employee_id = 'someone-else';
+    r = res();
+    await login(req({ action: 'pin_renew', device_id, device_secret, refresh_token: 'rt-9' }), r);
+    assert.deepEqual([r.code, r.body.forget], [410, true]);
+});
+
+test('pin: change it with the current PIN, or with the password when forgotten', async () => {
+    const state = { refresh: 'rt-1' };
+    fakeDb(state);
+    let r = res();
+    await login(req({ action: 'pin_setup', pin: '482913', refresh_token: 'rt-1' }), r);
+    const { device_id, device_secret } = r.body;
+
+    r = res();
+    await login(req({ action: 'pin_change', device_id, device_secret, pin: '000001', new_pin: '730518' }), r);
+    assert.equal(r.code, 401);                                                     // wrong current PIN
+    assert.match(r.body.error, /4 tries left/);
+    r = res();
+    await login(req({ action: 'pin_change', device_id, device_secret, pin: '482913', new_pin: '111111' }), r);
+    assert.equal(r.code, 400);                                                     // new PIN too easy
+    r = res();
+    await login(req({ action: 'pin_change', device_id, device_secret, pin: '482913', new_pin: '730518' }), r);
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+    assert.ok(pinMatches('730518', state.dev.pin_hash) && !pinMatches('482913', state.dev.pin_hash));
+    assert.equal(state.dev.pin_failed, 0);
+
+    r = res();
+    await login(req({ action: 'pin_change', device_id, device_secret, password: 'wrong', new_pin: '265104' }), r);
+    assert.equal(r.code, 401);
+    r = res();
+    await login(req({ action: 'pin_change', device_id, device_secret, password: 'right-pass', new_pin: '265104' }), r);
+    assert.equal(r.code, 200);
+    assert.ok(pinMatches('265104', state.dev.pin_hash));
+
+    r = res();
+    await login(req({ action: 'pin', device_id, device_secret, pin: '265104' }, false), r);
+    assert.equal(r.code, 200);                                                     // signs in with the new PIN
 });

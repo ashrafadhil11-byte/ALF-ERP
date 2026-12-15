@@ -1,5 +1,6 @@
 // Employee identity card drawer — same as admin/components/profile-modal.js (details + change password).
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { allowClose, markClean } from '../../lib/guard';
 import { jwtPayload, session } from '../../lib/session';
 import { WhatsAppSetting } from '../WhatsAppChooser';
@@ -7,6 +8,8 @@ import { isPhone } from '../../lib/whatsapp';
 import { useInstall } from '../../lib/install';
 import { IosSteps } from '../InstallCard';
 import { toast } from '../../lib/toast';
+import { device } from '../../lib/appLock';
+import { ChangePin } from '../../pages/AppLogin';
 
 type Profile = { full_name?: string; username?: string; role?: string; branch?: string; recovery_email?: string; contact_number?: string; oman_civil_id?: string; date_of_birth?: string };
 
@@ -39,6 +42,8 @@ export function ProfileDrawer({ open, onClose }: { open: boolean; onClose: () =>
     const [vis, setVis] = useState({ newPasswordInput: false, confirmPasswordInput: false });
     const [alert, setAlert] = useState<{ ok: boolean; text: string } | null>(null);
     const [saving, setSaving] = useState(false);
+    const [pinOpen, setPinOpen] = useState(false);
+    const hasPin = open && !!device();
 
     useEffect(() => {
         if (open) {
@@ -177,6 +182,11 @@ export function ProfileDrawer({ open, onClose }: { open: boolean; onClose: () =>
                                     <svg className="w-3.5 h-3.5 inline -mt-0.5 mr-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 21v-8a2 2 0 00-2-2H6a2 2 0 00-2 2v8M4 16s.5-1 2-1 2.5 2 4 2 2.5-2 4-2 2.5 2 4 2 2-1 2-1M2 21h20M7 8v3M12 8v3M17 8v3M7 4h.01M12 4h.01M17 4h.01" /></svg>Birthday Sync Active
                                 </span>
                             </div>
+                            {hasPin && (
+                                <button type="button" id="changePinBtn" onClick={() => setPinOpen(true)} className="w-full flex items-center justify-between gap-3 bg-[#F8F8FA] hover:bg-gray-100 p-3.5 rounded-2xl border border-gray-100 text-left">
+                                    <span><b className="block text-xs font-extrabold text-gray-900">Change PIN</b><span className="text-[11px] text-gray-400">The 6 digits you sign in with on this phone</span></span><span className="text-gray-400">›</span>
+                                </button>
+                            )}
                             {!isPhone() && <div className="pt-2"><WhatsAppSetting /></div>}
                             <a id="aiConnectLink" href="/app/connect" className="flex items-center justify-between gap-3 bg-[#F8F8FA] hover:bg-gray-100 p-3.5 rounded-2xl border border-gray-100 no-underline"><span><b className="block text-xs font-extrabold text-gray-900">AI connector</b><span className="text-[11px] text-gray-400">Use the ERP inside ChatGPT, Gemini or Claude</span></span><span className="text-gray-400">›</span></a>
                         </div>
@@ -199,6 +209,8 @@ export function ProfileDrawer({ open, onClose }: { open: boolean; onClose: () =>
                     </div>
                 </div>
 
+                {/* on the page itself: the sliding panel would hold a fixed screen inside it */}
+                {pinOpen && createPortal(<ChangePin onClose={(changed) => { setPinOpen(false); if (changed) toast(true, 'PIN changed. Use the new PIN next time.'); }} />, document.body)}
                 <InstallRow />
                 <div className="p-5 border-t border-gray-100 bg-[#F8F8FA] flex items-center justify-between">
                     <div>
