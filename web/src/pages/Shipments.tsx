@@ -52,6 +52,9 @@ function parseCsv(text: string) { // handles quoted fields, commas and new lines
 
 const statusPill = (b: any) => <span className={`pill-tag ${b.current_status_code === 'CANCELLED' ? 'pill-gray' : b.current_stage >= 8 ? 'pill-green' : 'pill-coral'}`}>{b.current_status || 'New'}</span>;
 
+type Lists = { active: any[]; delivered: any[]; issues: any[]; total: number | null; issuesTotal: number | null; found: any[] | null };
+let lastLists: Lists | null = null;   // kept between visits in this app session
+
 export function Shipments() {
     const isAdmin = session.isAdmin();
     const canDelete = ['super_admin', 'head_office', 'branch_manager'].includes(session.role());
@@ -63,7 +66,8 @@ export function Shipments() {
     const [statuses, setStatuses] = useState<any[]>([]);
     const statusInfo = useRef<Record<string, any>>({});
     // Active (not delivered) and Delivered (last 30 days) load together; a search or status filter looks through everything
-    const [lists, setLists] = useState<{ active: any[]; delivered: any[]; found: any[] | null } | null>(null);
+    // the last lists stay for the next visit (shown at once, then refreshed): no "Loading…" each time you come back
+    const [lists, setLists] = useState<Lists | null>(() => lastLists);
     const [view, setView] = useState<'active' | 'issues' | 'delivered'>('active');
     const listCache = useRef<any[]>([]);
     const [search, setSearch] = useState(''), [statusF, setStatusF] = useState(''), [branchF, setBranchF] = useState('');
@@ -83,16 +87,18 @@ export function Shipments() {
             if (search.trim() || statusF) {
                 const { bookings } = await api('/api/bookings?' + params({ ...(search.trim() ? { q: search.trim() } : {}), ...(statusF ? { status: statusF } : {}) }));
                 listCache.current = bookings;
-                setLists(l => ({ active: l?.active || [], delivered: l?.delivered || [], found: bookings }));
+                setLists(l => ({ active: l?.active || [], delivered: l?.delivered || [], issues: l?.issues || [], total: l?.total ?? null, issuesTotal: l?.issuesTotal ?? null, found: bookings }));
             } else {
                 const [a, d] = await Promise.all([api('/api/bookings?' + params({ view: 'active' })), api('/api/bookings?' + params({ view: 'delivered' }))]);
                 listCache.current = [...a.bookings, ...d.bookings];
-                setLists({ active: a.bookings, delivered: d.bookings, found: null });
+                const next: Lists = { active: a.bookings, delivered: d.bookings, issues: a.issues || [], total: a.total ?? null, issuesTotal: a.issues_total ?? null, found: null };
+                setLists(next);
+                if (!(isAdmin && branchF)) lastLists = next;
             }
         } catch (e) { toast(false, (e as Error).message); }
     }
     const searching = !!lists?.found;
-    const list = lists ? (lists.found ?? (view === 'delivered' ? lists.delivered : lists.active)) : null;
+    const list = lists ? (lists.found ?? (view === 'delivered' ? lists.delivered : view === 'issues' ? lists.issues : lists.active)) : null;
     const showDelivered = !searching && view === 'delivered';
     const searchT = useRef<ReturnType<typeof setTimeout>>();
     const firstFilters = useRef(true);
@@ -653,7 +659,7 @@ export function Shipments() {
 
     // ---------- phones: Find — one search box, the list as cards (tap → the shipment card), tools folded away ----------
     const kind = (b: any) => b.current_status_code === 'CANCELLED' || b.current_stage >= 8 ? 'done' : statusInfo.current[b.current_status_code]?.is_exception ? 'issues' : 'active';
-    const shown = (list || []).filter(b => view !== 'issues' || searching || kind(b) === 'issues');
+    const shown = list || [];
     const plus = (a?: any[]) => (a ? `${a.length}${a.length === 100 ? '+' : ''}` : '…');
     const pickView = (v: typeof view) => {
         setView(v);
@@ -672,8 +678,8 @@ export function Shipments() {
     };
     const findPhone = <>
         <PhoneHero kicker={!lists ? 'Loading…' : searching ? `${plus(list || [])} found · all shipments` : view === 'delivered' ? 'Delivered in the last 30 days' : `Active shipments${filters.current.branchF ? ' · filtered' : ''}`} title="Find a shipment"
-            stats={[{ id: 'active', n: lists?.active.length, label: 'Active' },
-                { id: 'issues', n: lists?.active.filter(b => kind(b) === 'issues').length, label: 'Issues', tone: 'text-[#F59E8C]' },
+            stats={[{ id: 'active', n: lists ? lists.total ?? lists.active.length : undefined, label: 'Active' },
+                { id: 'issues', n: lists ? lists.issuesTotal ?? lists.active.filter(b => kind(b) === 'issues').length : undefined, label: 'Issues', tone: 'text-[#F59E8C]' },
                 { id: 'delivered', n: lists?.delivered.length, label: 'Delivered', tone: 'text-emerald-300' }]}
             active={searching ? '' : view} onPick={id => pickView(id as typeof view)}>
             <form onSubmit={onFind} role="search">
@@ -751,7 +757,7 @@ export function Shipments() {
                         <div className="flex flex-wrap items-center gap-3">
                             <span className="font-extrabold text-xs uppercase tracking-wider">Shipments</span>
                             <div className="seg" role="group" aria-label="Which shipments" data-ship-view>
-                                <button type="button" data-view="active" aria-pressed={!searching && view !== 'delivered'} onClick={() => pickView('active')}>{`Active · ${plus(lists?.active)}`}</button>
+                                <button type="button" data-view="active" aria-pressed={!searching && view !== 'delivered'} onClick={() => pickView('active')}>{`Active · ${lists?.total ?? plus(lists?.active)}`}</button>
                                 <button type="button" data-view="delivered" aria-pressed={showDelivered} onClick={() => pickView('delivered')}>{`Delivered · ${plus(lists?.delivered)}`}</button>
                             </div>
                             {searching && <span id="listCount" className="pill-tag pill-gray">{`${plus(list || [])} found · all shipments`}</span>}

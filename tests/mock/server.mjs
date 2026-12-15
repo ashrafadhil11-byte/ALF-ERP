@@ -346,6 +346,11 @@ http.createServer((req, res) => {
   }
   if (u.pathname === '/api/login') { let b=''; req.on('data',c=>b+=c); req.on('end',()=>{ const j=JSON.parse(b||'{}');   // sample sign-in: any user except "bad"
     if (j.username === 'bad') { res.statusCode = 401; return send({ error: 'Invalid username or password.' }); }
+    // the installed app's PIN (sample PIN 482913)
+    if (j.action === 'pin_setup') return /^\d{6}$/.test(j.pin || '') ? send({ success: true, device_id: '11111111-2222-3333-4444-555555555555', device_secret: 'mock-secret' }) : (res.statusCode = 400, send({ error: 'The PIN must be 6 digits.' }));
+    if (j.action === 'pin_forget') return send({ success: true });
+    if (j.action === 'pin') return j.pin === '482913' ? send({ access_token: 'h.eyJzdWIiOiJ1MSJ9.s', user: { id: 'u1' }, role: 'super_admin', name: 'Muhammed Adhil' }) : (res.statusCode = 401, send({ error: 'Wrong PIN. 4 tries left.' }));
+    if (j.device) return send({ access_token: 'h.eyJzdWIiOiJ1MSJ9.s', refresh_token: 'rt', user: { id: 'u1' }, role: 'super_admin', name: 'Muhammed Adhil' });
     send({ session: { access_token: 'h.eyJzdWIiOiJ1MSJ9.s', user: { id: 'u1' } }, role: 'super_admin', is_warehouse: false }); }); return; }
   if (u.pathname === '/api/track') {
     if (req.method === 'POST') return send({ success: true, awb: 'AFC-849190' });
@@ -578,7 +583,7 @@ http.createServer((req, res) => {
   if (u.pathname === '/api/bookings') {
     const all = dash('super_admin').latest.map((x,i)=>({...x, shipper:'Abdul Rahman', weight: 10+i, pieces: 1+i%3, current_stage: x.current_status_code==='DELIVERED'?8:1, intake_mode: i==1?'pickup':'drop_off'}));
     const view = u.searchParams.get('view'), done = b => b.current_stage >= 8 || b.current_status_code === 'CANCELLED';
-    if (view === 'active') return send({ bookings: all.filter(b => !done(b)) });
+    if (view === 'active') { const act = all.filter(b => !done(b)); const iss = act.filter(b => /HOLD|FAIL|RETURN/.test(b.current_status_code || '')); return send({ bookings: act, total: act.length + 188, issues: iss, issues_total: iss.length }); }
     if (view === 'delivered') return send({ bookings: all.filter(b => b.current_stage >= 8 && b.current_status_code !== 'CANCELLED').map(b => ({ ...b, delivered_on: new Date(Date.now() - 2 * 864e5).toISOString() })) });
     return send({ bookings: all });
   }

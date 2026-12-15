@@ -188,15 +188,15 @@ test('origin branch: may update the status of a shipment it booked', async () =>
     assert.ok(calls.some(c => c.url.includes('rpc/set_status')));
 });
 
-test('list view=active: only shipments not delivered and not cancelled, own branch', async () => {
+test('list view=active: the same rule as Home\'s Active, own branch, with the real totals', async () => {
     const calls = fake({ role: 'staff', branch: 'MCT', full_name: 'Ali' }, { '/rest/v1/bookings?': () => [{ awb: 'A1' }] });
     const r = res();
     await bookings(req('GET', { query: { view: 'active', branch: 'SLL' } }), r);
     assert.deepEqual(r.body.bookings, [{ awb: 'A1' }]);
     const u = calls.find(c => c.url.includes('/rest/v1/bookings?')).url;
     assert.match(u, /or\(branch_code\.eq\.MCT,booked_branch\.eq\.MCT\)/);          // staff: own branch, not the one asked for
-    assert.match(u, /or\(current_stage\.lt\.8,current_stage\.is\.null\)/);
-    assert.match(u, /current_status_code\.neq\.CANCELLED/);
+    assert.match(u, /or\(current_status_code\.is\.null,current_status_code\.not\.in\.\(DELIVERED,REVIEW_REQUESTED,REVIEWED,CANCELLED,RETURNED_TO_SHIPPER\)\)/);
+    assert.ok(Object.hasOwn(r.body, 'total') && Object.hasOwn(r.body, 'issues'));
 });
 
 test('list view=delivered: delivered in the last 30 days, by delivered_at or the Delivered event', async () => {

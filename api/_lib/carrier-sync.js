@@ -8,6 +8,9 @@ import { serviceHeaders } from './auth.js';
 import { customerUpdates } from './customerEmail.js';
 
 const CLOSED = ['DELIVERED', 'REVIEW_REQUESTED', 'REVIEWED', 'CANCELLED', 'RETURNED_TO_SHIPPER'];
+// a shipment marked "Returned to Shipper" is still checked for 30 days after the carrier's last update: the carrier may
+// still deliver it, hold it for collection, or the return may have been read from a warning
+const RETURN_WATCH_DAYS = 30;
 const CONCURRENCY = 4;
 
 /**
@@ -20,8 +23,16 @@ export async function runCarrierSync({ awb, branch, limit = 40 } = {}) {
     const filters = ['archived=is.false', 'or=(fwd_docket.not.is.null,delivery_docket.not.is.null)', `current_status_code=not.in.(${CLOSED.join(',')})`];
     if (awb) filters.push(`awb=eq.${encodeURIComponent(awb)}`);
     if (branch) filters.push(`branch_code=eq.${encodeURIComponent(branch)}`);
-    const br = await fetch(`${rest}/bookings?${filters.join('&')}&select=id,awb,fwd_agent,fwd_docket,delivery_agent,delivery_docket&order=carrier_synced_at.asc.nullsfirst&limit=${limit}`, { headers: serviceHeaders() });
-    const bookings = br.ok ? await br.json() : [];
+    const cols = 'select=id,awb,fwd_agent,fwd_docket,delivery_agent,delivery_docket&order=carrier_synced_at.asc.nullsfirst';
+    const since = new Date(Date.now() - RETURN_WATCH_DAYS * 864e5).toISOString();
+    // the same filters, but only returned shipments whose carrier updated in the last 30 days (a second "or" goes inside "and")
+    const returned = filters.map(f => f.startsWith('current_status_code=') ? 'current_status_code=eq.RETURNED_TO_SHIPPER' : f)
+        .concat(`and=(or(carrier_last_event_at.gte.${since},carrier_last_event_at.is.null))`);
+    const [br, rr] = await Promise.all([
+        fetch(`${rest}/bookings?${filters.join('&')}&${cols}&limit=${limit}`, { headers: serviceHeaders() }),
+        fetch(`${rest}/bookings?${returned.join('&')}&${cols}&limit=${Math.max(5, Math.ceil(limit / 4))}`, { headers: serviceHeaders() })
+    ]);
+    const bookings = [...(br.ok ? await br.json() : []), ...(rr.ok ? await rr.json() : [])];
 
     // One Integrations lookup for all carriers.
     const ir = await fetch(`${rest}/integrations?kind=eq.carrier&select=*`, { headers: serviceHeaders() });

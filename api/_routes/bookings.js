@@ -19,6 +19,8 @@ import { cleanOrderNo, cleanFields } from '../_lib/booking-map.js';
 import { customerUpdates } from '../_lib/customerEmail.js';
 import { validEmail } from '../_lib/customerEmail.js';
 
+// not "active" any more (same list as dashboard_summary's "closed")
+const ACTIVE_CLOSED = ['DELIVERED', 'REVIEW_REQUESTED', 'REVIEWED', 'CANCELLED', 'RETURNED_TO_SHIPPER'];
 const MAX_IMPORT = 10;   // Al-Farha calls per request (time limit)
 const MAX_CSV = 100;     // rows per CSV request
 const CAN_DELETE = ['super_admin', 'head_office', 'branch_manager'];
@@ -163,12 +165,12 @@ export default async function handler(req, res) {
                     ors.push(`awb.ilike.*${enc(term)}*,consignee.ilike.*${enc(term)}*,shipper.ilike.*${enc(term)}*,dest_country.ilike.*${enc(term)}*${phone}`);
                 }
             }
-            // view=active     not delivered and not cancelled
+            // view=active     still moving: the same rule as Home's "Active" (dashboard_summary), so the numbers match —
+            //                 not Delivered, under review, Cancelled or Returned to Shipper
             // view=delivered  delivered in the last DELIVERED_DAYS days (search / status filter: leave view out)
             const view = q.view === 'active' || q.view === 'delivered' ? q.view : '';
             if (view === 'active') {
-                ors.push('current_stage.lt.8,current_stage.is.null');
-                ors.push('current_status_code.is.null,current_status_code.neq.CANCELLED');
+                ors.push(`current_status_code.is.null,current_status_code.not.in.(${ACTIVE_CLOSED.join(',')})`);
             } else if (view === 'delivered') {
                 filters.push('current_stage=gte.8', 'current_status_code=neq.CANCELLED');
             }
@@ -178,6 +180,20 @@ export default async function handler(req, res) {
             const cols = 'awb,branch_code,booked_branch,booked_at,shipper,shipper_phone,consignee,dest_city,dest_country,package_type,weight,pieces,current_status,current_status_code,current_stage,intake_mode,source';
             if (view === 'delivered') {
                 return res.status(200).json({ bookings: await recentlyDelivered(filters, cols, limit) });
+            }
+            if (view === 'active') {
+                // the real totals (not just the rows sent), and the shipments with an issue, so the phone's
+                // Active / Issues numbers match Home
+                const counted = { ...serviceHeaders(), Prefer: 'count=exact' };
+                const total = (r) => { const n = Number(String(r?.headers?.get?.('content-range') || '').split('/')[1]); return Number.isFinite(n) ? n : null; };
+                const ex = await fetch(`${rest}/statuses?is_exception=is.true&select=code`, { headers: serviceHeaders() }).then(r => (r.ok ? r.json() : [])).catch(() => []);
+                const exList = ex.map(x => enc(x.code)).join(',');
+                const [r, ir] = await Promise.all([
+                    fetch(`${rest}/bookings?${filters.join('&')}&select=${cols}&order=booked_at.desc&limit=${limit}`, { headers: counted }),
+                    exList ? fetch(`${rest}/bookings?${filters.join('&')}&current_status_code=in.(${exList})&select=${cols}&order=booked_at.desc&limit=${limit}`, { headers: counted }) : null
+                ]);
+                const issues = ir?.ok ? await ir.json() : [];
+                return res.status(200).json({ bookings: r.ok ? await r.json() : [], total: total(r), issues, issues_total: ir ? (total(ir) ?? issues.length) : 0 });
             }
             const r = await fetch(`${rest}/bookings?${filters.join('&')}&select=${cols}&order=booked_at.desc&limit=${limit}`, { headers: serviceHeaders() });
             return res.status(200).json({ bookings: r.ok ? await r.json() : [] });

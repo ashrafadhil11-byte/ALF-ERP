@@ -1,4 +1,5 @@
 // Who is signed in. Same localStorage keys as the old pages, so both versions share one sign-in.
+import { forgetPin } from './appLock';
 export type Role = 'super_admin' | 'head_office' | 'branch_manager' | 'staff' | string;
 
 const read = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -20,6 +21,7 @@ export const session = {
     isCashier: () => read('cargo_is_cashier') === '1',
     isAdmin: () => ['super_admin', 'head_office'].includes(session.role()),
     signOut() {
+        forgetPin();   // the installed app: this phone needs the password again
         for (const k of ['cargo_auth_token', 'cargo_user_role', 'cargo_is_warehouse', 'cargo_is_cashier']) localStorage.removeItem(k);
         try { sessionStorage.removeItem('alf_wh_token'); sessionStorage.removeItem('alf_mo_token'); } catch { /* ignore */ }
         location.replace('/app/login');

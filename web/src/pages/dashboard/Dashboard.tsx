@@ -21,6 +21,8 @@ const parseSize = (s: string) => { const [cols, rows] = (s || '1x2').split('x').
 const roomy = 'flex-1 bg-white rounded-[2.5rem] shadow-[0_20px_60px_-15px_rgba(0,0,0,0.05)] p-6 lg:p-8 flex flex-col relative z-10 overflow-hidden border border-white';
 const readLS = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 
+let lastDash: { branch: string; data: Dash } | null = null;   // kept between visits in this app session
+
 export function Dashboard() {
     const role = session.role();
     const phone = usePhone();
@@ -40,8 +42,9 @@ export function Dashboard() {
     const layoutRef = useRef(layout); layoutRef.current = layout;
     const [edit, setEdit] = useState(false);
     const [modal, setModal] = useState(false);
-    const [dash, setDash] = useState<Dash | null>(null);
     const [branch, setBranch] = useState(() => readLS('alfarha_dash_branch') || '');
+    // the last numbers stay for the next visit (shown at once, then refreshed): no "–" each time you come back
+    const [dash, setDash] = useState<Dash | null>(() => lastDash?.branch === branch ? lastDash.data : null);
     const [allBranches, setAllBranches] = useState<{ branch_code: string; branch_name?: string }[] | null>(null);
     const [sync, setSync] = useState({ text: 'Connecting…', cls: SYNC_BASE });
     const [query, setQuery] = useState('');
@@ -90,6 +93,7 @@ export function Dashboard() {
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || 'Failed to load');
             setDash(data);
+            lastDash = { branch: code, data };
             setSync({ text: `Live • ${new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`, cls: 'text-[10px] font-bold text-emerald-600 bg-emerald-50/80 px-3 py-1.5 rounded-full border border-emerald-100' });
         } catch (e) {
             setSync({ text: (e as Error).message || 'Offline', cls: 'text-[10px] font-bold text-amber-600 bg-amber-50 px-3 py-1.5 rounded-full border border-amber-100' });

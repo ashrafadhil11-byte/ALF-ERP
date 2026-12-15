@@ -66,6 +66,7 @@ test('carrier sync: the delivery docket wins once set (Delhivery LR), otherwise 
     globalThis.fetch = async (u, o = {}) => {
         const url = decodeURIComponent(String(u));
         const json = (b) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
+        if (url.includes('/rest/v1/bookings?') && url.includes('current_status_code=eq.RETURNED_TO_SHIPPER')) return json([]);
         if (url.includes('/rest/v1/bookings?')) {
             assert.ok(url.includes('or=(fwd_docket.not.is.null,delivery_docket.not.is.null)'));
             return json([{ id: 'b1', awb: '3131908', fwd_agent: 'SMSA', fwd_docket: '291747438437', delivery_agent: 'Delhivery', delivery_docket: '322976564' },

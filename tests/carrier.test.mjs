@@ -13,7 +13,10 @@ test('carrier text rules', () => {
         'Shipment delivered': 'DELIVERED', 'Delivery attempted - consignee not available': 'DELIVERY_FAILED',
         'Out for Delivery': 'OUT_FOR_DELIVERY', 'Customs Released': 'IMPORT_CLEARED', 'Under clearance process': 'IMPORT_CUSTOMS',
         'Held by customs': 'CUSTOMS_HOLD', 'Departed Facility in DUBAI': 'IN_TRANSIT', 'Arrived Delivery Facility': 'ARRIVED_DEST_HUB',
-        'Returned to shipper': 'RETURNED_TO_SHIPPER', 'Shipment not received yet from shipper': null, 'Picked up from shipper': null
+        'Returned to shipper': 'RETURNED_TO_SHIPPER', 'Shipment not received yet from shipper': null, 'Picked up from shipper': null,
+        // SMSA's pickup notice (0650105): waiting at their branch, not a return
+        'Shipment Arrived  SMSA Branch  X   -  Customer Must Collect it Within 5 Days Before Returning To Shipper': 'READY_FOR_COLLECTION',
+        'Shipment will be returned to sender': null, 'RTO - Returning to origin': 'RETURNED_TO_SHIPPER'
     };
     for (const [t, c] of Object.entries(cases)) assert.equal(carrierTextToStatus(t), c, t);
     assert.deepEqual(['SMSA Express', 'aramex', 'DHL', 'FedEx', ''].map(carrierForAgent), ['smsa', 'aramex', 'dhl', '17track', '17track']);
@@ -53,13 +56,13 @@ test('Aramex XML parsed with namespaces', async () => {
     assert.deepEqual([ev[0].code, ev[0].location, ev[0].remark], ['DELIVERED', 'Kathmandu', 'R & S']);
 });
 
-function fakeDb({ bookings, integrations, carrierResponse, rpcFail }) {
+function fakeDb({ bookings, integrations, carrierResponse, rpcFail, returned }) {
     const calls = [];
     globalThis.fetch = async (u, opts = {}) => {
         const url = decodeURIComponent(String(u));
         calls.push({ url, opts });
         const json = (body, ok = true, status = 200) => ({ ok, status, json: async () => body, text: async () => JSON.stringify(body) });
-        if (url.includes('/rest/v1/bookings?archived')) return json(bookings);
+        if (url.includes('/rest/v1/bookings?archived')) return json(url.includes('current_status_code=eq.RETURNED_TO_SHIPPER') ? (returned || []) : bookings);
         if (url.includes('/rest/v1/integrations?kind=eq.carrier')) return json(integrations);
         if (url.includes('rpc/apply_carrier_events')) return rpcFail ? json({ message: 'db down' }, false, 400) : json({ added: 2, moved: 1 });
         if (url.includes('ecomapis.smsaexpress.com')) return carrierResponse;
@@ -84,6 +87,17 @@ test('sync: active carrier updates; inactive carrier skipped; errors recorded on
     assert.match(r.errors[0].error, /Invalid apikey/);
     const patch = calls.find(c => c.url.includes('bookings?id=eq.b1'));
     assert.match(JSON.parse(patch.opts.body).carrier_error, /Invalid apikey/);
+});
+
+test('sync: a returned shipment is still checked while its carrier updated in the last 30 days', async () => {
+    const smsa = { id: 'i1', adapter: 'smsa', kind: 'carrier', active: true, secret: { api_key: 'k' }, config: {} };
+    const calls = fakeDb({ bookings: [], returned: [{ id: 'b9', awb: '0650105', fwd_agent: 'SMSA', fwd_docket: '291755885323' }], integrations: [smsa],
+        carrierResponse: { ok: true, status: 200, json: async () => ({ Scans: [] }), text: async () => '{"Scans":[]}' } });
+    const r = await runCarrierSync();
+    assert.equal(r.found, 1);
+    const q = calls.find(c => c.url.includes('current_status_code=eq.RETURNED_TO_SHIPPER')).url;
+    assert.match(q, /and=\(or\(carrier_last_event_at\.gte\.\d{4}-\d\d-\d\dT[^,]+,carrier_last_event_at\.is\.null\)\)/);
+    assert.ok(calls.some(c => c.url.includes('apply_carrier_events') && JSON.parse(c.opts.body).p_booking_id === 'b9'));
 });
 
 test('cron endpoint requires CRON_SECRET', async () => {

@@ -68,6 +68,7 @@ test('carrier sync: Delhivery runs with no Integrations row; its events are save
     globalThis.fetch = async (u, o = {}) => {
         const url = decodeURIComponent(String(u));
         const json = (b) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
+        if (url.includes('/rest/v1/bookings?') && url.includes('RETURNED_TO_SHIPPER') && url.includes('status_code=eq.')) return json([]);
         if (url.includes('/rest/v1/bookings?')) return json([{ id: 'b1', awb: '0620500', fwd_agent: 'DELHIVERY', fwd_docket: '321920692' }]);
         if (url.includes('/rest/v1/integrations?kind=eq.carrier')) return json([]);          // nothing set up
         if (url.includes('btob.api.delhivery.com')) return json(DELHIVERY_REPLY);

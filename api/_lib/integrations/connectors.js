@@ -54,8 +54,12 @@ const num = (v) => {
 //  No match = the event still shows on the timeline, but the shipment status doesn't change.
 // ---------------------------------------------------------------------
 export const CARRIER_STATUS_RULES = [
+    // waiting at the carrier's branch for the receiver to collect it — "Customer Must Collect it Within 5 Days Before
+    // Returning To Shipper" (SMSA) is a pickup notice, not a return
+    [/customer must collect|must be collected|collect (it |the shipment )?within|(hold|held|kept|waiting) (at .{0,30})?for (customer |consignee )?collection/i, 'READY_FOR_COLLECTION'],
     [/not delivered|undeliver|unable to deliver|delivery (attempt|exception|failed)|attempted/i, 'DELIVERY_FAILED'],
-    [/return(ed|ing)? to (shipper|sender|origin)/i, 'RETURNED_TO_SHIPPER'],
+    // a real return only: not "before returning to shipper" / "will be returned to shipper" (a warning)
+    [/(?<!before |will be |to be |or )return(ed|ing)? to (shipper|sender|origin)/i, 'RETURNED_TO_SHIPPER'],
     [/\bdelivered\b/i, 'DELIVERED'],
     [/out for delivery|with delivery courier/i, 'OUT_FOR_DELIVERY'],
     [/ready for (pick ?up|collection)|available for (pick ?up|collection)|consignee collection|awaiting collection/i, 'READY_FOR_COLLECTION'],
