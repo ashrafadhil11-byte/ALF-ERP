@@ -2,11 +2,29 @@
 //   PIN       this phone has a PIN: "Welcome back" + keypad; "Use password instead"
 //   password  first time on this phone (or after sign-out / 5 wrong PINs): username + password
 //   set PIN   right after the password: 6 digits, then once more to confirm; "Not now" skips it
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { usePublicPage } from '../lib/publicPage';
 import { device, dropDevice, keepSignIn, pinSignIn, setupPin, PIN_LENGTH, type SignIn } from '../lib/appLock';
 
 const CORAL = '#D55C48', PLUM = '#3B1F5E';
+// the sign-in screen: deep navy, with the logo's orange and purple as a gradient
+const NAVY = '#0D2330', ORANGE = '#EE7E05', PURPLE = '#703280';
+const LOGO_GRADIENT = `linear-gradient(120deg, ${ORANGE} 0%, #C2502F 45%, ${PURPLE} 100%)`;
+
+/** The page's own colour, also behind the phone's clock (the iPhone home-screen app tints that area from the page), and
+ *  the browser bar colour. Put back when the screen closes. */
+function usePageColor(color: string) {
+    useLayoutEffect(() => {
+        const html = document.documentElement, body = document.body;
+        const meta = document.querySelector('meta[name="theme-color"]');
+        const before = { html: html.style.backgroundColor, body: body.style.backgroundColor, meta: meta?.getAttribute('content') };
+        html.style.backgroundColor = color; body.style.backgroundColor = color; meta?.setAttribute('content', color);
+        return () => {
+            html.style.backgroundColor = before.html; body.style.backgroundColor = before.body;
+            if (meta && before.meta) meta.setAttribute('content', before.meta);
+        };
+    }, [color]);
+}
 const initials = (n: string) => n.trim().split(/\s+/).slice(0, 2).map(w => w[0]?.toUpperCase() || '').join('') || 'AF';
 const first = (n: string) => n.trim().split(/\s+/)[0] || '';
 const nextPage = () => {
@@ -131,30 +149,33 @@ function PasswordSignIn({ onSignedIn, hasPin }: { onSignedIn: (r: SignIn, userna
     };
     const field = 'w-full h-[3.25rem] pl-11 pr-4 rounded-2xl bg-[#F6F6F8] border border-[#ECECEF] text-[15px] text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:border-transparent';
     return (
-        <div className="min-h-[100dvh] w-full flex flex-col" style={{ background: PLUM }} data-app-login="password">
-            <div className="relative overflow-hidden px-7 pb-12 text-white" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 3rem)' }}>
-                <span className="absolute -right-16 -top-16 w-56 h-56 rounded-full opacity-25 blur-2xl" style={{ background: CORAL }} aria-hidden="true" />
-                {/* purple header: the logo with white letters */}
+        <div className="min-h-[100dvh] w-full flex flex-col" style={{ background: NAVY }} data-app-login="password">
+            <div className="relative overflow-hidden px-7 pb-14 text-white" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 3rem)' }}>
+                {/* the logo's orange and purple, as soft light on the navy */}
+                <span className="absolute -right-20 -top-24 w-72 h-72 rounded-full opacity-45 blur-3xl" style={{ background: ORANGE }} aria-hidden="true" />
+                <span className="absolute -left-24 top-16 w-72 h-72 rounded-full opacity-40 blur-3xl" style={{ background: PURPLE }} aria-hidden="true" />
+                {/* navy header: the logo with white letters */}
                 <img src="/assets/LOGO%20BG%20B.svg" alt="Al-Farha Cargo" className="relative h-14 w-auto object-contain" />
-                <p className="relative mt-5 text-sm text-white/75">Staff app · sign in to start</p>
+                <span className="relative block mt-5 h-[3px] w-14 rounded-full" style={{ background: LOGO_GRADIENT }} aria-hidden="true" />
+                <p className="relative mt-3 text-sm text-white/75">Staff app · sign in to start</p>
             </div>
-            <form onSubmit={submit} className="flex-1 -mt-6 rounded-t-[1.75rem] bg-white px-6 pt-7 flex flex-col gap-3.5" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 1.5rem)' }}>
+            <form onSubmit={submit} className="relative z-10 flex-1 -mt-6 rounded-t-[1.75rem] bg-white px-6 pt-7 flex flex-col gap-3.5" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 1.5rem)' }}>
                 <h2 className="text-lg font-bold text-gray-900 mb-1">Welcome back</h2>
                 {err && <p className="text-sm text-red-600 bg-red-50 border border-red-100 rounded-xl px-3 py-2.5" role="alert">{err}</p>}
                 <label className="relative block">
                     <span className="sr-only">Username</span>
                     <svg className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg>
-                    <input id="username" className={field} style={{ ['--tw-ring-color' as string]: CORAL }} placeholder="Username" autoComplete="username" autoCapitalize="none" required value={username} onChange={e => setUsername(e.target.value)} />
+                    <input id="username" className={field} style={{ ['--tw-ring-color' as string]: ORANGE }} placeholder="Username" autoComplete="username" autoCapitalize="none" required value={username} onChange={e => setUsername(e.target.value)} />
                 </label>
                 <label className="relative block">
                     <span className="sr-only">Password</span>
                     <svg className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 018 0v4" /></svg>
-                    <input id="password" type={show ? 'text' : 'password'} className={`${field} !pr-12`} style={{ ['--tw-ring-color' as string]: CORAL }} placeholder="Password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} />
+                    <input id="password" type={show ? 'text' : 'password'} className={`${field} !pr-12`} style={{ ['--tw-ring-color' as string]: ORANGE }} placeholder="Password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} />
                     <button type="button" onClick={() => setShow(s => !s)} className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-gray-400" aria-label={show ? 'Hide password' : 'Show password'}>
                         <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">{show ? <path d="M3 3l18 18M10.6 10.6a2 2 0 002.8 2.8M9.9 5.1A9.8 9.8 0 0112 5c4.5 0 8.3 2.9 9.5 7a10 10 0 01-2.6 4.2M6.6 6.6A10 10 0 002.5 12c1.3 4.1 5 7 9.5 7 1.6 0 3.1-.4 4.4-1" /> : <><path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path d="M2.5 12C3.7 7.9 7.5 5 12 5s8.3 2.9 9.5 7c-1.2 4.1-5 7-9.5 7s-8.3-2.9-9.5-7z" /></>}</svg>
                     </button>
                 </label>
-                <button type="submit" disabled={busy} className="mt-2 h-[3.25rem] rounded-2xl text-white text-[15px] font-semibold shadow-[0_12px_24px_-12px_rgba(213,92,72,0.9)] active:scale-[0.98] transition-transform disabled:opacity-70" style={{ background: CORAL }}>
+                <button type="submit" disabled={busy} className="mt-2 h-[3.25rem] rounded-2xl text-white text-[15px] font-semibold shadow-[0_14px_28px_-14px_rgba(112,50,128,0.9)] active:scale-[0.98] transition-transform disabled:opacity-70" style={{ background: LOGO_GRADIENT }}>
                     {busy ? 'Signing in…' : 'Sign in'}
                 </button>
                 <p className="text-center text-xs text-gray-400">Forgot password? Ask your admin.</p>
@@ -174,6 +195,7 @@ export function AppLogin() {
     const d = device();
     const [step, setStep] = useState<'pin' | 'password' | 'setpin'>(d ? 'pin' : 'password');
     const [setup, setSetup] = useState<{ name: string; refresh: string } | null>(null);
+    usePageColor((step === 'pin' && d) || (step === 'setpin' && setup) ? '#ffffff' : NAVY);
     if (step === 'pin' && d) return <PinUnlock name={d.name} onPassword={() => setStep('password')} />;
     if (step === 'setpin' && setup) return <SetPin name={setup.name} refresh={setup.refresh} />;
     return <PasswordSignIn hasPin={!!d} onSignedIn={(r, username) => {
