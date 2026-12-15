@@ -153,7 +153,20 @@ export function alfarhaPhone(v, country) {
     if (!hit) return d;
     const [code, len] = hit;
     if (d.startsWith(code) && (len ? d.length === code.length + len : d.length > code.length + 7)) d = d.slice(code.length);   // sent with its code, no +
+    else if (len && d.length !== len) {
+        // too long / short for this country: another country's number sent with its own code and no + (a Saudi
+        // "966506210546" on an Oman order) keeps that code, not this one
+        const other = foreignDial(d);
+        if (other) return `+${other[0]} ${d.slice(other[0].length)}`;
+    }
     return `+${code} ${d}`;
+}
+/** "966506210546" → ['966', 9]: the known code (longest first) whose national length fits exactly, else null */
+function foreignDial(d) {
+    const fits = [...new Map(Object.values(DIAL).map(x => [x[0], x])).values()]
+        .filter(([c, n]) => n && d.startsWith(c) && d.length === c.length + n)
+        .sort((a, b) => b[0].length - a[0].length);
+    return fits[0] || null;
 }
 /** Al-Farha Online "order_item": [{ items: "CLOTHS, UTENSILLS,", unit: "KG" }] → "Cloths, Utensills" (the shipment's contents) */
 export function alfarhaItems(resp = {}) {

@@ -6,6 +6,7 @@ import { DialogHost } from './lib/dialogs';
 import { Toaster } from './lib/toast';
 import { anyDirty, confirmDiscard, installGuard, markClean, DIRTY_SELECTOR } from './lib/guard';
 import { FramePreview } from './pages/FramePreview';
+import { RouteError } from './components/RouteError';
 
 /** Moving to another React page with an unsaved popup or form open asks first (like leaving an old page did). */
 function NavigationGuard() {
@@ -34,7 +35,10 @@ function Shell() {
 }
 
 // Pages are added here as they are converted (see docs/REACT_MIGRATION.md and lib/pages.ts).
-export const router = createBrowserRouter([
+export const router = createBrowserRouter([{
+    // a page that cannot open (often an old release's page file after an update): reload once, or a Reload screen — never blank
+    errorElement: <RouteError />,
+    children: [
     // public pages: no sign-in, no frame
     { path: '/login', lazy: () => import('./pages/Login').then(m => ({ Component: m.Login })) },
     { path: '/track', lazy: () => import('./pages/Track').then(m => ({ Component: m.Track })) },
@@ -72,4 +76,5 @@ export const router = createBrowserRouter([
             { path: '*', element: <Navigate to="/" replace /> }
         ]
     }
-], { basename: '/app' });
+    ]
+}], { basename: '/app' });

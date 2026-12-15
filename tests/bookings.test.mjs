@@ -55,6 +55,11 @@ test('alfarhaonline: phones get the code of the order country; invoice total and
     assert.equal(alfarhaPhone('096891607441', 'Oman'), '+968 91607441');
     assert.equal(alfarhaPhone('+91 98765 43210', 'Oman'), '+919876543210');    // has its own code
     assert.equal(alfarhaPhone('', 'Oman'), null);
+    // another country's number with its code and no + (0650105: a Saudi number on an Oman order) keeps its own code
+    assert.equal(alfarhaPhone('966506210546', 'Oman'), '+966 506210546');
+    assert.equal(alfarhaPhone('00966506210546', 'Oman'), '+966506210546');
+    assert.equal(alfarhaPhone('919876543210', 'Oman'), '+91 9876543210');
+    assert.equal(alfarhaPhone('9123456', 'Oman'), '+968 9123456');             // no other country fits: as before
     assert.equal(alfarhaItems({ order_item: [{ items: 'CLOTHS, UTENSILLS,', unit: 'KG' }, { items: 'cloths; toys' }] }), 'Cloths, Utensills, Toys');
     const resp = { response: 'success', data: [{ o_unique_id: '322 16245', order_from: 'Oman', sender_name: 'NANHE KUMAR DAS', sender_phone: '91607441', receiver_name: 'NATHUNI DAS',
         receiver_mobile: '6201902617', receiver_country: 'India', cargotype: 'SEA' }], order_box: [{ o_box_weight: '32.40', o_box_packed_items: null, box_num: 1 }],

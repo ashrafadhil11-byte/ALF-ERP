@@ -31,7 +31,7 @@
       "destination": "/api/router?__route=:__route"
     },
     {
-      "source": "/app/:path*",
+      "source": "/app/:path((?!assets/).*)",
       "destination": "/app/index.html"
     }
   ],
