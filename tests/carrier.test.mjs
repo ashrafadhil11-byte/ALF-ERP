@@ -117,10 +117,22 @@ test('cron endpoint requires CRON_SECRET', async () => {
     assert.equal(r.body.found, 0);
 });
 
-test('carrier text: DHL "customs clearance status updated… may start while in transit" is in transit, not awaiting customs', async () => {
+test('carrier text: DHL "customs clearance status updated… may start while in transit" is Customs Paperwork Updated, not awaiting customs', async () => {
     const { carrierTextToStatus } = await import('../api/_lib/integrations/connectors.js');
-    assert.equal(carrierTextToStatus('Customs clearance status updated. Note - The Customs clearance process may start while the shipment is in transit to the destination.'), 'IN_TRANSIT');
-    assert.equal(carrierTextToStatus('Customs clearance status updated'), 'IN_TRANSIT');
+    assert.equal(carrierTextToStatus('Customs clearance status updated. Note - The Customs clearance process may start while the shipment is in transit to the destination.'), 'CUSTOMS_DOCS_UPDATED');
+    assert.equal(carrierTextToStatus('Customs clearance status updated'), 'CUSTOMS_DOCS_UPDATED');
     assert.equal(carrierTextToStatus('Shipment is on hold for customs clearance'), 'IMPORT_CUSTOMS');
     assert.equal(carrierTextToStatus('Clearance processing complete at DELHI - INDIA'), 'IMPORT_CLEARED');
+});
+
+test('customer journey: "Customs paperwork updated" is an In transit update, not customs', async () => {
+    const { customerJourney } = await import('../api/_lib/customerJourney.js');
+    const j = customerJourney({ current_status_code: 'CUSTOMS_DOCS_UPDATED', current_stage: 5, origin_country: 'Oman', dest_country: 'United States' }, [
+        { status_code: 'BOOKED', event_at: '2026-12-09T13:22:00Z', location: 'ALFSLL' },
+        { status_code: 'CARRIER_COLLECTED', event_at: '2026-12-16T11:52:00Z', location: 'MUSCAT - OMAN', source: 'carrier_api' },
+        { status_code: 'CUSTOMS_DOCS_UPDATED', event_at: '2026-12-16T14:27:00Z', location: 'CINCINNATI HUB - Ohio - USA', source: 'carrier_api' }
+    ]);
+    assert.equal(j.current.key, 'transit');
+    const transit = j.milestones.find(m => m.key === 'transit');
+    assert.ok(transit.updates.some(u => u.title === 'Customs paperwork updated'), JSON.stringify(transit.updates));
 });

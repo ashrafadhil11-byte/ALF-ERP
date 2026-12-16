@@ -64,8 +64,9 @@ export const CARRIER_STATUS_RULES = [
     [/out for delivery|with delivery courier/i, 'OUT_FOR_DELIVERY'],
     [/ready for (pick ?up|collection)|available for (pick ?up|collection)|consignee collection|awaiting collection/i, 'READY_FOR_COLLECTION'],
     // DHL's note while the shipment is still moving ("Customs clearance status updated. Note - The Customs clearance
-    // process may start while the shipment is in transit…"): in transit, not waiting at customs
-    [/clearance status updated|clearance process may start|may start while the shipment is in transit/i, 'IN_TRANSIT'],
+    // process may start while the shipment is in transit…"): "Customs Paperwork Updated", still in the In transit step
+    // (migration 058), not waiting at customs
+    [/clearance status updated|clearance process may start|may start while the shipment is in transit/i, 'CUSTOMS_DOCS_UPDATED'],
     [/customs (released|cleared)|clearance (complete|completed|processing complete)|released by customs/i, 'IMPORT_CLEARED'],
     [/held (by|at) customs|customs hold|customs (delay|inspection)/i, 'CUSTOMS_HOLD'],
     [/customs|clearance/i, 'IMPORT_CUSTOMS'],
