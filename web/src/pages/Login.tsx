@@ -5,7 +5,8 @@ import './login.css';
 import { inApp } from '../lib/appLock';
 import { AppLogin } from './AppLogin';
 
-// the installed phone app has its own sign-in (PIN); in development, /app/login?app=1 shows it in a browser
+// only the app installed on a phone has its own sign-in (PIN); the browser and an app installed on a computer keep
+// this page as it is. In development, /app/login?app=1 shows the phone sign-in in a browser.
 const showAppLogin = () => inApp() || (import.meta.env.DEV && new URLSearchParams(location.search).has('app'));
 
 export function Login() {
@@ -74,8 +75,7 @@ function WebLogin() {
 
             <div className="w-full md:w-7/12 p-8 sm:p-12 lg:p-16 flex flex-col justify-center bg-white relative">
                 <div className="mb-8 md:hidden">
-                    {/* white page: the logo with dark letters (BG B has white letters, for the purple side) */}
-                    <img src="/assets/LOGO%20BG%20W.svg" alt="Al-Farha Cargo Logo" className="h-10 w-auto object-contain" />
+                    <img src="/assets/LOGO%20BG%20B.svg" alt="Al-Farha Cargo Logo" className="h-10 w-auto object-contain" />
                 </div>
                 <div className="max-w-md w-full mx-auto">
                     <h2 className="text-3xl font-bold text-gray-900 mb-2">Welcome Back</h2>

@@ -8,7 +8,7 @@ import { isPhone } from '../../lib/whatsapp';
 import { useInstall } from '../../lib/install';
 import { IosSteps } from '../InstallCard';
 import { toast } from '../../lib/toast';
-import { device } from '../../lib/appLock';
+import { device, inApp } from '../../lib/appLock';
 
 type Profile = { full_name?: string; username?: string; role?: string; branch?: string; recovery_email?: string; contact_number?: string; oman_civil_id?: string; date_of_birth?: string };
 
@@ -45,7 +45,7 @@ export function ProfileDrawer({ open, onClose }: { open: boolean; onClose: () =>
     const [alert, setAlert] = useState<{ ok: boolean; text: string } | null>(null);
     const [saving, setSaving] = useState(false);
     const [pinOpen, setPinOpen] = useState(false);
-    const hasPin = open && !!device();
+    const hasPin = open && inApp() && !!device();   // the PIN is only for the app installed on a phone
 
     useEffect(() => {
         if (open) {

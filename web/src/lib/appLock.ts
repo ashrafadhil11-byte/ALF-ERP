@@ -10,8 +10,11 @@ export const PIN_LENGTH = 6;
 export type Device = { id: string; secret: string; name: string };
 export type SignIn = { access_token?: string; refresh_token?: string; role?: string; name?: string; is_warehouse?: boolean; is_cashier?: boolean; user?: unknown; error?: string; forget?: boolean };
 
-/** true only in the installed app */
-export const inApp = () => { try { return isStandalone(); } catch { return false; } };
+/** true only in the app installed on a phone or tablet (touch screen); an app installed on a computer is not */
+export const inApp = () => {
+    try { return isStandalone() && window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(any-pointer: fine)').matches; }
+    catch { return false; }
+};
 
 export function device(): Device | null {
     try { const d = JSON.parse(localStorage.getItem(KEY) || 'null'); return d?.id && d?.secret ? d : null; } catch { return null; }

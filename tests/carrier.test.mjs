@@ -116,3 +116,11 @@ test('cron endpoint requires CRON_SECRET', async () => {
     assert.equal(r.code, 200);
     assert.equal(r.body.found, 0);
 });
+
+test('carrier text: DHL "customs clearance status updated… may start while in transit" is in transit, not awaiting customs', async () => {
+    const { carrierTextToStatus } = await import('../api/_lib/integrations/connectors.js');
+    assert.equal(carrierTextToStatus('Customs clearance status updated. Note - The Customs clearance process may start while the shipment is in transit to the destination.'), 'IN_TRANSIT');
+    assert.equal(carrierTextToStatus('Customs clearance status updated'), 'IN_TRANSIT');
+    assert.equal(carrierTextToStatus('Shipment is on hold for customs clearance'), 'IMPORT_CUSTOMS');
+    assert.equal(carrierTextToStatus('Clearance processing complete at DELHI - INDIA'), 'IMPORT_CLEARED');
+});
