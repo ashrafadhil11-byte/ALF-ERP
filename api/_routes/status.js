@@ -104,6 +104,14 @@ export default async function handler(req, res) {
             });
             const po = await rp.json().catch(() => ({}));
             if (!rp.ok) return res.status(400).json({ error: `${a}: ${po.message || 'Status update failed.'}` });
+            // those boxes' own delivery agent + docket (the other boxes keep theirs; the shipment's stays as it was)
+            if (b.delivery_agent && Array.isArray(po.pieces) && po.pieces.length) {
+                const bk = (await (await fetch(`${rest}/bookings?awb=eq.${enc(a)}&select=id`, { headers: serviceHeaders() })).json().catch(() => []))[0];
+                if (bk) await fetch(`${rest}/booking_pieces?booking_id=eq.${bk.id}&piece_no=in.(${po.pieces.join(',')})`, {
+                    method: 'PATCH', headers: { ...serviceHeaders(), Prefer: 'return=minimal' },
+                    body: JSON.stringify({ delivery_agent: String(b.delivery_agent).trim().slice(0, 60), delivery_docket: dockets[a] || String(b.delivery_docket || '').trim().slice(0, 60) || null })
+                });
+            }
         }
         const whole = awbs.filter(a => !partial.includes(a));
         if (!whole.length) { await customerUpdates(partial); return res.status(200).json({ success: true, updated: partial.length, status: status.label }); }
@@ -130,7 +138,7 @@ export default async function handler(req, res) {
         const saveAgent = async (agentKey, docketKey) => {
             if (!b[agentKey] && !b[docketKey]) return;
             const groups = {};
-            for (const a of awbs) (groups[dockets[a] || String(b[docketKey] || '').trim() || ''] ||= []).push(a);
+            for (const a of whole) (groups[dockets[a] || String(b[docketKey] || '').trim() || ''] ||= []).push(a);   // only some boxes: saved on those boxes above
             for (const [docket, group] of Object.entries(groups)) {
                 await fetch(`${rest}/bookings?awb=in.(${enc(group.map(a => `"${a.replace(/"/g, '')}"`).join(','))})`, {
                     method: 'PATCH',
@@ -140,6 +148,7 @@ export default async function handler(req, res) {
             }
         };
         if (status.requires.includes('agent_docket') || b.fwd_agent || b.fwd_docket) await saveAgent('fwd_agent', 'fwd_docket');
+        // (a box with its own agent keeps it: a box's agent wins over the shipment's)
         if (status.requires.includes('delivery_docket') || b.delivery_agent || b.delivery_docket) await saveAgent('delivery_agent', 'delivery_docket');
         await customerUpdates(awbs);   // email the customer when this is one of the chosen updates (never fails the save)
         return res.status(200).json({ success: true, updated: out + partial.length, status: status.label });

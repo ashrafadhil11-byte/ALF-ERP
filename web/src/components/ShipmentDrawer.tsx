@@ -57,9 +57,9 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
         const mine = ++drawerSeq.current;
         setCard({ state: 'loading' }); setCardTab('info'); setPod(null); setCopied(false);
         try {
-            const { booking, events, money, watching: w } = await api('/api/bookings?awb=' + encodeURIComponent(a));
+            const { booking, events, money, pieces, watching: w } = await api('/api/bookings?awb=' + encodeURIComponent(a));
             if (mine !== drawerSeq.current) return;
-            setCard({ state: 'ok', b: booking, events, money }); setWatching(Boolean(w));
+            setCard({ state: 'ok', b: { ...booking, _pieces: pieces || [] }, events, money }); setWatching(Boolean(w));
             loadPod(booking, mine);
         } catch (e) { if (mine === drawerSeq.current) setCard({ state: 'error', msg: (e as Error).message }); }
     }
@@ -72,7 +72,7 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
     function closeDrawer() { onClose(); }
     useLive(async () => {
         if (!awb) return;
-        try { const { booking, events, money } = await api('/api/bookings?awb=' + encodeURIComponent(awb)); setCard(c => c.state === 'ok' && c.b.awb === booking.awb ? { state: 'ok', b: booking, events, money } : c); } catch { /* keep what is shown */ }
+        try { const { booking, events, money, pieces } = await api('/api/bookings?awb=' + encodeURIComponent(awb)); setCard(c => c.state === 'ok' && c.b.awb === booking.awb ? { state: 'ok', b: { ...booking, _pieces: pieces || [] }, events, money } : c); } catch { /* keep what is shown */ }
     });
     // open / reload when the shipment (or the reload counter) changes
     useEffect(() => {
@@ -109,6 +109,9 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
     };
 
 
+    /** the boxes no longer share one status, or one box has its own delivery agent */
+    const splitBoxes = (b: any) => Array.isArray(b._pieces) && b._pieces.length > 1
+        && (new Set(b._pieces.map((x: any) => x.status_code)).size > 1 || b._pieces.some((x: any) => x.delivery_agent));
     function renderCard(b: any, events: any[], money?: Money | null) {
         const sea = /sea/i.test(b.package_type || '');
         const st = statusInfo.current[b.current_status_code] || {};
@@ -222,8 +225,21 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
                             {tile('Pieces', b.pieces ?? '—')}
                             {tile(b.amount != null ? 'Charge' : 'Declared value', b.amount ?? b.declared_value ?? '—')}
                         </div>
-                        {/* each box and its own weight (counter booking, or Al-Farha Online's box list) */}
-                        {Array.isArray(b.boxes) && b.boxes.some((x: any) => +x?.weight > 0) && <div id="sxBoxes" className="sx-tile mt-2.5">
+                        {/* boxes moving separately: each box with its own status and its own delivery agent / docket */}
+                        {splitBoxes(b) ? <div id="sxBoxes" className="sx-tile mt-2.5" data-split-boxes>
+                            <p className="sd-label mb-1.5">{`Boxes · ${b._pieces.length} · moving separately`}</p>
+                            <ul className="divide-y divide-gray-100">{b._pieces.map((x: any) => {
+                                const agent = x.delivery_agent || (x.status_code === 'ASSIGNED_DELIVERY_AGENT' || x.status_code === 'OUT_FOR_DELIVERY' ? b.delivery_agent : null);
+                                const docket = x.delivery_agent ? x.delivery_docket : agent ? b.delivery_docket : null;
+                                return <li key={x.piece_no} className="flex items-start justify-between gap-3 py-1.5 first:pt-0 last:pb-0">
+                                    <div className="min-w-0"><p className="text-[13px] font-extrabold tabular-nums">{`Box ${x.piece_no}`}<span className="text-gray-400 font-bold">{+x.weight > 0 ? ` · ${+x.weight} kg` : ''}</span></p>
+                                        {agent && <p className="text-[11px] text-gray-500 font-semibold">{`${agent}${docket ? ` / ${docket}` : ''}`}</p>}</div>
+                                    <span className={`pill-tag ${x.status_code === 'DELIVERED' ? 'pill-green' : 'pill-gray'} flex-shrink-0`}>{x.status || x.status_code || '—'}</span>
+                                </li>;
+                            })}</ul>
+                        </div>
+                        /* each box and its own weight (counter booking, or Al-Farha Online's box list) */
+                        : Array.isArray(b.boxes) && b.boxes.some((x: any) => +x?.weight > 0) && <div id="sxBoxes" className="sx-tile mt-2.5">
                             <p className="sd-label mb-1.5">{`Boxes · ${b.boxes.length}`}</p>
                             <div className="flex flex-wrap gap-1.5">{b.boxes.map((x: any, i: number) => <span key={i} className="pill-tag pill-gray tabular-nums">{`Box ${i + 1} · ${+x?.weight > 0 ? +x.weight + ' kg' : '—'}`}</span>)}</div>
                         </div>}

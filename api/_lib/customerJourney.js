@@ -199,7 +199,7 @@ export function tidyPlace(raw) {
  * @param events tracking events in any order ({ status_code, location, event_at })
  * @returns { stage 1-5, current step, headline, milestones[5], notice }
  */
-export function customerJourney(b, events = [], towns = {}) {
+export function customerJourney(b, events = [], towns = {}, opts = {}) {
     const agents = [b?.fwd_agent, b?.delivery_agent].filter(Boolean);
     const asc = [...events].filter(e => e && e.event_at).sort((x, y) => String(x.event_at).localeCompare(String(y.event_at)));
     const keys = MILESTONES.map(m => m.key);
@@ -227,16 +227,21 @@ export function customerJourney(b, events = [], towns = {}) {
         }
         if (!say) continue;
         const list = updates[step], prev = list[list.length - 1];
+        // which boxes this update was for (only when not every box: boxes of one shipment can move separately)
+        const boxes = Array.isArray(e.pieces) && e.pieces.length ? [...e.pieces].sort((x, y) => x - y) : undefined;
+        const same = (u) => String(u.boxes || '') === String(boxes || '');
         // same news twice in the same place: once (a new town is new news: Dubai, then Leipzig)
-        if (prev && prev.title === say && (!prev.place || !place || prev.place === place)) { if (!prev.place && place) prev.place = place; continue; }
+        if (prev && prev.title === say && same(prev) && (!prev.place || !place || prev.place === place)) { if (!prev.place && place) prev.place = place; continue; }
         // the same hub arrival in the same town twice in a step (carrier pick-up scan + its sorting scan): once
-        if (say.startsWith('Arrived at') && list.some(u => u.title === say && (u.place || null) === (place || null))) continue;
-        list.push({ title: say, at: e.event_at, place, alert: EXCEPTION.has(e.status_code) || c?.alert || undefined });
+        if (say.startsWith('Arrived at') && list.some(u => u.title === say && same(u) && (u.place || null) === (place || null))) continue;
+        list.push({ title: say, at: e.event_at, place, boxes, alert: EXCEPTION.has(e.status_code) || c?.alert || undefined });
     }
     let reached = Math.max(-1, ...Object.keys(first).map(k => keys.indexOf(k)));
     const fromStatus = OF[b?.current_status_code] || BY_STAGE[b?.current_stage];
     if (fromStatus) reached = Math.max(reached, keys.indexOf(fromStatus));
     if (reached < 0) reached = 0;
+    if (Number.isInteger(opts.reached)) reached = opts.reached;          // boxes moving separately: the box furthest behind
+    const ahead = new Set(opts.ahead || []);                               // steps some boxes reached beyond that
     if (b?.booked_at && !first.booked) first.booked = { at: b.booked_at, place: null };
     if (b?.delivered_at && reached === keys.length - 1 && !first.delivered) first.delivered = { at: b.delivered_at, place: null };
     // no place recorded: the first two steps happen in the origin city, the last two in the destination city
@@ -248,11 +253,73 @@ export function customerJourney(b, events = [], towns = {}) {
         key: m.key, title: m.title,
         note: i === reached && NOW[b?.current_status_code] ? NOW[b.current_status_code] : m.note,
         done: i <= reached, current: i === reached,
-        at: i <= reached ? first[m.key]?.at || null : null,
-        place: i <= reached ? first[m.key]?.place || fallback[m.key] || null : null,
-        updates: i <= reached ? updates[m.key] : []
+        ...(i > reached && ahead.has(m.key) ? { ahead: true } : {}),
+        at: i <= reached || ahead.has(m.key) ? first[m.key]?.at || null : null,
+        place: i <= reached || ahead.has(m.key) ? first[m.key]?.place || fallback[m.key] || null : null,
+        updates: i <= reached || ahead.has(m.key) ? updates[m.key] : []
     }));
     return { stage: reached + 1, current, headline: notice ? notice.text : milestones[reached].note, milestones, notice };
+}
+
+// ---------------------------------------------------------------------
+//  BOXES MOVING SEPARATELY: e.g. 1 of 3 boxes with the local delivery team (or delivered), the other 2 still on the way.
+//  The page then shows each group of boxes that share a status, how many boxes are at each step, and
+//  "Partially delivered" / "Moving separately". The shipment's step is the step of the box furthest behind.
+//  Never the delivery agent or its docket (a box's own agent stays in the ERP).
+// ---------------------------------------------------------------------
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const lower = (t) => t.charAt(0).toLowerCase() + t.slice(1);
+
+/**
+ * @param b       the booking (as customerJourney)
+ * @param events  tracking events ({ status_code, location, event_at, pieces? })
+ * @param pieces  the shipment's boxes ({ piece_no, weight, status_code })
+ * @returns null when every box is at the same status; else
+ *   { journey (customerJourney, step = the box furthest behind, milestones with boxes counts),
+ *     status, headline, boxes: { total, delivered, groups[{ boxes[], weight, step, stage, title, at, place, alert? }] } }
+ */
+export function splitJourney(b, events = [], pieces = [], towns = {}) {
+    const bx = (pieces || []).filter(p => p && Number.isInteger(p.piece_no)).sort((x, y) => x.piece_no - y.piece_no);
+    const codes = [...new Set(bx.map(p => p.status_code || ''))];
+    if (bx.length < 2 || codes.length < 2) return null;
+    const keys = MILESTONES.map(m => m.key);
+    const evs = [...events].filter(e => e && e.event_at && e.status_code).sort((x, y) => String(y.event_at).localeCompare(String(x.event_at)));
+    const forBox = (n) => (e) => !Array.isArray(e.pieces) || !e.pieces.length || e.pieces.includes(n);
+    // each box's step: its status, or (a hold / failed attempt) the step its own updates had reached
+    const stepOf = (p) => {
+        if (OF[p.status_code]) return OF[p.status_code];
+        const mine = evs.filter(forBox(p.piece_no)).map(e => OF[e.status_code]).filter(Boolean);
+        return mine.reduce((a, k) => keys.indexOf(k) > keys.indexOf(a) ? k : a, 'booked');
+    };
+    const groups = codes.map(code => {
+        const list = bx.filter(p => (p.status_code || '') === code);
+        const step = stepOf(list[0]);
+        const last = evs.find(e => e.status_code === code && (!Array.isArray(e.pieces) || !e.pieces.length || e.pieces.some(n => list.some(p => p.piece_no === n))));
+        let place = last ? placeOf(last.location, towns, step === 'booked' || step === 'origin') : null;
+        if (place && namesAgent(place, [b?.fwd_agent, b?.delivery_agent].filter(Boolean))) place = null;
+        return {
+            boxes: list.map(p => p.piece_no),
+            weight: Math.round(list.reduce((s, p) => s + (+p.weight || 0), 0) * 100) / 100,
+            step, stage: keys.indexOf(step) + 1,
+            title: (code === 'BOOKED' ? 'Booked' : SAY[code]) || MILESTONES[keys.indexOf(step)].title,
+            at: last?.event_at || null, place: place || null,
+            ...(EXCEPTION.has(code) ? { alert: true } : {})
+        };
+    }).sort((x, y) => y.stage - x.stage || x.boxes[0] - y.boxes[0]);     // furthest along first
+    const slowest = Math.min(...groups.map(g => g.stage)) - 1;
+    const count = Object.fromEntries(keys.map(k => [k, 0]));
+    for (const g of groups) count[g.step] += g.boxes.length;
+    const furthest = Math.max(...groups.map(g => g.stage)) - 1;            // steps between: some boxes passed through them
+    const j = customerJourney(b, events, towns, { reached: slowest, ahead: keys.filter((k, i) => i > slowest && i <= furthest) });
+    j.milestones = j.milestones.map(m => count[m.key] ? { ...m, boxes: count[m.key] } : m);
+    const total = bx.length;
+    const delivered = groups.filter(g => g.step === 'delivered').reduce((s, g) => s + g.boxes.length, 0);
+    const rest = total - delivered;
+    const status = delivered ? 'Partially delivered' : 'Moving separately';
+    const headline = j.notice ? j.notice.text : delivered
+        ? `${delivered} of your ${total} boxes ${delivered === 1 ? 'has' : 'have'} been delivered. The other ${rest} ${rest === 1 ? 'is' : 'are'} on ${rest === 1 ? 'its' : 'their'} way.`
+        : `Your ${total} boxes are travelling separately: ${groups.map(g => `${plural(g.boxes.length, 'box', 'boxes')} ${lower(g.title)}`).join(', ')}.`;
+    return { journey: j, status, headline, boxes: { total, delivered, groups } };
 }
 
 /** Shipments imported from Al-Farha Online were booked on the order date, not the day they reached the ERP.

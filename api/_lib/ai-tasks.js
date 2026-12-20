@@ -55,6 +55,37 @@ export async function callRoute(name, handler, { method = 'GET', query = {}, bod
 }
 
 // ---------------------------------------------------------------- 1. prepare a job
+/**
+ * which boxes of each shipment a job is for: { AWB: [box numbers] } from items [{awb, boxes}] or (one AWB) boxes [..].
+ * Checks the numbers against the shipment's boxes; a shipment with every box picked is the whole shipment (left out).
+ * Returns { pieces, label(awb) } — label says "boxes 1, 2 (6.4 + 16.7 kg)" for the confirm card.
+ */
+async function boxesOf(a, awbs) {
+    const want = {};
+    for (const x of Array.isArray(a.items) ? a.items : []) {
+        const awb = str(x?.awb, 40).toUpperCase();
+        if (awb && Array.isArray(x?.boxes) && x.boxes.length) want[awb] = x.boxes;
+    }
+    if (Array.isArray(a.boxes) && a.boxes.length) {
+        if (awbs.length !== 1) throw new TaskError('Box numbers go with one AWB at a time: use items [{awb, boxes}] for several shipments.');
+        want[awbs[0]] = a.boxes;
+    }
+    const pieces = {}, names = {};
+    const keys = Object.keys(want);
+    if (!keys.length) return { pieces, label: () => '' };
+    const rows = await get(`bookings?awb=in.(${enc(keys.map(x => `"${x.replace(/"/g, '')}"`).join(','))})&select=awb,booking_pieces(piece_no,weight)`);
+    for (const awb of keys) {
+        const all = ((rows.find(r => r.awb === awb) || {}).booking_pieces || []).sort((x, y) => x.piece_no - y.piece_no);
+        const picked = [...new Set(want[awb].map(n => parseInt(n, 10)).filter(Number.isInteger))].sort((x, y) => x - y);
+        const bad = picked.filter(n => !all.some(p => p.piece_no === n));
+        if (!picked.length || bad.length) throw new TaskError(`${awb} has box${all.length === 1 ? '' : 'es'} ${all.map(p => `${p.piece_no} (${p.weight} kg)`).join(', ') || 'none listed'}; there is no box ${bad.join(', ') || want[awb].join(', ')}.`);
+        if (picked.length >= all.length) continue;                       // every box = the whole shipment
+        pieces[awb] = picked;
+        names[awb] = `box${picked.length > 1 ? 'es' : ''} ${picked.join(', ')} of ${all.length} (${picked.map(n => all.find(p => p.piece_no === n).weight).join(' + ')} kg)`;
+    }
+    return { pieces, label: (awb) => names[awb] ? ` · ${names[awb]}` : '' };
+}
+
 async function findEmployee(name, session, extra = '') {
     const t = str(name, 80).replace(/[*,()]/g, '');
     if (t.length < 2) throw new TaskError('Give the person\'s name.');
@@ -99,13 +130,15 @@ export async function propose(kind, a = {}, session) {
                 const other = found.filter(f => f.branch_code !== session.branch).map(f => f.awb);
                 if (other.length) throw new TaskError(`Held by another branch, so this user cannot update: ${other.slice(0, 10).join(', ')}.`);
             }
+            const bx = await boxesOf(a, awbs);
             const payload = { awbs, code: st.code };
+            if (Object.keys(bx.pieces).length) payload.pieces = bx.pieces;
             for (const f of ['location', 'remark', 'driver', 'to_branch', 'mawb']) if (str(a[f])) payload[f] = str(a[f], 200);
             return {
                 kind, payload,
-                title: `Change ${awbs.length} shipment${awbs.length > 1 ? 's' : ''} to "${st.label}"`,
+                title: `Change ${awbs.length} shipment${awbs.length > 1 ? 's' : ''} to "${st.label}"${payload.pieces ? ' (some boxes only)' : ''}`,
                 lines: [
-                    ...found.slice(0, 8).map(f => `${f.awb} — ${f.consignee || ''}${f.dest_country ? `, ${f.dest_country}` : ''} (now: ${f.current_status || '—'})`),
+                    ...found.slice(0, 8).map(f => `${f.awb}${bx.label(f.awb)} — ${f.consignee || ''}${f.dest_country ? `, ${f.dest_country}` : ''} (now: ${f.current_status || '—'})`),
                     ...(found.length > 8 ? [`…and ${found.length - 8} more`] : []),
                     ...['location', 'remark', 'driver', 'to_branch', 'mawb'].filter(f => payload[f]).map(f => `${f.replace('_', ' ')}: ${payload[f]}`)
                 ]
@@ -119,6 +152,7 @@ export async function propose(kind, a = {}, session) {
             if (!agent) throw new TaskError(`Which ${delivery ? 'delivery' : 'forwarding'} agent (e.g. Delhivery)?`);
             const one = str(a.docket, 60);
             const items = (Array.isArray(a.items) ? a.items : []).map(x => ({ awb: str(x?.awb, 40).toUpperCase(), docket: str(x?.docket, 60) })).filter(x => x.awb);
+            if (new Set(items.map(x => x.awb)).size < items.length) throw new TaskError('One AWB is listed twice: different boxes of one shipment with different dockets go in separate calls.');
             for (const w of (Array.isArray(a.awbs) ? a.awbs : String(a.awbs || '').split(/[\s,]+/)).map(x => str(x, 40).toUpperCase()).filter(Boolean)) if (!items.some(x => x.awb === w)) items.push({ awb: w, docket: '' });
             if (!items.length) throw new TaskError('Which shipments (AWB numbers)?');
             if (items.length > 200) throw new TaskError('At most 200 shipments at a time.');
@@ -135,13 +169,47 @@ export async function propose(kind, a = {}, session) {
                 if (other.length) throw new TaskError(`Held by another branch, so this user cannot update: ${other.slice(0, 10).join(', ')}.`);
             }
             const dockets = Object.fromEntries(items.map(x => [x.awb, x.docket || one]));
+            const bx = delivery ? await boxesOf(a, awbs) : { pieces: {}, label: () => '' };   // a delivery agent can take some boxes only
             const payload = { awbs, code, [delivery ? 'delivery_agent' : 'fwd_agent']: agent, dockets };
+            if (Object.keys(bx.pieces).length) payload.pieces = bx.pieces;
             if (str(a.remark)) payload.remark = str(a.remark, 200);
             return {
                 kind: 'status', payload,
-                title: `${st.label}: ${agent} for ${awbs.length} shipment${awbs.length > 1 ? 's' : ''}`,
-                lines: [...awbs.slice(0, 12).map(w => { const f = found.find(x => x.awb === w) || {}; return `${w} → ${dockets[w]}${f.consignee ? ` · ${f.consignee}` : ''}${f.dest_country ? `, ${f.dest_country}` : ''}`; }),
+                title: `${st.label}: ${agent} for ${awbs.length} shipment${awbs.length > 1 ? 's' : ''}${payload.pieces ? ' (some boxes only)' : ''}`,
+                lines: [...awbs.slice(0, 12).map(w => { const f = found.find(x => x.awb === w) || {}; return `${w}${bx.label(w)} → ${dockets[w]}${f.consignee ? ` · ${f.consignee}` : ''}${f.dest_country ? `, ${f.dest_country}` : ''}`; }),
                     ...(awbs.length > 12 ? [`…and ${awbs.length - 12} more`] : [])]
+            };
+        }
+        case 'consolidation_create': {
+            // a new MAWB / bag / container / truck, optionally with shipments (all their boxes, or some boxes) loaded in it
+            const mawb = str(a.mawb, 30).toUpperCase().replace(/\s+/g, '');
+            if (!/^[A-Z0-9-]{3,30}$/.test(mawb)) throw new TaskError('What is the MAWB / bag / container number? Ask the user.');
+            const ckind = ['bag', 'container', 'truck'].includes(a.kind) ? a.kind : 'mawb';
+            const create = { mawb, kind: ckind };
+            for (const f of ['mode', 'carrier', 'flight_no', 'departure_date', 'dest_country', 'notes', 'box_start', 'container_size', 'seal_no', 'vessel', 'voyage', 'bl_no', 'eta']) if (str(a[f])) create[f] = str(a[f], 120);
+            const itemAwbs = (Array.isArray(a.items) ? a.items : []).map(x => str(x?.awb, 40).toUpperCase()).filter(Boolean);
+            const awbs = [...new Set([...itemAwbs, ...(Array.isArray(a.awbs) ? a.awbs : String(a.awbs || '').split(/[\s,]+/)).map(x => str(x, 40).toUpperCase()).filter(Boolean)])];
+            if (awbs.length > 300) throw new TaskError('At most 300 shipments at a time.');
+            let found = [], bx = { pieces: {}, label: () => '' };
+            if (awbs.length) {
+                found = await get(`bookings?awb=in.(${enc(awbs.map(x => `"${x.replace(/"/g, '')}"`).join(','))})&select=awb,branch_code,consignee,dest_country,pieces,weight,current_status`);
+                const notFound = awbs.filter(x => !found.some(f => f.awb === x));
+                if (notFound.length) throw new TaskError(`Not found: ${notFound.slice(0, 10).join(', ')}.`);
+                if (!isAdmin) {
+                    const other = found.filter(f => f.branch_code !== session.branch).map(f => f.awb);
+                    if (other.length) throw new TaskError(`Held by another branch, so this user cannot load: ${other.slice(0, 10).join(', ')}.`);
+                }
+                bx = await boxesOf(a, awbs);
+            }
+            const label = ckind === 'mawb' ? 'MAWB' : ckind;
+            return {
+                kind, payload: { create, awbs, pieces: Object.keys(bx.pieces).length ? bx.pieces : undefined },
+                title: `New ${label} ${mawb}${create.dest_country ? ` → ${create.dest_country}` : ''}${awbs.length ? ` with ${awbs.length} shipment${awbs.length > 1 ? 's' : ''}` : ' (empty)'}`,
+                lines: [
+                    ...['mode', 'carrier', 'flight_no', 'departure_date', 'box_start'].filter(f => create[f]).map(f => `${f.replace('_', ' ')}: ${create[f]}`),
+                    ...found.slice(0, 12).map(f => `${f.awb}${bx.label(f.awb) || ` · ${f.pieces || '?'} box${f.pieces === 1 ? '' : 'es'}`} — ${f.consignee || ''}${f.dest_country ? `, ${f.dest_country}` : ''} (now: ${f.current_status || '—'})`),
+                    ...(found.length > 12 ? [`…and ${found.length - 12} more`] : [])
+                ]
             };
         }
         case 'load_plan': {
@@ -257,6 +325,15 @@ export async function runProposal(p, session, auth) {
         }
         const done = ids.length - errors.length;
         return { ok: !errors.length, message: `Done — ${done} leave request${done === 1 ? '' : 's'} ${payload.decision}.${errors.length ? ` Not done: ${errors.join('; ')}` : ''}` };
+    }
+    if (kind === 'consolidation_create') {
+        const made = await callRoute('consolidation', consolidationRoute, { method: 'POST', body: { action: 'create', ...payload.create } }, auth);
+        if (made.status >= 400) fail(made);
+        const id = made.body?.consolidation?.id;
+        if (!payload.awbs?.length) return { ok: true, message: `Done — ${payload.create.mawb} created (empty).` };
+        const add = await callRoute('consolidation', consolidationRoute, { method: 'POST', body: { action: 'add', id, awbs: payload.awbs, pieces: payload.pieces } }, auth);
+        if (add.status >= 400) return { ok: false, message: `${payload.create.mawb} was created, but loading failed: ${add.body?.error || add.status} — open it on the Consolidation page.` };
+        return { ok: true, message: `Done — ${payload.create.mawb} created with ${add.body?.added ?? payload.awbs.length} shipments${add.body?.numbered ? `, ${add.body.numbered} boxes numbered` : ''}.` };
     }
     if (kind === 'load_plan') {
         if (!ADMIN_ROLES.includes(session.role)) throw new TaskError('The load planner is for head office.', 403);

@@ -144,11 +144,13 @@ export default async function handler(req, res) {
             const q = req.query || {};
             if (q.awb) {
                 const booking = await findBooking(q.awb);
-                const [ev, watch] = await Promise.all([
-                    fetch(`${rest}/tracking_events?booking_id=eq.${booking.id}&select=status,status_code,location,remark,event_at,created_by_name,source&order=event_at.desc`, { headers: serviceHeaders() }),
-                    fetch(`${rest}/shipment_watchers?booking_id=eq.${booking.id}&employee_id=eq.${enc(session.user.id)}&select=created_at`, { headers: serviceHeaders() })
+                const [ev, watch, bx] = await Promise.all([
+                    fetch(`${rest}/tracking_events?booking_id=eq.${booking.id}&select=status,status_code,location,remark,event_at,created_by_name,source,pieces&order=event_at.desc`, { headers: serviceHeaders() }),
+                    fetch(`${rest}/shipment_watchers?booking_id=eq.${booking.id}&employee_id=eq.${enc(session.user.id)}&select=created_at`, { headers: serviceHeaders() }),
+                    // each box: its own status and delivery agent (boxes of one shipment can move separately)
+                    fetch(`${rest}/booking_pieces?booking_id=eq.${booking.id}&select=piece_no,weight,status_code,status,delivery_agent,delivery_docket,updated_at&order=piece_no.asc`, { headers: serviceHeaders() })
                 ]);
-                return res.status(200).json({ booking, events: ev.ok ? await ev.json() : [], can_delete: CAN_DELETE.includes(session.role), money: await bookingMoney(booking.awb).catch(() => null),
+                return res.status(200).json({ booking, events: ev.ok ? await ev.json() : [], pieces: bx.ok ? await bx.json() : [], can_delete: CAN_DELETE.includes(session.role), money: await bookingMoney(booking.awb).catch(() => null),
                     watching: watch.ok ? (await watch.json()).length > 0 : false });
             }
             const branch = isAdmin ? q.branch : session.branch;

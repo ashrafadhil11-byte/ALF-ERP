@@ -40,7 +40,7 @@ export const TOOLS = [
           dest_country: { type: 'string' }, branch: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, limit: { type: 'integer' } } } },
     { name: 'count_shipments', description: 'Count shipments by status, country or branch (same filters).',
       schema: { type: 'object', properties: { group_by: { type: 'string', enum: ['status', 'dest_country', 'branch'] }, status: { type: 'string' }, dest_country: { type: 'string' }, branch: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' } }, required: ['group_by'] } },
-    { name: 'shipment_details', description: 'One shipment and its tracking.', schema: { type: 'object', properties: { awb: { type: 'string' } }, required: ['awb'] } },
+    { name: 'shipment_details', description: 'One shipment, its boxes (box number, weight, status, delivery agent / docket of that box) and its tracking.', schema: { type: 'object', properties: { awb: { type: 'string' } }, required: ['awb'] } },
     { name: 'daily_summary', description: 'A branch day: bookings, money, expenses, deliveries, pickups, waiting (managers).', schema: { type: 'object', properties: { date: { type: 'string' }, branch: { type: 'string' } } } },
     { name: 'customer_lookup', description: 'Find customers by name, phone or number.', schema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } },
     { name: 'erp_read', description: 'Read an ERP page as this user. accounts: view overview|invoices|payments|expenses|balances|cash|ledger|inventory (packing stock)|purchases|profit|requests|rates|costs. '
@@ -60,11 +60,11 @@ export const TOOLS = [
     { jobs: true, name: 'add_todo', description: 'Add to the user\'s own to-do list (done at once). link e.g. shipments.html?awb=…', schema: { type: 'object', properties: { title: { type: 'string' }, due_date: { type: 'string' }, notes: { type: 'string' }, link: { type: 'string' } }, required: ['title'] } },
     { jobs: true, name: 'complete_todo', description: 'Tick off a to-do (undo=true reopens).', schema: { type: 'object', properties: { id: { type: 'integer' }, undo: { type: 'boolean' } }, required: ['id'] } },
     { jobs: true, name: 'my_reports', description: 'The user\'s scheduled reports.', schema: { type: 'object', properties: {} } },
-    { jobs: true, name: 'propose_status_update', description: 'Status change for shipments. Needs: driver (Pickup Assigned), to_branch (In Transit to Hub), mawb (Consolidated), remark (holds, failed, returns, cancel).',
-      schema: { type: 'object', properties: { awbs: { type: 'array', items: { type: 'string' } }, status: { type: 'string' }, location: { type: 'string' }, remark: { type: 'string' }, driver: { type: 'string' }, to_branch: { type: 'string' }, mawb: { type: 'string' } }, required: ['awbs', 'status'] } },
-    { jobs: true, name: 'propose_assign_agent', description: 'Assign the delivery agent (leg=delivery, last mile e.g. Delhivery) or forwarding agent (leg=forwarding) with docket / LR numbers: items [{awb, docket}] each its own, or awbs + one docket.',
-      schema: { type: 'object', properties: { leg: { type: 'string', enum: ['delivery', 'forwarding'] }, agent: { type: 'string' }, items: { type: 'array', items: { type: 'object', properties: { awb: { type: 'string' }, docket: { type: 'string' } }, required: ['awb'] } },
-          awbs: { type: 'array', items: { type: 'string' } }, docket: { type: 'string' }, remark: { type: 'string' } }, required: ['agent'] } },
+    { jobs: true, name: 'propose_status_update', description: 'Status change for shipments (boxes = only those box numbers of one AWB; items [{awb, boxes}] for several). Needs: driver (Pickup Assigned), to_branch (In Transit to Hub), mawb (Consolidated), remark (holds, failed, returns, cancel).',
+      schema: { type: 'object', properties: { awbs: { type: 'array', items: { type: 'string' } }, status: { type: 'string' }, boxes: { type: 'array', items: { type: 'integer' } }, items: { type: 'array', items: { type: 'object', properties: { awb: { type: 'string' }, boxes: { type: 'array', items: { type: 'integer' } } } } }, location: { type: 'string' }, remark: { type: 'string' }, driver: { type: 'string' }, to_branch: { type: 'string' }, mawb: { type: 'string' } }, required: ['awbs', 'status'] } },
+    { jobs: true, name: 'propose_assign_agent', description: 'Assign the delivery agent (leg=delivery, last mile e.g. Delhivery) or forwarding agent (leg=forwarding) with docket / LR numbers: items [{awb, docket, boxes?}] each its own, or awbs + one docket; boxes = only those box numbers (delivery leg).',
+      schema: { type: 'object', properties: { leg: { type: 'string', enum: ['delivery', 'forwarding'] }, agent: { type: 'string' }, items: { type: 'array', items: { type: 'object', properties: { awb: { type: 'string' }, docket: { type: 'string' }, boxes: { type: 'array', items: { type: 'integer' } } }, required: ['awb'] } },
+          awbs: { type: 'array', items: { type: 'string' } }, boxes: { type: 'array', items: { type: 'integer' } }, docket: { type: 'string' }, remark: { type: 'string' } }, required: ['agent'] } },
     { jobs: true, name: 'propose_load_plan', description: 'Head office: create the planned load (same rules as plan_load) and add its boxes — needs the MAWB / bag / container number; box_start e.g. 401 or D1.',
       schema: { type: 'object', properties: { max_kg: { type: 'number' }, dest: { type: 'string' }, branches: { type: 'array', items: { type: 'string' } }, mawb: { type: 'string' }, kind: { type: 'string', enum: ['mawb', 'bag', 'container'] }, box_start: { type: 'string' }, carrier: { type: 'string' } }, required: ['max_kg', 'dest', 'mawb'] } },
     { jobs: true, name: 'propose_pickup', description: 'New pickup request.', schema: { type: 'object', properties: { customer_name: { type: 'string' }, phone: { type: 'string' }, address: { type: 'string' }, city: { type: 'string' }, pickup_date: { type: 'string' }, slot: { type: 'string', enum: ['morning', 'afternoon', 'evening', 'any'] }, pieces: { type: 'integer' }, notes: { type: 'string' }, branch: { type: 'string' } }, required: ['customer_name', 'phone', 'address'] } },
@@ -131,11 +131,14 @@ export async function runTool(name, args = {}, session, ctx = {}) {
         }
         case 'shipment_details': {
             const awb = String(args.awb || '').replace(/[‐-―−]/g, '-').toUpperCase().replace(/[^A-Z0-9-]/g, '');
-            const b = (await get(`bookings?awb=eq.${enc(awb)}${branch && !isAdmin ? `&branch_code=eq.${enc(branch)}` : ''}&select=id,awb,booked_at,branch_code,shipper,consignee,dest_city,dest_country,pieces,weight,chargeable_weight,current_status,fwd_agent,carrier`))[0];
+            const b = (await get(`bookings?awb=eq.${enc(awb)}${branch && !isAdmin ? `&branch_code=eq.${enc(branch)}` : ''}&select=id,awb,booked_at,branch_code,shipper,consignee,dest_city,dest_country,pieces,weight,chargeable_weight,current_status,fwd_agent,carrier,delivery_agent,delivery_docket,booking_pieces(piece_no,weight,status,delivery_agent,delivery_docket)`))[0];
             if (!b) return { error: `Shipment ${awb} not found${!isAdmin ? ' in your branch' : ''}.` };
-            const events = await get(`tracking_events?booking_id=eq.${b.id}&select=status,location,remark,event_at&order=event_at.desc&limit=10`);
-            const { id, ...shipment } = b;
-            return { shipment, events };
+            const events = await get(`tracking_events?booking_id=eq.${b.id}&select=status,location,remark,event_at,pieces&order=event_at.desc&limit=10`);
+            const { id, booking_pieces: bx = [], ...shipment } = b;
+            // each box: its number, weight, status and its own delivery agent (boxes can move separately)
+            const boxes = bx.sort((x, y) => x.piece_no - y.piece_no).map(x => ({ box: x.piece_no, weight: x.weight, status: x.status,
+                delivery_agent: x.delivery_agent || undefined, delivery_docket: x.delivery_docket || undefined }));
+            return { shipment, boxes, events: events.map(e => ({ ...e, pieces: e.pieces || undefined })) };
         }
         case 'daily_summary': {
             if (!isAdmin && session.role !== 'branch_manager') return { error: 'The daily summary is for managers.' };

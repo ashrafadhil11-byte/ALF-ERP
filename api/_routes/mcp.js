@@ -1,9 +1,10 @@
 // File: api/_routes/mcp.js — the ERP as a connector for ChatGPT, Gemini and Claude (Model Context Protocol,
 // Streamable HTTP, JSON answers, no server-side sessions). The same reading tools as Farah, run as the signed-in user
-// (their role and branch), so the AI app sees exactly what that person may see in the ERP. One tool changes data:
-// update_status (one AWB, many AWBs, or every shipment of a MAWB / bag / container) and assign_delivery_agent (one or
-// many), with the same checks as the ERP's status update; the AI app asks the user before it calls a tool that is not
-// read-only.
+// (their role and branch), so the AI app sees exactly what that person may see in the ERP. Three tools change data:
+// update_status (some boxes of a shipment, one AWB, many AWBs, or every shipment of a MAWB / bag / container),
+// assign_delivery_agent (some boxes, one AWB or many) and create_consolidation (a new MAWB / bag / container / truck,
+// optionally loaded), with the same checks as the ERP's pages; the AI app asks the user before it calls a tool that is
+// not read-only.
 // Sign-in: OAuth (api/_routes/oauth.js) → Bearer key on every call. No key / expired key → 401 that points to the sign-in.
 import { serviceHeaders, sessionForEmployee } from '../_lib/auth.js';
 import { TOOLS, runTool } from '../_lib/assistant.js';
@@ -18,14 +19,16 @@ const enc = encodeURIComponent;
 /** "Assigned Delivery Agent" for one shipment or many (bulk), each with its docket / LR number */
 export const ASSIGN_TOOL = {
     name: 'assign_delivery_agent',
-    description: 'Assign the delivery agent (last mile, e.g. Delhivery, SMSA, DTDC) to one shipment or many at once, with the docket / LR number. '
-        + 'One: awbs ["AWB"] + docket. Bulk: items [{awb, docket}] when each has its own docket, or awbs + one docket for all. At most 200. '
-        + 'Sets the status "Assigned Delivery Agent" in the ERP as this user (same branch rules). If a docket is missing, ask the user; never invent one.',
+    description: 'Assign the delivery agent (last mile, e.g. Delhivery, SMSA, DTDC) with the docket / LR number: to some boxes of a shipment, a whole shipment, or many shipments at once. '
+        + 'Whole shipment: awbs ["AWB"] + docket. Some boxes only: awbs ["AWB"] + boxes [box numbers] + docket (get the box numbers and weights from shipment_details first; e.g. "the 6.4 kg box"). '
+        + 'Bulk: items [{awb, docket, boxes?}] when each has its own docket, or awbs + one docket for all. At most 200. '
+        + 'Sets the status "Assigned Delivery Agent" (for those boxes only, when boxes are given) as this user (same branch rules). If a docket is missing, ask the user; never invent one.',
     annotations: { title: 'Assign delivery agent', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: { type: 'object', properties: {
         agent: { type: 'string', description: 'Delivery agent name, e.g. Delhivery' },
-        items: { type: 'array', description: 'Bulk, each shipment its own docket', items: { type: 'object', properties: { awb: { type: 'string' }, docket: { type: 'string' } }, required: ['awb', 'docket'] } },
+        items: { type: 'array', description: 'Bulk, each shipment its own docket (and optionally only some of its boxes)', items: { type: 'object', properties: { awb: { type: 'string' }, docket: { type: 'string' }, boxes: { type: 'array', items: { type: 'integer' } } }, required: ['awb', 'docket'] } },
         awbs: { type: 'array', description: 'AWB numbers that share one docket (or a single AWB)', items: { type: 'string' } },
+        boxes: { type: 'array', items: { type: 'integer' }, description: 'With one AWB: only these box numbers (1, 2, …). Leave out for the whole shipment.' },
         docket: { type: 'string', description: 'One docket / LR number for every AWB in awbs' },
         remark: { type: 'string' }
     }, required: ['agent'] }
@@ -34,7 +37,7 @@ export const ASSIGN_TOOL = {
 async function assignAgent(args, session) {
     const a = args || {};
     try {
-        const p = await propose('assign_agent', { agent: a.agent, items: a.items, awbs: a.awbs, docket: a.docket, remark: a.remark, leg: 'delivery' }, session);
+        const p = await propose('assign_agent', { agent: a.agent, items: a.items, awbs: a.awbs, boxes: a.boxes, docket: a.docket, remark: a.remark, leg: 'delivery' }, session);
         const done = await runProposal(p, session, { session, agent: 'AI connector (MCP)' });
         return text({ done: done.message, assigned: p.title, shipments: p.lines });
     } catch (e) {
@@ -45,7 +48,8 @@ async function assignAgent(args, session) {
 /** a status for one AWB, many AWBs, or every shipment in a MAWB / bag / container */
 export const STATUS_TOOL = {
     name: 'update_status',
-    description: 'Change the status of shipments: one AWB, many AWBs (bulk, up to 200), or every shipment in a MAWB / bag / container (mawb). '
+    description: 'Change the status of shipments: some boxes of one shipment (awbs ["AWB"] + boxes [box numbers]; items [{awb, boxes}] for several), one AWB, many AWBs (bulk, up to 200), or every shipment in a MAWB / bag / container (mawb). '
+        + 'Boxes of one shipment can move separately; shipment_details lists each box (number, weight, status). '
         + 'status = the status name or code (e.g. "In Transit", "Arrived at Destination Hub", "Out for Delivery", "Delivered"). '
         + 'Some statuses need more: driver (Pickup Assigned), to_branch (In Transit to Hub), mawb (Consolidated), remark (holds, failed, returns, cancel). '
         + 'For "Assigned Delivery Agent" use assign_delivery_agent. Runs as this user with the ERP\'s branch rules; confirm the list with the user first.',
@@ -53,6 +57,8 @@ export const STATUS_TOOL = {
     inputSchema: { type: 'object', properties: {
         status: { type: 'string' },
         awbs: { type: 'array', items: { type: 'string' }, description: 'One or more AWB numbers' },
+        boxes: { type: 'array', items: { type: 'integer' }, description: 'With one AWB: only these box numbers. Leave out for the whole shipment.' },
+        items: { type: 'array', description: 'Several shipments, each only some boxes', items: { type: 'object', properties: { awb: { type: 'string' }, boxes: { type: 'array', items: { type: 'integer' } } }, required: ['awb', 'boxes'] } },
         mawb: { type: 'string', description: 'MAWB / bag / container number: updates every shipment in it' },
         location: { type: 'string' }, remark: { type: 'string' }, driver: { type: 'string' }, to_branch: { type: 'string' }
     }, required: ['status'] }
@@ -63,6 +69,7 @@ async function updateStatus(args, session) {
     const auth = { session, agent: 'AI connector (MCP)' };
     try {
         let awbs = (Array.isArray(a.awbs) ? a.awbs : String(a.awbs || '').split(/[\s,]+/)).map(x => String(x).trim()).filter(Boolean);
+        for (const i of Array.isArray(a.items) ? a.items : []) if (i?.awb && !awbs.includes(String(i.awb).trim())) awbs.push(String(i.awb).trim());
         const mawb = String(a.mawb || '').trim();
         if (mawb) {
             // every shipment in that MAWB / bag / container (as this user may see it)
@@ -73,9 +80,38 @@ async function updateStatus(args, session) {
             awbs = [...new Set([...awbs, ...inIt])];
         }
         if (!awbs.length) throw new Error('Give the AWB number(s) or a MAWB.');
-        const p = await propose('status', { awbs, status: a.status, location: a.location, remark: a.remark, driver: a.driver, to_branch: a.to_branch, mawb: mawb || a.mawb }, session);
+        if (mawb && (a.boxes?.length || a.items?.length)) throw new Error('Boxes go with AWBs, not with a whole MAWB.');
+        const p = await propose('status', { awbs, boxes: a.boxes, items: a.items, status: a.status, location: a.location, remark: a.remark, driver: a.driver, to_branch: a.to_branch, mawb: mawb || a.mawb }, session);
         const done = await runProposal(p, session, auth);
         return text({ done: done.message, update: p.title, ...(mawb ? { mawb } : {}), shipments: p.lines });
+    } catch (e) {
+        return { ...text(`Not done: ${e.message}`), isError: true };
+    }
+}
+
+/** a new MAWB / bag / container / truck, empty or with shipments (all boxes, or some boxes) loaded */
+export const CONSOLIDATION_TOOL = {
+    name: 'create_consolidation',
+    description: 'Create a consolidation: a new MAWB (air), bag, container (sea) or truck (road), empty or with shipments loaded in it. '
+        + 'mawb = the MAWB / bag / container / truck number (ask the user; never invent one). Optional: carrier, flight_no, departure_date (YYYY-MM-DD), dest_country, box_start (e.g. 401 or D1), notes; '
+        + 'container: container_size, seal_no, vessel, voyage, bl_no, eta. Load: awbs (all their boxes) and/or items [{awb, boxes}] for some boxes only. '
+        + 'Same rules as the Consolidation page, as this user. Confirm the number and the shipment list with the user first.',
+    annotations: { title: 'Create consolidation', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    inputSchema: { type: 'object', properties: {
+        mawb: { type: 'string' }, kind: { type: 'string', enum: ['mawb', 'bag', 'container', 'truck'] }, mode: { type: 'string', enum: ['air', 'sea', 'road'] },
+        carrier: { type: 'string' }, flight_no: { type: 'string' }, departure_date: { type: 'string' }, dest_country: { type: 'string' },
+        box_start: { type: 'string' }, notes: { type: 'string' },
+        container_size: { type: 'string' }, seal_no: { type: 'string' }, vessel: { type: 'string' }, voyage: { type: 'string' }, bl_no: { type: 'string' }, eta: { type: 'string' },
+        awbs: { type: 'array', items: { type: 'string' }, description: 'Shipments to load, all their boxes' },
+        items: { type: 'array', description: 'Shipments to load with only some boxes', items: { type: 'object', properties: { awb: { type: 'string' }, boxes: { type: 'array', items: { type: 'integer' } } }, required: ['awb', 'boxes'] } }
+    }, required: ['mawb'] }
+};
+
+async function createConsolidation(args, session) {
+    try {
+        const p = await propose('consolidation_create', args || {}, session);
+        const done = await runProposal(p, session, { session, agent: 'AI connector (MCP)' });
+        return { ...text({ done: done.message, created: p.title, details: p.lines }), ...(done.ok ? {} : { isError: true }) };
     } catch (e) {
         return { ...text(`Not done: ${e.message}`), isError: true };
     }
@@ -90,7 +126,8 @@ export function toolList() {
         { name: 'fetch', description: 'Full details of one search result by its id (shipment:AWB or customer:ID).', annotations: { readOnlyHint: true },
             inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
         STATUS_TOOL,
-        ASSIGN_TOOL
+        ASSIGN_TOOL,
+        CONSOLIDATION_TOOL
     ];
 }
 
@@ -112,6 +149,7 @@ async function callTool(name, args, session, origin) {
     }
     if (name === ASSIGN_TOOL.name) return assignAgent(args, session);
     if (name === STATUS_TOOL.name) return updateStatus(args, session);
+    if (name === CONSOLIDATION_TOOL.name) return createConsolidation(args, session);
     if (!READ.some(t => t.name === name)) return { ...text(`Unknown tool: ${name}`), isError: true };
     const out = await runTool(name, args || {}, session, ctx);
     return out?.error ? { ...text(out), isError: true } : text(out);
@@ -139,7 +177,8 @@ export async function answer(msg, session, origin) {
             return reply({ protocolVersion: msg.params?.protocolVersion || VERSION, capabilities: { tools: { listChanged: false } },
                 serverInfo: { name: 'Al-Farha Cargo ERP', version: '1.0.0' },
                 instructions: `Al-Farha Cargo ERP (cargo company, Oman), as ${session.employee?.full_name || 'this user'} (${session.role}${session.branch ? ', branch ' + session.branch : ', all branches'}). Use the tools for live data; never invent numbers. `
-                    + `You can change shipment status (update_status: one AWB, many, or a whole MAWB) and assign delivery agents (assign_delivery_agent, one or many, with docket / LR numbers): check the AWBs first and confirm the list with the user. `
+                    + `You can change shipment status (update_status: some boxes of a shipment, one AWB, many, or a whole MAWB), assign delivery agents (assign_delivery_agent: some boxes, one AWB or many, with docket / LR numbers) and create consolidations (create_consolidation: a new MAWB / bag / container / truck, optionally loaded). `
+                    + `The boxes of one shipment can move separately: shipment_details lists each box (number, weight, status, its own delivery agent). Check the AWBs first and confirm with the user. `
                     + `Anything else is changed by the user in the ERP (${origin}/app).` });
         case 'ping': return reply({});
         case 'tools/list': return reply({ tools: toolList() });
