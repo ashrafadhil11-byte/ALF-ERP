@@ -81,6 +81,24 @@ test('consolidation: MAWB check digit and duplicate number', async () => {
     assert.match(r.body.error, /already exists/);
 });
 
+test('consolidation: the branch a load leaves from — an admin picks it; an account with no real branch gets the Main Office', async () => {
+    const BR = [{ branch_code: 'ALFHO', branch_type: 'main_office' }, { branch_code: 'AFWRSL', branch_type: 'warehouse' }];
+    const routes = () => ({ '/rest/v1/branches?': () => BR, '/rest/v1/consolidations': (u, o) => o.method === 'POST' ? [{ id: 9, mawb: 'BAG-77' }] : [] });
+    const GLOBAL = { ...ADMIN, branch: 'Global' };
+    let calls = fake(GLOBAL, routes());
+    let r = res();
+    await consolidation(req('POST', { body: { action: 'create', kind: 'bag', mawb: 'BAG-77' } }), r);
+    assert.equal(calls.find(c => c.opts.method === 'POST')?.body.origin_branch, 'ALFHO', JSON.stringify(r.body));
+    calls = fake(GLOBAL, routes());
+    r = res();
+    await consolidation(req('POST', { body: { action: 'create', kind: 'bag', mawb: 'BAG-77', origin_branch: 'afwrsl' } }), r);
+    assert.equal(calls.find(c => c.opts.method === 'POST').body.origin_branch, 'AFWRSL');
+    fake(GLOBAL, routes());
+    r = res();
+    await consolidation(req('POST', { body: { action: 'create', kind: 'bag', mawb: 'BAG-77', origin_branch: 'NOPE' } }), r);
+    assert.match(r.body.error, /Choose the branch/);
+});
+
 test('consolidation: staff cannot touch another branch\'s MAWB or add its shipments', async () => {
     fake(STAFF, { '/rest/v1/consolidations?id=eq.4': () => [{ id: 4, mawb: 'X', origin_branch: 'ALFSLL' }] });
     let r = res();

@@ -96,7 +96,17 @@ export function MainOffice() {
         return () => document.removeEventListener('visibilitychange', vis);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
-    function open() { setPhase('work'); tickRef.current(); show(tabRef.current); }
+    function open() {
+        setPhase('work'); tickRef.current(); show(tabRef.current);
+        // from a Main Office load's "Add cost" (Loads page): this bill form, with the load, amount and agent filled in
+        const u = new URLSearchParams(location.search);
+        if (u.get('split')) {
+            const pre = { consolidation_id: u.get('split') || '', amount: u.get('amount') || '', cost_type: u.get('type') || 'freight', supplier_id: u.get('supplier') || '', bill_ref: u.get('ref') || '', description: u.get('desc') || '' };
+            ['split', 'amount', 'type', 'supplier', 'ref', 'desc'].forEach(k => u.delete(k));
+            history.replaceState(history.state, '', location.pathname + (u.toString() ? '?' + u : ''));
+            openSplit(pre);
+        }
+    }
     useEffect(() => {
         (async () => {
             let st: any;
@@ -244,11 +254,16 @@ export function MainOffice() {
             show();
         } catch (err) { toast(false, (err as Error).message); }
     };
-    async function openSplit() {
+    async function openSplit(pre: Record<string, string> = {}) {
         try {
             const o = await mo('/api/main-office?view=split_options');
             setRows([{ branch: '', amount: '' }]);
-            openDlg('split', o, { cost_type: 'freight', date: iso(), mode: 'ship' });
+            openDlg('split', o, { cost_type: 'freight', date: iso(), mode: 'ship', ...Object.fromEntries(Object.entries(pre).filter(([, v]) => v)) });
+            // a load and amount given: share it out straight away (staff can still change the shares)
+            if (pre.consolidation_id && +pre.amount > 0) {
+                const d = await mo(`/api/main-office?view=split_preview&consolidation=${encodeURIComponent(pre.consolidation_id)}&amount=${encodeURIComponent(pre.amount)}`);
+                if (d.shares.length) setRows(d.shares.map((x: any) => ({ branch: x.branch, amount: String(x.amount) })));
+            }
         } catch (e) { toast(false, (e as Error).message); }
     }
     async function shareOut() {
@@ -337,7 +352,7 @@ export function MainOffice() {
     }
     function Payments(d: any) {
         return <><div className="flex flex-wrap items-center justify-between gap-3 mb-3"><p className="text-xs text-gray-500">Unpaid agent and supplier bills of every branch. Paying one here takes the money from Main Office; the bill's branch then owes Main Office the amount.</p>
-            <button type="button" className="btn btn-coral" onClick={openSplit}><Icon name="plus" />Split an agent bill</button></div>
+            <button type="button" className="btn btn-coral" onClick={() => openSplit()}><Icon name="plus" />Split an agent bill</button></div>
             <Table heads={[['Bill'], ['Branch'], ['Agent / supplier'], ['Total', 'right'], ['Owed', 'right'], ['']]} empty="No unpaid bills.">
                 {d.bills.map((b: any) => <tr key={b.kind + b.id}><td className="p-3 pl-4 font-extrabold font-mono" data-label="Bill">{b.no}<span className="block text-[10px] text-gray-400 font-sans">{`${day(b.date)} · ${b.about}${b.ref ? ' · bill ' + b.ref : ''}`}</span></td>
                     <td className="p-3" data-label="Branch">{b.branch_name || b.branch_code}</td>

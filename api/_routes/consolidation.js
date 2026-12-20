@@ -1,7 +1,7 @@
 // File: api/_routes/consolidation.js — MAWB / bag consolidation.
 //   GET                     consolidations (open first, last 90 days) with piece / weight totals
 //   GET ?id=N  or  ?mawb=X  one consolidation with its shipments
-//   POST { action:'create', mawb, mode:'air'|'sea'|'road', kind:'mawb'|'bag'|'container'|'truck', carrier?, flight_no?, departure_date?, dest_country?, notes?,
+//   POST { action:'create', mawb, mode:'air'|'sea'|'road', kind:'mawb'|'bag'|'container'|'truck', carrier?, flight_no?, departure_date?, dest_country?, notes?, origin_branch? (admins),
 //          container_size?, seal_no?, vessel?, voyage?, bl_no?, eta? }   (container: mawb = container no.)
 //   POST { action:'add', id, awbs, pieces?: { AWB: [1,2] } }
 //   POST { action:'add', id, awbs }      POST { action:'remove', id, awb }
@@ -87,14 +87,15 @@ export default async function handler(req, res) {
                     fetch(`${rest}/rpc/consolidation_allocation`, { method: 'POST', headers: serviceHeaders(), body: JSON.stringify({ p_id: Number(q.id) }) }).then(r => r.ok ? r.json() : []),
                     // how a bill on this consolidation is shared between the branches that booked its shipments
                     fetch(`${rest}/rpc/consolidation_branch_shares`, { method: 'POST', headers: serviceHeaders(), body: JSON.stringify({ p_id: Number(q.id) }) }).then(r => r.ok ? r.json() : []),
-                    get('branches?select=branch_code,branch_name')
+                    get('branches?select=branch_code,branch_name,branch_type')
                 ]);
                 const nm = Object.fromEntries(names.map(x => [x.branch_code, x.branch_name]));
                 const packing = await packingSummaries(items.map(i => i.bookings?.id).filter(Boolean)).catch(() => ({}));
                 const labels = await get(`consolidation_boxes?consolidation_id=eq.${enc(q.id)}&select=booking_id,piece_no,label,seq&order=seq.asc`);
                 const labelOf = (bid, n) => labels.find(l => l.booking_id === bid && l.piece_no === n)?.label || null;
                 return res.status(200).json({
-                    consolidation: { ...c, box_range: labels.length ? compactLabels(labels.map(l => l.label)) : null, boxes_numbered: labels.length }, costs, allocation: alloc,
+                    // main_office: its costs are Main Office bills, entered (with the PIN) on the Main Office page
+                    consolidation: { ...c, origin_name: nm[c.origin_branch] || c.origin_branch, main_office: names.some(x => x.branch_code === c.origin_branch && x.branch_type === 'main_office'), box_range: labels.length ? compactLabels(labels.map(l => l.label)) : null, boxes_numbered: labels.length }, costs, allocation: alloc,
                     branch_shares: shares.map(s => ({ branch: s.branch_code, name: nm[s.branch_code] || s.branch_code, share: +s.share })),
                     items: items.map(i => {
                         const boxes = (i.bookings.booking_pieces || []).sort((a, b) => a.piece_no - b.piece_no);
@@ -109,7 +110,10 @@ export default async function handler(req, res) {
             }
             const since = new Date(Date.now() - 90 * 864e5).toISOString();
             const list = await get(`consolidations?or=(closed.is.false,created_at.gte.${enc(since)})${scope}&select=*,consolidation_items(bookings(pieces,weight))&order=closed.asc,created_at.desc&limit=100`);
+            // admins choose the branch a new load leaves from
+            const branches = isAdmin ? await get('branches?select=branch_code,branch_name,branch_type,status&order=branch_name') : [];
             return res.status(200).json({
+                branches: branches.filter(x => x.status !== 'Dismissed').map(x => ({ code: x.branch_code, name: x.branch_name, main_office: x.branch_type === 'main_office' })),
                 consolidations: list.map(({ consolidation_items: items = [], ...c }) => ({
                     ...c,
                     shipments: items.length,
@@ -142,10 +146,19 @@ export default async function handler(req, res) {
                 const serial = mawb.replace('-', '').slice(3);
                 if (+serial.slice(0, 7) % 7 !== +serial[7]) throw new UserError(`MAWB ${mawb} fails the check digit — please re-check the number.`);
             }
+            // the branch the load leaves from: an admin's choice, else the user's own branch; an account whose branch is not a
+            // real branch (e.g. a super admin set to "Global") gets the Main Office, so the load's costs have a branch to go to
+            const known = await get('branches?select=branch_code,branch_type');
+            const real = (code) => known.some(x => x.branch_code === code);
+            let origin = branch;
+            if (isAdmin && b.origin_branch) {
+                origin = String(b.origin_branch).trim().toUpperCase();
+                if (!real(origin)) throw new UserError('Choose the branch the load leaves from.');
+            } else if (!real(origin)) origin = known.find(x => x.branch_type === 'main_office')?.branch_code || origin;
             const r = await fetch(`${rest}/consolidations`, {
                 method: 'POST', headers: { ...serviceHeaders(), Prefer: 'return=representation' },
                 body: JSON.stringify({
-                    mawb, kind, mode, origin_branch: branch, carrier: b.carrier || null, flight_no: b.flight_no || null,
+                    mawb, kind, mode, origin_branch: origin, carrier: b.carrier || null, flight_no: b.flight_no || null,
                     departure_date: b.departure_date || null, dest_country: b.dest_country || null, notes: b.notes || null,
                     container_size: kind === 'container' ? String(b.container_size || '').slice(0, 10) || null : null,
                     seal_no: b.seal_no || null, vessel: b.vessel || null, voyage: b.voyage || null, bl_no: b.bl_no || null, eta: b.eta || null,

@@ -215,7 +215,7 @@ http.createServer((req, res) => {
       { branch_code: 'ALFSLL', branch_name: 'Al-Farha Cargo Salalah', account_code: '1023', name: 'Bank Dhofar — Salalah', kind: 'bank', bank_name: 'Bank Dhofar', account_no: '22-881', currency: 'OMR', balance: 640 }] });
     if (v === 'split_options') return send({ branches,
       suppliers: [{ id: 1, name: 'Gulf Express Logistics', kind: 'agent' }, { id: 2, name: 'Maersk Agent', kind: 'agent' }, { id: 3, name: 'Muscat Packaging LLC', kind: 'supplier' }],
-      consolidations: [{ id: 31, kind: 'mawb', mawb: '176-44551234', dest_country: 'IN', closed: true }, { id: 32, kind: 'container', mawb: 'MSKU1234567', dest_country: 'PK', closed: false }] });
+      consolidations: [{ id: 31, kind: 'mawb', mawb: '176-44551234', dest_country: 'IN', closed: true }, { id: 7, kind: 'container', mawb: 'MSKU1234567', dest_country: 'PK', closed: false }] });
     if (v === 'split_preview') { const amt = +u.searchParams.get('amount') || 0, a1 = Math.round(amt * 550) / 1000, a2 = Math.round(amt * 300) / 1000;
       return send({ shares: [{ branch: 'ALFSLL', basis: 55, share: 0.55, amount: a1 }, { branch: 'ALFSNY', basis: 30, share: 0.3, amount: a2 }, { branch: 'ALFHO', basis: 15, share: 0.15, amount: Math.round((amt - a1 - a2) * 1000) / 1000 }] }); }
     if (v === 'statement') return send({ lines: [['Opening balance (manual journal)', 18000, 0, 400], ['TRF-ALFHO-000006', 85, 0, 8], ['SPY-ALFSLL-000008 for CST-ALFSLL-000004 (ALFSLL)', 0, 320, 30], ['EXP-ALFTMT-000020 paid for ALFTMT', 0, 180, 5]]
@@ -303,7 +303,7 @@ http.createServer((req, res) => {
   }
   if (u.pathname === '/api/consolidation' && req.method === 'GET' && u.searchParams.get('id')) {
     const box = (n, st) => ({ piece_no: n, weight: [10, 6, 4][n - 1], l: [50, 40, 30][n - 1], w: 40, h: 30, status: st });
-    return send({ consolidation: { id: 7, mawb: 'MSKU1234567', kind: 'container', container_size: '40HC', carrier: 'Maersk', vessel: 'Maersk Elba', voyage: '245E', bl_no: 'MAEU998877', seal_no: 'S-5521', eta: '2026-12-02', dest_country: 'India', origin_branch: 'ALFSLL', closed: false },
+    return send({ consolidation: { id: 7, mawb: 'MSKU1234567', kind: 'container', container_size: '40HC', carrier: 'Maersk', vessel: 'Maersk Elba', voyage: '245E', bl_no: 'MAEU998877', seal_no: 'S-5521', eta: '2026-12-02', dest_country: 'India', origin_branch: 'ALFHO', origin_name: 'Al-Farha Main Office', main_office: true, closed: false },
       items: [
         { awb: 'AFC-849231', consignee: 'Fathima S.', dest_city: 'Kochi', weight: 20, current_status: 'Consolidated (MAWB)', boxes_in: [1, 2], boxes_total: 3, in_pieces: 2, in_weight: 16, boxes: [box(1, 'Consolidated (MAWB)'), box(2, 'Consolidated (MAWB)'), box(3, 'Received at Branch')] },
         { awb: 'AFC-849232', consignee: 'Anil Kumar', dest_city: 'Kochi', weight: 30, current_status: 'Consolidated (MAWB)', boxes_in: null, boxes_total: 1, in_pieces: 1, in_weight: 30, boxes: [box(1, 'Consolidated (MAWB)')] } ],
@@ -425,7 +425,7 @@ http.createServer((req, res) => {
     if (req.method === 'POST') { let b=''; req.on('data',c=>b+=c); req.on('end',()=>{ const j=JSON.parse(b||'{}'); send(j.action==='create' ? { success:true, consolidation:{ id:3, mawb:String(j.mawb).toUpperCase() } } : j.action==='add' ? { success:true, added:j.awbs.length } : { success:true }); }); return; }
     if (u.searchParams.get('id') || u.searchParams.get('mawb')) return send({ consolidation: { id:1, mawb:'176-12345675', kind:'mawb', carrier:'Emirates SkyCargo', flight_no:'EK 0861', departure_date:'2026-11-17', dest_country:'India', origin_branch:'ALFSLL', closed:false },
       items: ['AFC-849231','AFC-849232','AFC-849233'].map((a,i)=>({ awb:a, shipper:'Abdul Rahman', consignee:['Fathima S.','Anil Kumar','Mohammed Ali'][i], dest_city:'Kochi', dest_country:'India', pieces:2, weight:12+i, current_status:'Consolidated (MAWB)' })) });
-    return send({ consolidations: [
+    return send({ branches: [{ code:'ALFHO', name:'Al-Farha Main Office', main_office:true }, { code:'AFWRSL', name:'AL FARHA CENTRAL WAREHOUSE SLL', main_office:false }, { code:'ALFSLL', name:'Al-Farha Cargo Salalah', main_office:false }], consolidations: [
       { id:1, mawb:'176-12345675', kind:'mawb', carrier:'Emirates SkyCargo', flight_no:'EK 0861', dest_country:'India', origin_branch:'ALFSLL', closed:false, created_at:new Date().toISOString(), departure_date:'2026-11-17', shipments:3, pieces:6, weight:39 },
       { id:2, mawb:'BAG-SLL-0012', kind:'bag', carrier:'Oman Air', dest_country:'Nepal', origin_branch:'ALFSLL', closed:false, created_at:new Date().toISOString(), shipments:12, pieces:14, weight:96.5 },
       { id:3, mawb:'910-55500016', kind:'mawb', carrier:'Oman Air', flight_no:'WY 0215', dest_country:'India', origin_branch:'ALFSLL', closed:true, created_at:new Date(Date.now()-5*864e5).toISOString(), shipments:41, pieces:58, weight:612 } ] });

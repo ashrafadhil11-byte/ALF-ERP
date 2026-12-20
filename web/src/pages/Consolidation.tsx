@@ -3,7 +3,9 @@
 // bulk or single status update, costs split per shipment, close / reopen, print manifest).
 // Data: /api/transfers, /api/consolidation, /api/status, /api/accounts (parties, cost_bill)
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { hrefFor } from '../lib/pages';
+import { markClean } from '../lib/guard';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Modal, useDismiss } from '../components/Modal';
 import { EmptyRow } from '../components/Empty';
@@ -52,6 +54,8 @@ export function Consolidation() {
     const [T, setT] = useState<any>({ held: [], incoming: [], outgoing: [], branches: [] });
     const [actBranch, setActBranch] = useState('');
     const [cons, setCons] = useState<any[] | null>(null);
+    const [fromBranches, setFromBranches] = useState<{ code: string; name: string; main_office: boolean }[]>([]);   // admins: where a new load leaves from
+    const navigate = useNavigate();
     const [statuses, setStatuses] = useState<any[]>([]);
     const [agents, setAgents] = useState<string[] | null>(null);
     const [cfilter, setCfilter] = useState('open');
@@ -74,7 +78,7 @@ export function Consolidation() {
         setBatch(b => new Set([...b].filter(a => d.held.some((h: any) => h.awb === a))));
     }
     async function loadCons() {
-        try { setCons((await api('/api/consolidation')).consolidations); } catch (e) { toast(false, (e as Error).message); }
+        try { const d = await api('/api/consolidation'); setCons(d.consolidations); setFromBranches(d.branches || []); } catch (e) { toast(false, (e as Error).message); }
     }
     async function loadStatuses() {
         try { const st = await api('/api/status'); setStatuses(st.statuses); setAgents([...(st.agents || []).map((x: any) => x.name), 'SMSA', 'Aramex', 'DHL', 'FedEx', 'UPS']); }
@@ -165,7 +169,7 @@ export function Consolidation() {
     const [mode, setMode] = useState<Mode>('air');
     const [kind, setKind] = useState<Kind>('mawb');
     const pickMode = (m: Mode) => { setMode(m); setKind(KINDS[m][0][0]); };
-    const blankC = { no: '', carrier: '', flight: '', size: '20GP', seal: '', voy: '', bl: '', eta: '', date: '', notes: '', boxStart: '' };
+    const blankC = { no: '', carrier: '', flight: '', size: '20GP', seal: '', voy: '', bl: '', eta: '', date: '', notes: '', boxStart: '', origin: '' };
     const [opsOn, setOpsOn] = useState(false);   // Operations staff unlocked with their PIN: loads for all branches
     const isHO = ['super_admin', 'head_office'].includes(session.role()) || opsOn;
     const [planOpen, setPlanOpen] = useState(() => isHO && params.get('plan') === '1');   // Home → "Plan a load"
@@ -183,7 +187,8 @@ export function Consolidation() {
     const createCons = async (e: React.FormEvent) => {
         e.preventDefault();
         try {
-            const r = await api('/api/consolidation', { method: 'POST', body: { action: 'create', mode, kind, mawb: cf.no, box_start: cf.boxStart || undefined, carrier: cf.carrier, flight_no: cf.flight, departure_date: cf.date || null, dest_country: cDest.current?.text || '', notes: cf.notes,
+            const origin = cf.origin || fromBranches.find(x => x.main_office)?.code || '';
+            const r = await api('/api/consolidation', { method: 'POST', body: { action: 'create', ...(fromBranches.length && origin ? { origin_branch: origin } : {}), mode, kind, mawb: cf.no, box_start: cf.boxStart || undefined, carrier: cf.carrier, flight_no: cf.flight, departure_date: cf.date || null, dest_country: cDest.current?.text || '', notes: cf.notes,
                 ...(kind === 'container' ? { container_size: cf.size, seal_no: cf.seal, vessel: cf.flight, voyage: cf.voy, bl_no: cf.bl, eta: cf.eta || null } : {}) } });
             setCOpen(false); toast(true, `${r.consolidation.mawb} created — scan shipments into it.`);
             await loadCons(); openDetail(r.consolidation.id);
@@ -318,6 +323,15 @@ export function Consolidation() {
     };
     const saveCost = async (e: React.FormEvent) => {
         e.preventDefault();
+        // a Main Office load: its bill is a Main Office bill, split across the branches there (with the Main Office PIN)
+        if (detail.consolidation.main_office) {
+            const t = hrefFor('main-office.html');
+            const qs = '?' + new URLSearchParams({ split: String(detail.consolidation.id), amount: kf.amt, type: kf.type, supplier: kf.party, ref: kf.ref, desc: kf.desc }).toString();
+            setKf(blankK); setCostOpen(false); setDOpen(false);
+            document.querySelectorAll('[data-dirty="1"]').forEach(markClean);   // the amount goes with it: nothing is lost
+            if ('to' in t) navigate(t.to + qs); else location.assign(t.href + qs);
+            return;
+        }
         try {
             const r = await api('/api/accounts', { method: 'POST', body: { action: 'cost_bill', branch: detail.consolidation.origin_branch, consolidation_id: detail.consolidation.id, cost_type: kf.type, supplier_id: kf.party || null, amount: kf.amt, pay_method: kf.pay, bill_ref: kf.ref, description: kf.desc } });
             const sh: any[] = r.shares || [];
@@ -349,6 +363,12 @@ export function Consolidation() {
                     <div className="grid grid-cols-2 gap-1.5 bg-[#F8F8FA] p-1.5 rounded-full">
                         {KINDS[mode].map(([k, l]) => <button key={k} type="button" className="opt py-2 rounded-full text-xs font-extrabold" data-kind={k} aria-pressed={kind === k} onClick={() => setKind(k)}>{l}</button>)}
                     </div></div>
+                {fromBranches.length > 0 && <div className="sm:col-span-2"><label className="ui-label" htmlFor="cOrigin">From branch</label>
+                    <select id="cOrigin" className="field" value={cf.origin || fromBranches.find(x => x.main_office)?.code || ''} onChange={setC('origin')}>
+                        {!fromBranches.some(x => x.main_office) && <option value="">Choose</option>}
+                        {fromBranches.map(x => <option key={x.code} value={x.code}>{`${x.name}${x.main_office ? ' (Main Office)' : ''}`}</option>)}
+                    </select>
+                    <p className="text-[11px] text-gray-400 mt-1">The branch the load leaves from. A Main Office load's costs are entered on the Main Office page.</p></div>}
                 <div className="sm:col-span-2"><label className="ui-label" htmlFor="cNo" id="cNoLabel">{numberLabel(kind)} <span className="req">*</span></label>
                     <input id="cNo" className="field font-mono uppercase" placeholder={numberHint(kind)} required value={cf.no} onChange={setC('no')} /></div>
                 <div><label className="ui-label" htmlFor="cBoxStart">Box numbers start at</label><input id="cBoxStart" className="field font-mono uppercase" placeholder="e.g. 401 or D1 (optional)" maxLength={12} value={cf.boxStart} onChange={setC('boxStart')} /></div>
@@ -434,10 +454,12 @@ export function Consolidation() {
                         <div><label className="ui-label" htmlFor="kParty">Agent</label><select id="kParty" className="field" value={kf.party} onChange={setK('party')}>
                             {parties && <><option value="">— none —</option>{parties.filter(p => p.kind !== 'supplier').map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</>}</select></div>
                         <div><label className="ui-label" htmlFor="kAmt">Amount</label><input id="kAmt" ref={kAmt} type="number" min="0" step="0.001" className="field" required value={kf.amt} onChange={setK('amt')} /></div>
-                        <div><label className="ui-label" htmlFor="kPay">Paid by</label><select id="kPay" className="field" value={kf.pay} onChange={setK('pay')}><option value="credit">On credit (pay agent later)</option><option value="bank">Bank</option><option value="cash">Cash</option><option value="card">Card</option></select></div>
+                        {c?.main_office
+                            ? <div><p className="ui-label">Paid by</p><p className="field flex items-center text-gray-500 !text-xs">Main Office, on credit</p></div>
+                            : <div><label className="ui-label" htmlFor="kPay">Paid by</label><select id="kPay" className="field" value={kf.pay} onChange={setK('pay')}><option value="credit">On credit (pay agent later)</option><option value="bank">Bank</option><option value="cash">Cash</option><option value="card">Card</option></select></div>}
                         <div><label className="ui-label" htmlFor="kRef">Their bill no.</label><input id="kRef" className="field" value={kf.ref} onChange={setK('ref')} /></div>
                         <div><label className="ui-label" htmlFor="kDesc">Note</label><input id="kDesc" className="field" value={kf.desc} onChange={setK('desc')} /></div>
-                        <div className="sm:col-span-3 flex justify-end gap-2"><button type="button" className="btn btn-light btn-sm" id="costCancel" onClick={() => setCostOpen(false)}>Cancel</button><button className="btn btn-dark btn-sm">Save cost</button></div>
+                        <div className="sm:col-span-3 flex justify-end gap-2"><button type="button" className="btn btn-light btn-sm" id="costCancel" onClick={() => setCostOpen(false)}>Cancel</button><button className="btn btn-dark btn-sm">{c?.main_office ? 'Continue on Main Office page' : 'Save cost'}</button></div>
                     </form>
                     <div id="costList" className="space-y-1.5">
                         {detail && canCost && (detail.costs.length ? detail.costs.map((k: any) => (
