@@ -581,9 +581,10 @@ http.createServer((req, res) => {
     if (j.action==='create_many') return send({ results: j.rows.map(r=>({awb:r.awb,result:'imported'})) });
     send({ results: j.order_nos.map((o,i)=> o.startsWith('BAD') ? {order_no:o,result:'error',error:'Order not found (HTTP 404).'} : {order_no:o,awb:o,result: i%2?'refreshed':'imported',consignee:'Fathima S.',dest_country:'India',weight:12.5,pieces:3}) }); }); return; }
   if (u.pathname === '/api/bookings') {
-    const all = dash('super_admin').latest.map((x,i)=>({...x, shipper:'Abdul Rahman', weight: 10+i, pieces: 1+i%3, current_stage: x.current_status_code==='DELIVERED'?8:1, intake_mode: i==1?'pickup':'drop_off'}));
+    const all = dash('super_admin').latest.map((x,i)=>({...x, shipper:'Abdul Rahman', weight: 10+i, pieces: 1+i%3, current_stage: x.current_status_code==='DELIVERED'?8:1, intake_mode: i==1?'pickup':'drop_off'})).map((x,i)=> i==3||i==6 ? {...x, current_stage:7, current_status: i==3?'Out for Delivery':'Assigned Delivery Agent', current_status_code: i==3?'OUT_FOR_DELIVERY':'ASSIGNED_DELIVERY_AGENT'} : x);
     const view = u.searchParams.get('view'), done = b => b.current_stage >= 8 || b.current_status_code === 'CANCELLED';
-    if (view === 'active') { const act = all.filter(b => !done(b)); const iss = act.filter(b => /HOLD|FAIL|RETURN/.test(b.current_status_code || '')); return send({ bookings: act, total: act.length + 188, issues: iss, issues_total: iss.length }); }
+    if (view === 'lastmile') { const lm = all.filter(b => b.current_stage === 7); return send({ bookings: lm, total: lm.length }); }
+    if (view === 'active') { const act = all.filter(b => !done(b) && b.current_stage !== 7); const iss = act.filter(b => /HOLD|FAIL|RETURN/.test(b.current_status_code || '')); return send({ bookings: act, total: act.length + 188, issues: iss, issues_total: iss.length }); }
     if (view === 'delivered') return send({ bookings: all.filter(b => b.current_stage >= 8 && b.current_status_code !== 'CANCELLED').map(b => ({ ...b, delivered_on: new Date(Date.now() - 2 * 864e5).toISOString() })) });
     return send({ bookings: all });
   }

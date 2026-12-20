@@ -204,6 +204,28 @@ test('list view=active: the same rule as Home\'s Active, own branch, with the re
     assert.ok(Object.hasOwn(r.body, 'total') && Object.hasOwn(r.body, 'issues'));
 });
 
+const STATUS_ROWS = [
+    { code: 'IN_TRANSIT', stage: 5, is_exception: false }, { code: 'ON_HOLD', stage: 6, is_exception: true },
+    { code: 'ASSIGNED_DELIVERY_AGENT', stage: 7, is_exception: false }, { code: 'OUT_FOR_DELIVERY', stage: 7, is_exception: false },
+    { code: 'DELIVERY_FAILED', stage: 7, is_exception: true }
+];
+test('list view=active leaves out the last mile; view=lastmile ("Out for Delivery") is the last mile without exceptions', async () => {
+    let calls = fake({ role: 'super_admin', branch: 'HO', full_name: 'Boss' }, { '/rest/v1/statuses?': () => STATUS_ROWS, '/rest/v1/bookings?': () => [{ awb: 'A1' }] });
+    let r = res();
+    await bookings(req('GET', { query: { view: 'active' } }), r);
+    let u = calls.find(c => c.url.includes('/rest/v1/bookings?')).url;
+    assert.match(u, /current_status_code\.not\.in\.\(DELIVERED,REVIEW_REQUESTED,REVIEWED,CANCELLED,RETURNED_TO_SHIPPER,ASSIGNED_DELIVERY_AGENT,OUT_FOR_DELIVERY\)/);
+    assert.ok(calls.some(c => /current_status_code=in\.\(ON_HOLD,DELIVERY_FAILED\)/.test(c.url)));   // Issues: still every exception
+    calls = fake({ role: 'super_admin', branch: 'HO', full_name: 'Boss' }, { '/rest/v1/statuses?': () => STATUS_ROWS, '/rest/v1/bookings?': () => [{ awb: 'L1' }] });
+    r = res();
+    await bookings(req('GET', { query: { view: 'lastmile' } }), r);
+    assert.deepEqual(r.body.bookings, [{ awb: 'L1' }]);
+    const bk = calls.filter(c => c.url.includes('/rest/v1/bookings?'));
+    assert.equal(bk.length, 1);
+    assert.match(bk[0].url, /current_status_code=in\.\(ASSIGNED_DELIVERY_AGENT,OUT_FOR_DELIVERY\)/);
+    assert.ok(Object.hasOwn(r.body, 'total'));
+});
+
 test('list view=delivered: delivered in the last 30 days, by delivered_at or the Delivered event', async () => {
     const day = 864e5, ago = n => new Date(Date.now() - n * day).toISOString();
     const calls = fake({ role: 'super_admin', branch: 'HO', full_name: 'Boss' }, {

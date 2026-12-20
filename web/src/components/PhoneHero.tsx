@@ -25,7 +25,7 @@ export function PhoneHero({ kicker, title, action, stats, active, onPick, childr
                         const on = s.id === active;
                         const body = <>
                             <span className={`block text-[20px] font-extrabold leading-none tabular-nums ${on ? 'text-gray-900' : s.tone || 'text-white'}`}>{s.n == null ? '–' : s.n.toLocaleString()}</span>
-                            <span className={`block text-[10px] font-bold mt-1.5 truncate ${on ? 'text-gray-500' : 'text-white/55'}`}>{s.label}</span>
+                            <span className={`block text-[10px] font-bold mt-1.5 leading-tight line-clamp-2 break-words ${on ? 'text-gray-500' : 'text-white/55'}`}>{s.label}</span>
                         </>;
                         const cls = `flex-1 min-w-0 text-left rounded-2xl px-2.5 py-2.5 border transition-colors ${on ? 'bg-white border-white' : 'bg-white/[0.07] border-white/10 active:bg-white/15'}`;
                         return onPick

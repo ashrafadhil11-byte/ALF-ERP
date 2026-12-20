@@ -54,7 +54,7 @@ function parseCsv(text: string) { // handles quoted fields, commas and new lines
 
 const statusPill = (b: any) => <span className={`pill-tag ${b.current_status_code === 'CANCELLED' ? 'pill-gray' : b.current_stage >= 8 ? 'pill-green' : 'pill-coral'}`}>{b.current_status || 'New'}</span>;
 
-type Lists = { active: any[]; delivered: any[]; issues: any[]; total: number | null; issuesTotal: number | null; found: any[] | null };
+type Lists = { active: any[]; lastmile?: any[]; delivered: any[]; issues: any[]; total: number | null; lastmileTotal?: number | null; issuesTotal: number | null; found: any[] | null };
 let lastLists: Lists | null = null;   // kept between visits in this app session
 
 export function Shipments() {
@@ -67,11 +67,11 @@ export function Shipments() {
     const workBranchRef = useRef(''); workBranchRef.current = workBranchV;
     const [statuses, setStatuses] = useState<any[]>([]);
     const statusInfo = useRef<Record<string, any>>({});
-    // Active (not delivered) and Delivered (last 30 days) load together; a search or status filter looks through everything
+    // Active (still moving), Out for Delivery (last mile) and Delivered (last 30 days) load together; a search or status filter looks through everything
     // the last lists stay for the next visit (shown at once, then refreshed): no "Loading…" each time you come back
     // ...also when the app opens again: the lists kept on this device (lib/warm.ts)
     const [lists, setLists] = useState<Lists | null>(() => lastLists ?? recall<Lists>('shipments'));
-    const [view, setView] = useState<'active' | 'issues' | 'delivered'>('active');
+    const [view, setView] = useState<'active' | 'issues' | 'lastmile' | 'delivered'>('active');
     const listCache = useRef<any[]>([]);
     const [search, setSearch] = useState(''), [statusF, setStatusF] = useState(''), [branchF, setBranchF] = useState('');
     const filters = useRef({ search, statusF, branchF }); filters.current = { search, statusF, branchF };
@@ -90,18 +90,18 @@ export function Shipments() {
             if (search.trim() || statusF) {
                 const { bookings } = await api('/api/bookings?' + params({ ...(search.trim() ? { q: search.trim() } : {}), ...(statusF ? { status: statusF } : {}) }));
                 listCache.current = bookings;
-                setLists(l => ({ active: l?.active || [], delivered: l?.delivered || [], issues: l?.issues || [], total: l?.total ?? null, issuesTotal: l?.issuesTotal ?? null, found: bookings }));
+                setLists(l => ({ active: l?.active || [], lastmile: l?.lastmile || [], delivered: l?.delivered || [], issues: l?.issues || [], total: l?.total ?? null, lastmileTotal: l?.lastmileTotal ?? null, issuesTotal: l?.issuesTotal ?? null, found: bookings }));
             } else {
-                const [a, d] = await Promise.all([api('/api/bookings?' + params({ view: 'active' })), api('/api/bookings?' + params({ view: 'delivered' }))]);
-                listCache.current = [...a.bookings, ...d.bookings];
-                const next: Lists = { active: a.bookings, delivered: d.bookings, issues: a.issues || [], total: a.total ?? null, issuesTotal: a.issues_total ?? null, found: null };
+                const [a, m, d] = await Promise.all([api('/api/bookings?' + params({ view: 'active' })), api('/api/bookings?' + params({ view: 'lastmile' })), api('/api/bookings?' + params({ view: 'delivered' }))]);
+                listCache.current = [...a.bookings, ...m.bookings, ...d.bookings];
+                const next: Lists = { active: a.bookings, lastmile: m.bookings, delivered: d.bookings, issues: a.issues || [], total: a.total ?? null, lastmileTotal: m.total ?? null, issuesTotal: a.issues_total ?? null, found: null };
                 setLists(next);
                 if (!(isAdmin && branchF)) { lastLists = next; remember('shipments', next); }
             }
         } catch (e) { toast(false, (e as Error).message); }
     }
     const searching = !!lists?.found;
-    const list = lists ? (lists.found ?? (view === 'delivered' ? lists.delivered : view === 'issues' ? lists.issues : lists.active)) : null;
+    const list = lists ? (lists.found ?? (view === 'delivered' ? lists.delivered : view === 'lastmile' ? (lists.lastmile || []) : view === 'issues' ? lists.issues : lists.active)) : null;
     const showDelivered = !searching && view === 'delivered';
     const searchT = useRef<ReturnType<typeof setTimeout>>();
     const firstFilters = useRef(true);
@@ -670,7 +670,7 @@ export function Shipments() {
         if (searching) { clearTimeout(searchT.current); setSearch(''); setStatusF(''); filters.current = { ...filters.current, search: '', statusF: '' }; loadList(); }
     };
     const emptyText = searching ? (search.trim() ? `Nothing matches “${search.trim()}”.` : 'No shipments with this status.')
-        : view === 'delivered' ? `Nothing delivered in the last 30 days.` : view === 'issues' ? 'No shipments with an issue.' : 'No active shipments.';
+        : view === 'delivered' ? `Nothing delivered in the last 30 days.` : view === 'lastmile' ? 'Nothing out for delivery.' : view === 'issues' ? 'No shipments with an issue.' : 'No active shipments.';
     const onFind = (e: React.FormEvent) => {
         e.preventDefault();
         clearTimeout(searchT.current);
@@ -680,9 +680,10 @@ export function Shipments() {
         loadList().then(() => { const hit = listCache.current.find(b => b.awb.toUpperCase() === clean(v)); if (hit) openDrawer(hit.awb); });
     };
     const findPhone = <>
-        <PhoneHero kicker={!lists ? 'Loading…' : searching ? `${plus(list || [])} found · all shipments` : view === 'delivered' ? 'Delivered in the last 30 days' : `Active shipments${filters.current.branchF ? ' · filtered' : ''}`} title="Find a shipment"
+        <PhoneHero kicker={!lists ? 'Loading…' : searching ? `${plus(list || [])} found · all shipments` : view === 'delivered' ? 'Delivered in the last 30 days' : view === 'lastmile' ? 'Out for delivery' : `Active shipments${filters.current.branchF ? ' · filtered' : ''}`} title="Find a shipment"
             stats={[{ id: 'active', n: lists ? lists.total ?? lists.active.length : undefined, label: 'Active' },
                 { id: 'issues', n: lists ? lists.issuesTotal ?? lists.active.filter(b => kind(b) === 'issues').length : undefined, label: 'Issues', tone: 'text-[#F59E8C]' },
+                { id: 'lastmile', n: lists ? lists.lastmileTotal ?? lists.lastmile?.length : undefined, label: 'Out for delivery', tone: 'text-amber-200' },
                 { id: 'delivered', n: lists?.delivered.length, label: 'Delivered', tone: 'text-emerald-300' }]}
             active={searching ? '' : view} onPick={id => pickView(id as typeof view)}>
             <form onSubmit={onFind} role="search">
@@ -759,8 +760,9 @@ export function Shipments() {
                     <div className="flex flex-col lg:flex-row gap-3 lg:items-center justify-between mb-4">
                         <div className="flex flex-wrap items-center gap-3">
                             <span className="font-extrabold text-xs uppercase tracking-wider">Shipments</span>
-                            <div className="seg" role="group" aria-label="Which shipments" data-ship-view>
-                                <button type="button" data-view="active" aria-pressed={!searching && view !== 'delivered'} onClick={() => pickView('active')}>{`Active · ${lists?.total ?? plus(lists?.active)}`}</button>
+                            <div className="seg whitespace-nowrap" role="group" aria-label="Which shipments" data-ship-view>
+                                <button type="button" data-view="active" aria-pressed={!searching && (view === 'active' || view === 'issues')} onClick={() => pickView('active')}>{`Active · ${lists?.total ?? plus(lists?.active)}`}</button>
+                                <button type="button" data-view="lastmile" aria-pressed={!searching && view === 'lastmile'} onClick={() => pickView('lastmile')}>{`Out for Delivery · ${lists?.lastmileTotal ?? plus(lists?.lastmile)}`}</button>
                                 <button type="button" data-view="delivered" aria-pressed={showDelivered} onClick={() => pickView('delivered')}>{`Delivered · ${plus(lists?.delivered)}`}</button>
                             </div>
                             {searching && <span id="listCount" className="pill-tag pill-gray">{`${plus(list || [])} found · all shipments`}</span>}
@@ -798,7 +800,7 @@ export function Shipments() {
                                                 <button type="button" onClick={e => rowMenu(e.currentTarget, b.awb)} aria-label={`Actions for ${b.awb}`} className="icon-btn"><Icon name="more" cls="w-5 h-5" /></button>
                                             </td>
                                         </tr>
-                                    )) : searching || showDelivered ? <tr><td colSpan={8} className="cell-empty p-8 text-center text-gray-400">{emptyText}</td></tr>
+                                    )) : searching || showDelivered || view === 'lastmile' ? <tr><td colSpan={8} className="cell-empty p-8 text-center text-gray-400">{emptyText}</td></tr>
                                     : <EmptyRow cols={8} icon="box" title="No active shipments" hint="Book one at the counter, scan an Al-Farha Online order above, or upload a list (CSV)." action={{ label: 'Book a shipment', page: 'booking.html' }} />}
                             </tbody>
                         </table>

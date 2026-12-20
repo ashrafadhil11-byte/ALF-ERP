@@ -1,6 +1,7 @@
 // File: api/bookings.js — shipments: list, detail, preview, create, edit, delete.
 //   GET    ?q=&status=&branch=&limit=&view=  list (own branch unless admin)
-//                                         view=active: not delivered, not cancelled
+//                                         view=active: not delivered, not cancelled, not in the last mile
+//                                         view=lastmile: "Out for Delivery" — with the local delivery team (stage 7, not an exception)
 //                                         view=delivered: delivered in the last 30 days (with delivered_on)
 //   GET    ?awb=XXX                       one booking + tracking timeline
 //   POST   { action:'preview', order_no, branch? }            fetch from Al-Farha Online, NOT saved — for review
@@ -167,12 +168,19 @@ export default async function handler(req, res) {
                     ors.push(`awb.ilike.*${enc(term)}*,consignee.ilike.*${enc(term)}*,shipper.ilike.*${enc(term)}*,dest_country.ilike.*${enc(term)}*${phone}`);
                 }
             }
-            // view=active     still moving: the same rule as Home's "Active" (dashboard_summary), so the numbers match —
-            //                 not Delivered, under review, Cancelled or Returned to Shipper
+            // view=active     still moving: not Delivered, under review, Cancelled or Returned to Shipper, and not yet in the last mile
+            // view=lastmile   "Out for Delivery": a last-mile status (Assigned Delivery Agent, Out for Delivery, Ready for collection,
+            //                 Partially Delivered); a shipment on hold stays in Active, under Issues
             // view=delivered  delivered in the last DELIVERED_DAYS days (search / status filter: leave view out)
-            const view = q.view === 'active' || q.view === 'delivered' ? q.view : '';
+            const view = ['active', 'lastmile', 'delivered'].includes(q.view) ? q.view : '';
+            const sts = view === 'active' || view === 'lastmile'
+                ? await fetch(`${rest}/statuses?select=code,stage,is_exception`, { headers: serviceHeaders() }).then(r => (r.ok ? r.json() : [])).catch(() => [])
+                : [];
+            const lastMile = sts.filter(x => x.stage === 7 && !x.is_exception).map(x => enc(x.code));
             if (view === 'active') {
-                ors.push(`current_status_code.is.null,current_status_code.not.in.(${ACTIVE_CLOSED.join(',')})`);
+                ors.push(`current_status_code.is.null,current_status_code.not.in.(${[...ACTIVE_CLOSED, ...lastMile].join(',')})`);
+            } else if (view === 'lastmile') {
+                filters.push(`current_status_code=in.(${lastMile.join(',') || 'OUT_FOR_DELIVERY'})`);
             } else if (view === 'delivered') {
                 filters.push('current_stage=gte.8', 'current_status_code=neq.CANCELLED');
             }
@@ -183,13 +191,12 @@ export default async function handler(req, res) {
             if (view === 'delivered') {
                 return res.status(200).json({ bookings: await recentlyDelivered(filters, cols, limit) });
             }
-            if (view === 'active') {
+            if (view === 'active' || view === 'lastmile') {
                 // the real totals (not just the rows sent), and the shipments with an issue, so the phone's
                 // Active / Issues numbers match Home
                 const counted = { ...serviceHeaders(), Prefer: 'count=exact' };
                 const total = (r) => { const n = Number(String(r?.headers?.get?.('content-range') || '').split('/')[1]); return Number.isFinite(n) ? n : null; };
-                const ex = await fetch(`${rest}/statuses?is_exception=is.true&select=code`, { headers: serviceHeaders() }).then(r => (r.ok ? r.json() : [])).catch(() => []);
-                const exList = ex.map(x => enc(x.code)).join(',');
+                const exList = view === 'active' ? sts.filter(x => x.is_exception).map(x => enc(x.code)).join(',') : '';
                 const [r, ir] = await Promise.all([
                     fetch(`${rest}/bookings?${filters.join('&')}&select=${cols}&order=booked_at.desc&limit=${limit}`, { headers: counted }),
                     exList ? fetch(`${rest}/bookings?${filters.join('&')}&current_status_code=in.(${exList})&select=${cols}&order=booked_at.desc&limit=${limit}`, { headers: counted }) : null

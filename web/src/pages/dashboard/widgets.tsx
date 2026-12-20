@@ -1,7 +1,10 @@
 // The dashboard widgets — same content, sizes and roles as admin/widgets/*.js. Order = the old script order.
 // Texts that mix values and words are built as one string so they render exactly like the old pages.
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { PageLink } from '../../components/PageLink';
+import { openShipment } from '../../components/ShipmentDrawer';
+import { api } from '../../lib/api';
+import { useLive } from '../../lib/live';
 import { Card, Empty, ui, type Dash } from './ui';
 
 export type WidgetDef = {
@@ -309,6 +312,71 @@ const Efficiency: WidgetDef['render'] = (d, size) => {
     );
 };
 
+// Active / Out for Delivery / Delivered — the same three lists as All Shipments (GET /api/bookings?view=…)
+const STAGE_TABS = [
+    { id: 'active', label: 'Active', empty: 'No active shipments.' },
+    { id: 'lastmile', label: 'Out for Delivery', empty: 'Nothing out for delivery.' },
+    { id: 'delivered', label: 'Delivered', empty: 'Nothing delivered in the last 30 days.' }
+] as const;
+type StageId = (typeof STAGE_TABS)[number]['id'];
+function StageLists({ scope, size }: { scope: string; size: string }) {
+    const [tab, setTab] = useState<StageId>('active');
+    const [data, setData] = useState<Partial<Record<StageId, { rows: any[]; total: number }>>>({});
+    const load = () => {
+        const branch = scope && scope !== 'ALL' ? `&branch=${encodeURIComponent(scope)}` : '';
+        STAGE_TABS.forEach(t => api(`/api/bookings?view=${t.id}&limit=50${branch}`)
+            .then(r => setData(d => ({ ...d, [t.id]: { rows: r.bookings || [], total: r.total ?? (r.bookings || []).length } })))
+            .catch(() => setData(d => ({ ...d, [t.id]: d[t.id] || { rows: [], total: 0 } }))));
+    };
+    useEffect(load, [scope]);   // eslint-disable-line react-hooks/exhaustive-deps
+    useLive(load);
+    const cur = data[tab];
+    const small = size === '1x1' || size === '2x1';
+    const count = (id: StageId) => (data[id] ? `${ui.num(data[id]!.total)}${id === 'delivered' && data[id]!.total === 50 ? '+' : ''}` : '…');
+    return (
+        <>
+            <div className="grid grid-cols-3 gap-2 mb-3" role="tablist" aria-label="Which shipments">
+                {STAGE_TABS.map(t => {
+                    const on = t.id === tab;
+                    return (
+                        <button key={t.id} type="button" role="tab" aria-selected={on} onClick={() => setTab(t.id)}
+                            className={`rounded-2xl px-3 py-2 text-left border transition-colors ${on ? 'bg-[#111827] text-white border-[#111827]' : 'bg-[#F8F8FA] border-gray-100 hover:bg-gray-100'}`}>
+                            <span className="block text-lg font-extrabold leading-none tabular-nums">{count(t.id)}</span>
+                            <span className={`block text-[9px] font-bold uppercase mt-1 truncate ${on ? 'text-gray-300' : 'text-gray-400'}`}>{t.label}</span>
+                        </button>
+                    );
+                })}
+            </div>
+            {!small && (
+                <div className="overflow-auto custom-scrollbar flex-1 min-h-0">
+                    {!cur ? <p className="py-6 text-center text-xs text-gray-400">Loading…</p>
+                        : cur.rows.length ? (
+                            <ul className="divide-y divide-gray-100">
+                                {cur.rows.map(b => (
+                                    <li key={b.awb}>
+                                        <button type="button" onClick={() => openShipment(b.awb)} className="w-full flex items-center justify-between gap-3 py-2 px-1 text-left hover:bg-[#F8F8FA] rounded-xl">
+                                            <span className="min-w-0">
+                                                <span className="block text-xs font-extrabold">{b.awb}</span>
+                                                <span className="block text-[10px] text-gray-400 truncate">{[b.consignee, [b.dest_city, b.dest_country].filter(Boolean).join(', ')].filter(Boolean).join(' · ') || '—'}</span>
+                                            </span>
+                                            <span className={`shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full ${b.current_stage >= 8 ? 'bg-emerald-50 text-emerald-700' : b.current_stage === 7 ? 'bg-amber-50 text-amber-700' : 'bg-coral-50 text-coral-600'}`}>{b.current_status || 'New'}</span>
+                                        </button>
+                                    </li>
+                                ))}
+                            </ul>
+                        ) : <p className="py-6 text-center text-xs text-gray-400">{STAGE_TABS.find(t => t.id === tab)!.empty}</p>}
+                </div>
+            )}
+            <PageLink page="shipments.html" className="mt-2 text-[11px] font-bold text-coral-600 hover:underline self-start">Open All Shipments</PageLink>
+        </>
+    );
+}
+const Stages: WidgetDef['render'] = (d, size) => (
+    <Card title="Shipments by Stage" badge={ui.scopeLabel(d)}>
+        <StageLists scope={d.scope} size={size} />
+    </Card>
+);
+
 const Latest: WidgetDef['render'] = (d, _size, { query, setQuery }) => {
     const list = d.latest || [];
     const q = query.toLowerCase().trim();
@@ -394,6 +462,7 @@ const Apis: WidgetDef['render'] = (d, size) => {
 
 export const WIDGETS: WidgetDef[] = [
     { id: 'global-shipments', title: 'Shipments Overview', category: 'Operations', description: 'Bookings today and this month, weight, active AWBs and change vs last month.', defaultSize: '2x2', allowedSizes: ['1x1', '2x1', '2x2', '2x3'], render: Shipments },
+    { id: 'shipment-stages', title: 'Shipments by Stage', category: 'Operations', description: 'Active, Out for Delivery and Delivered (last 30 days): counts and the shipments in each; tap one to open it.', defaultSize: '2x2', allowedSizes: ['1x1', '2x1', '2x2', '2x3', '3x2'], render: Stages },
     { id: 'global-financials', title: 'Revenue Summary', category: 'Finance', description: 'Today and month-to-date revenue per currency from booking amounts.', defaultSize: '1x2', allowedSizes: ['1x1', '1x2', '2x1', '2x2'], roles: ['super_admin', 'head_office', 'branch_manager'], render: Financials },
     { id: 'sla-staff-status', title: 'SLA & Staff Activity', category: 'HR & SLA', description: 'Average days to deliver, overdue shipments and staff status updates today.', defaultSize: '1x2', allowedSizes: ['1x1', '1x2', '2x1', '2x2'], render: Sla },
     { id: 'cargo-velocity', title: 'Consolidation & Tonnage', category: 'Logistics', description: 'Open consolidation lots (MAWB), tonnage this month and pending inbound transfers.', defaultSize: '1x2', allowedSizes: ['1x1', '1x2', '2x1', '2x2'], render: Velocity },
