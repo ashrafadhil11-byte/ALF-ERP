@@ -30,7 +30,7 @@ type Mode = 'enter' | 'set' | 'change';
 type Tab = 'overview' | 'approvals' | 'payments' | 'expenses' | 'transfers' | 'accounts' | 'cash';
 const TABS: [Tab, string][] = [['overview', 'Overview'], ['approvals', 'Approvals'], ['payments', 'Payments'], ['expenses', 'Expenses'], ['transfers', 'Transfers'], ['accounts', 'Cash & bank'], ['cash', 'Cash closing']];
 type Money = { account_code: string; name: string; kind: string; bank_name?: string; account_no?: string; balance: number };
-type Dlg = { kind: 'receive' | 'pay_request' | 'reject' | 'pay_bill' | 'expense' | 'transfer' | 'bank' | 'statement' | 'void' | 'split' | 'balance'; data?: any };
+type Dlg = { kind: 'receive' | 'pay_request' | 'reject' | 'pay_bill' | 'pay_agent' | 'expense' | 'transfer' | 'bank' | 'statement' | 'void' | 'split' | 'balance'; data?: any };
 const COST_TYPES: [string, string][] = [['freight', 'Freight (airline / shipping line)'], ['customs', 'Customs & clearance'], ['trucking', 'Trucking / transport'], ['handling', 'Handling / terminal'], ['other', 'Other']];
 
 function Table({ heads, children, empty }: { heads: [string, ('right' | undefined)?][]; children: ReactNode[]; empty: string }) {
@@ -176,6 +176,14 @@ export function MainOffice() {
     const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setF(x => ({ ...x, [k]: e.target.value }));
     const openDlg = (kind: Dlg['kind'], data?: any, init: Record<string, string> = {}) => { setF(init); setDlg({ kind, data }); };
     const moneyOf = (): Money[] => view?.d?.money || [];
+    // Pay agent: that agent's open bills in Main Office's currency, oldest first, and what each one gets now
+    const agentBills = (sid: string): any[] => (view?.d?.bills || []).filter((b: any) => String(b.supplier_id || '') === sid && b.currency === cur);
+    const r3 = (n: number) => Math.round(n * 1000) / 1000;
+    const spread = (bills: any[]): number[] => {
+        if (f.mode === 'hand') return bills.map(b => +f['a_' + b.kind + b.id] || 0);
+        let left = +f.amount || 0;
+        return bills.map(b => { const x = r3(Math.max(0, Math.min(left, b.owed))); left = r3(left - x); return x; });
+    };
     const payFrom = (id = 'fPay') => field(id, 'Pay from', <select id={id} className="field" value={f.pay_account || ''} onChange={set('pay_account')} required>
         <option value="">Choose cash or bank…</option>{moneyOf().map(m => <option key={m.account_code} value={m.account_code}>{`${m.account_code === '1000' ? 'Main Office Cash' : m.name} — ${money(m.balance)}`}</option>)}</select>);
 
@@ -199,6 +207,11 @@ export function MainOffice() {
             } else if (k === 'pay_bill') {
                 const r = await post({ action: 'pay_bill', kind: d.kind, id: d.id, amount: f.amount, pay_account: f.pay_account, reference: f.reference });
                 toast(true, `${r.payment_no}: ${money(r.amount)} paid for ${d.no}.`);
+            } else if (k === 'pay_agent') {
+                const bills = agentBills(f.supplier_id || ''), parts = spread(bills), total = r3(parts.reduce((t, x) => t + x, 0));
+                const r = await post({ action: 'pay_agent', supplier_id: f.supplier_id, amount: total, pay_account: f.pay_account, reference: f.reference,
+                    alloc: f.mode === 'hand' ? bills.map((b, i) => ({ kind: b.kind, id: b.id, amount: parts[i] })).filter(a => a.amount > 0) : undefined });
+                toast(true, `${money(r.paid)} paid on ${r.payments.length} bill${r.payments.length === 1 ? '' : 's'}${+r.still_owed ? ` — still owed ${money(r.still_owed)}` : ' — all paid'}.`);
             } else if (k === 'expense') {
                 const r = await post({ action: 'expense', branch: f.branch, account_code: f.account_code, amount: f.amount, pay_account: f.pay_account, paid_to: f.paid_to, reference: f.reference, date: f.date, notes: f.notes });
                 toast(true, `${r.expense_no} saved.`);
@@ -350,16 +363,28 @@ export function MainOffice() {
             </Table>
         </>;
     }
+    // bills grouped by agent (biggest owed first); bills with no agent last
+    const byAgent = (bills: any[]): [string, string, any[]][] => {
+        const m = new Map<string, [string, string, any[]]>();
+        for (const b of bills) { const k = String(b.supplier_id || ''); if (!m.has(k)) m.set(k, [k, b.party || 'No agent / supplier', []]); m.get(k)![2].push(b); }
+        const owed = (g: [string, string, any[]]) => g[2].reduce((t, b) => t + b.owed, 0);
+        return [...m.values()].sort((a, b) => (a[0] ? 0 : 1) - (b[0] ? 0 : 1) || owed(b) - owed(a));
+    };
     function Payments(d: any) {
         return <><div className="flex flex-wrap items-center justify-between gap-3 mb-3"><p className="text-xs text-gray-500">Unpaid agent and supplier bills of every branch. Paying one here takes the money from Main Office; the bill's branch then owes Main Office the amount.</p>
-            <button type="button" className="btn btn-coral" onClick={() => openSplit()}><Icon name="plus" />Split an agent bill</button></div>
+            <div className="flex flex-wrap gap-2"><button type="button" className="btn btn-coral" onClick={() => openDlg('pay_agent', null, { mode: 'auto' })}><Icon name="plus" />Pay an agent</button>
+                <button type="button" className="btn btn-light" onClick={() => openSplit()}><Icon name="plus" />Split an agent bill</button></div></div>
             <Table heads={[['Bill'], ['Branch'], ['Agent / supplier'], ['Total', 'right'], ['Owed', 'right'], ['']]} empty="No unpaid bills.">
-                {d.bills.map((b: any) => <tr key={b.kind + b.id}><td className="p-3 pl-4 font-extrabold font-mono" data-label="Bill">{b.no}<span className="block text-[10px] text-gray-400 font-sans">{`${day(b.date)} · ${b.about}${b.ref ? ' · bill ' + b.ref : ''}`}</span></td>
+                {byAgent(d.bills).flatMap(([sid, name, bills]) => [
+                    ...(sid && bills.some((b: any) => b.currency === cur) ? [<tr key={'g' + sid} className="bg-[#FAFAFB]"><td colSpan={4} className="p-3 pl-4 font-extrabold" data-label="Agent">{`${name} · ${bills.length} bill${bills.length === 1 ? '' : 's'}`}</td>
+                        <td className="p-3 text-right money font-extrabold text-[#D55C48]" data-label="Owed">{money(bills.filter((b: any) => b.currency === cur).reduce((t: number, b: any) => t + b.owed, 0))}</td>
+                        <td className="p-3 pr-4 text-right" data-label=""><button type="button" className="btn btn-coral btn-sm whitespace-nowrap" onClick={() => openDlg('pay_agent', null, { mode: 'auto', supplier_id: sid })}>Pay agent</button></td></tr>] : []),
+                    ...bills.map((b: any) => <tr key={b.kind + b.id}><td className="p-3 pl-4 font-extrabold font-mono" data-label="Bill">{b.no}<span className="block text-[10px] text-gray-400 font-sans">{`${day(b.date)} · ${b.about}${b.ref ? ' · bill ' + b.ref : ''}`}</span></td>
                     <td className="p-3" data-label="Branch">{b.branch_name || b.branch_code}</td>
                     <td className="p-3" data-label="Agent / supplier">{b.party || '—'}</td>
                     <td className="p-3 text-right money" data-label="Total">{money(b.total, b.currency)}</td>
                     <td className="p-3 text-right money font-extrabold text-[#D55C48]" data-label="Owed">{money(b.owed, b.currency)}</td>
-                    <td className="p-3 pr-4 text-right" data-label="">{b.currency === cur ? <button type="button" className="btn btn-dark btn-sm" onClick={() => openDlg('pay_bill', b, { amount: String(b.owed) })}>Pay</button> : <span className="text-[10px] text-gray-400">{b.currency}</span>}</td></tr>)}
+                    <td className="p-3 pr-4 text-right" data-label="">{b.currency === cur ? <button type="button" className="btn btn-dark btn-sm" onClick={() => openDlg('pay_bill', b, { amount: String(b.owed) })}>Pay</button> : <span className="text-[10px] text-gray-400">{b.currency}</span>}</td></tr>)])}
             </Table></>;
     }
     function Expenses(d: any) {
@@ -433,6 +458,43 @@ export function MainOffice() {
             field('fReason', 'Reason', <input id="fReason" className="field" required value={f.reason || ''} onChange={set('reason')} />), 'Reject'];
         if (k === 'pay_bill') return [`Pay ${d.no}`, `${d.branch_name || d.branch_code} · ${d.party || 'no supplier'} · owed ${money(d.owed, d.currency)}`,
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">{field('fAmt', 'Amount', <input id="fAmt" type="number" step="0.001" min="0" className="field" required value={f.amount || ''} onChange={set('amount')} />)}{payFrom()}{field('fRef', 'Reference', <input id="fRef" className="field" value={f.reference || ''} onChange={set('reference')} />)}</div>, 'Pay'];
+        if (k === 'pay_agent') {
+            const groups = new Map<string, { name: string; owed: number }>();
+            for (const b of (view?.d?.bills || []).filter((b: any) => b.supplier_id && b.currency === cur)) {
+                const g = groups.get(String(b.supplier_id)) || { name: b.party || '—', owed: 0 }; g.owed += b.owed; groups.set(String(b.supplier_id), g);
+            }
+            const bills = agentBills(f.supplier_id || ''), parts = spread(bills);
+            const owed = r3(bills.reduce((t, b) => t + b.owed, 0)), paying = r3(parts.reduce((t, x) => t + x, 0));
+            const over = paying > owed || bills.some((b, i) => parts[i] > b.owed + 1e-9), name = groups.get(f.supplier_id || '')?.name || 'an agent';
+            return [`Pay ${name}`, f.supplier_id ? `Owed ${money(owed)} on ${bills.length} bill${bills.length === 1 ? '' : 's'}. Pay what is available now; the rest stays owed.` : 'Pay one amount; it clears the oldest bills first.', <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {field('aSup', 'Agent / supplier', <select id="aSup" className="field" required value={f.supplier_id || ''} onChange={set('supplier_id')}><option value="">Choose…</option>{[...groups].map(([id, g]) => <option key={id} value={id}>{`${g.name} — owed ${fmt(g.owed)}`}</option>)}</select>)}
+                    {f.mode === 'hand'
+                        ? field('aAmt', 'Amount paid now', <p id="aAmt" className="field flex items-center font-extrabold">{fmt(paying)}</p>)
+                        : field('aAmt', 'Amount paid now', <input id="aAmt" type="number" step="0.001" min="0.001" max={owed || undefined} className="field font-extrabold" required value={f.amount || ''} onChange={set('amount')} />)}
+                    {payFrom('aPay')}
+                    {field('aRef', 'Reference', <input id="aRef" className="field" placeholder="Cheque / transfer no." value={f.reference || ''} onChange={set('reference')} />)}
+                </div>
+                {bills.length > 0 && <>
+                    <div className="grid grid-cols-2 gap-1.5 bg-[#F8F8FA] p-1.5 rounded-full">
+                        <button type="button" className="opt py-2 rounded-full text-[11px] font-extrabold" aria-pressed={f.mode !== 'hand'} onClick={() => setF(x => ({ ...x, mode: 'auto' }))}>Oldest bills first</button>
+                        <button type="button" className="opt py-2 rounded-full text-[11px] font-extrabold" aria-pressed={f.mode === 'hand'} onClick={() => setF(x => { const y: Record<string, string> = { ...x, mode: 'hand' }; bills.forEach((b, i) => { y['a_' + b.kind + b.id] = parts[i] ? String(parts[i]) : ''; }); return y; })}>I'll choose per bill</button>
+                    </div>
+                    <table className="w-full text-xs"><thead><tr className="text-[10px] text-gray-400 uppercase text-left"><th className="p-2 font-extrabold">Bill</th><th className="p-2 font-extrabold text-right">Owed</th><th className="p-2 font-extrabold text-right">Pays now</th><th className="p-2 font-extrabold text-right">Left</th></tr></thead>
+                        <tbody className="divide-y divide-gray-100">{bills.map((b, i) => { const left = r3(b.owed - parts[i]); return <tr key={b.kind + b.id}>
+                            <td className="p-2 font-extrabold font-mono">{b.no}<span className="block text-[10px] text-gray-400 font-sans font-normal">{`${day(b.date)} · ${b.branch_name || b.branch_code}${b.ref ? ' · bill ' + b.ref : ''}`}</span></td>
+                            <td className="p-2 text-right money">{fmt(b.owed)}</td>
+                            <td className="p-2 text-right">{f.mode === 'hand'
+                                ? <input aria-label={`Pay now on ${b.no}`} type="number" step="0.001" min="0" max={b.owed} className="field !py-1.5 !px-2 w-28 text-right" value={f['a_' + b.kind + b.id] || ''} onChange={set('a_' + b.kind + b.id)} />
+                                : <span className="money font-extrabold">{parts[i] ? fmt(parts[i]) : '—'}</span>}</td>
+                            <td className="p-2 text-right">{left <= 0 ? <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">paid</span> : parts[i] > 0 ? <span className="money font-extrabold text-[#D55C48]">{fmt(left)}</span> : <span className="money text-gray-400">{fmt(left)}</span>}</td></tr>; })}</tbody></table>
+                    <div className={`flex flex-wrap justify-between gap-2 rounded-2xl px-4 py-3 text-xs font-extrabold ${over ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}>
+                        <span>{over ? 'More than is owed — lower the amount.' : `Paying ${money(paying)} of ${fmt(owed)}`}</span><span>{over ? '' : `${name} still owed ${money(r3(owed - paying))}`}</span></div>
+                    <p className="text-[11px] text-gray-500">One payment number per bill, all with this reference. All of it is saved, or none of it.</p>
+                </>}
+                {f.supplier_id && !bills.length && <p className="text-xs text-gray-500">Nothing owed to this agent in {cur}.</p>}
+            </div>, paying > 0 && !over ? `Pay ${money(paying)}` : 'Pay'];
+        }
         if (k === 'expense') {
             const v = view?.d || {};
             return ['Add expense', 'For Main Office itself, or a cost paid for a branch (it shows in that branch’s profit & loss and the branch owes Main Office).', <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

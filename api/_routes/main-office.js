@@ -10,6 +10,8 @@
 //        { action:'reject_request', id, reason }
 //        { action:'expense', branch, account_code, amount, pay_account, paid_to, reference, date, notes }   (branch = who the cost belongs to)
 //        { action:'pay_bill', kind: cost|purchase, id, amount, pay_account, reference }
+//        { action:'pay_agent', supplier_id, amount, pay_account, reference, alloc?:[{kind, id, amount}] }
+//              one amount to an agent: oldest bills first, or as split in alloc; all saved or none (RPC agent_pay)
 //        { action:'transfer', from_account, to_branch, to_account, amount, reference, notes, date }
 //        { action:'transfer_cancel', id, reason }                   a float sent to a branch, not received yet
 //        { action:'bill_split', supplier_id, cost_type, bill_ref, date, description, consolidation_id?, shares:[{branch, amount}] }
@@ -100,14 +102,14 @@ export default async function handler(req, res) {
             }
             if (q.view === 'bills') {
                 const [cost, purchases, br] = await Promise.all([
-                    get('cost_bills?status=in.(unpaid,partial)&select=id,bill_no,bill_date,branch_code,currency,amount,paid,cost_type,description,bill_ref,split,suppliers(name),consolidations(mawb,kind),bookings(awb),cost_bill_shares(branch_code,amount)&order=bill_date.asc&limit=300'),
-                    get('purchases?status=in.(unpaid,partial)&select=id,purchase_no,purchase_date,branch_code,currency,total,paid,bill_ref,suppliers(name)&order=purchase_date.asc&limit=300'),
+                    get('cost_bills?status=in.(unpaid,partial)&select=id,bill_no,bill_date,branch_code,currency,amount,paid,cost_type,description,bill_ref,split,supplier_id,suppliers(name),consolidations(mawb,kind),bookings(awb),cost_bill_shares(branch_code,amount)&order=bill_date.asc&limit=300'),
+                    get('purchases?status=in.(unpaid,partial)&select=id,purchase_no,purchase_date,branch_code,currency,total,paid,bill_ref,supplier_id,suppliers(name)&order=purchase_date.asc&limit=300'),
                     names()
                 ]);
                 return res.status(200).json({
                     bills: [
-                        ...cost.map(c => ({ kind: 'cost', id: c.id, no: c.bill_no, date: c.bill_date, branch_code: c.branch_code, branch_name: br[c.branch_code], currency: c.currency, total: +c.amount, owed: +c.amount - +c.paid, party: c.suppliers?.name || null, ref: c.bill_ref, about: [c.cost_type, c.consolidations ? `${c.consolidations.kind} ${c.consolidations.mawb}` : c.bookings?.awb, c.description, c.split ? `split: ${(c.cost_bill_shares || []).map(s => `${s.branch_code} ${s.amount}`).join(', ')}` : null].filter(Boolean).join(' · ') })),
-                        ...purchases.map(p => ({ kind: 'purchase', id: p.id, no: p.purchase_no, date: p.purchase_date, branch_code: p.branch_code, branch_name: br[p.branch_code], currency: p.currency, total: +p.total, owed: +p.total - +p.paid, party: p.suppliers?.name || null, ref: p.bill_ref, about: 'purchase' }))
+                        ...cost.map(c => ({ kind: 'cost', id: c.id, no: c.bill_no, date: c.bill_date, branch_code: c.branch_code, branch_name: br[c.branch_code], currency: c.currency, total: +c.amount, owed: +c.amount - +c.paid, supplier_id: c.supplier_id || null, party: c.suppliers?.name || null, ref: c.bill_ref, about: [c.cost_type, c.consolidations ? `${c.consolidations.kind} ${c.consolidations.mawb}` : c.bookings?.awb, c.description, c.split ? `split: ${(c.cost_bill_shares || []).map(s => `${s.branch_code} ${s.amount}`).join(', ')}` : null].filter(Boolean).join(' · ') })),
+                        ...purchases.map(p => ({ kind: 'purchase', id: p.id, no: p.purchase_no, date: p.purchase_date, branch_code: p.branch_code, branch_name: br[p.branch_code], currency: p.currency, total: +p.total, owed: +p.total - +p.paid, supplier_id: p.supplier_id || null, party: p.suppliers?.name || null, ref: p.bill_ref, about: 'purchase' }))
                     ].sort((x, y) => String(x.date).localeCompare(String(y.date))),
                     money: await rpc('money_balances', { p_branch: M })
                 });
@@ -207,6 +209,10 @@ export default async function handler(req, res) {
                 })) });
             case 'pay_bill':
                 return res.status(200).json({ success: true, ...(await rpc('bill_pay_from', { p_kind: b.kind === 'purchase' ? 'purchase' : 'cost', p_id: +b.id, p_amount: num(b.amount), p_pay_branch: M, p_pay_account: String(b.pay_account || ''), p_reference: str(b.reference), p_user_name: userName })) });
+            case 'pay_agent': {
+                const alloc = Array.isArray(b.alloc) ? b.alloc.slice(0, 100).map(a => ({ kind: a.kind === 'purchase' ? 'purchase' : 'cost', id: +a.id, amount: num(a.amount) })) : null;
+                return res.status(200).json({ success: true, ...(await rpc('agent_pay', { p_supplier_id: +b.supplier_id || null, p_amount: num(b.amount), p_pay_branch: M, p_pay_account: String(b.pay_account || ''), p_reference: str(b.reference), p_user_name: userName, p_alloc: alloc })) });
+            }
             case 'transfer':
                 return res.status(200).json({ success: true, ...(await rpc('money_transfer', {
                     p_from_branch: M, p_from_account: String(b.from_account || ''), p_to_branch: String(b.to_branch || M), p_to_account: String(b.to_account || ''),

@@ -124,3 +124,22 @@ test('balance_set: only the super admin sets a real balance; the account, amount
     assert.deepEqual(sent, { p_branch: 'HO', p_account: '1021', p_amount: 100, p_notes: 'statement 4 Dec', p_user_name: 'Boss' });
     assert.equal(r.body.difference, 21.7);
 });
+
+test('pay_agent: one amount to an agent goes to agent_pay from Main Office; a split by bill goes with it', async () => {
+    const sent = [];
+    const routes = { 'rpc/agent_pay': (u, o, b) => { sent.push(b); return { paid: b.p_amount, still_owed: 2083.7, currency: 'OMR', payments: [{ payment_no: 'SPY-1' }, { payment_no: 'SPY-2' }] }; } };
+    fake(cashier, routes);
+    const u = res(); await mainOffice(req('POST', { body: { action: 'unlock', pin: '4826' } }), u);
+    const h = { 'x-office-token': u.body.token };
+    let r = res(); await mainOffice(req('POST', { body: { action: 'pay_agent', supplier_id: '7', amount: '2000', pay_account: '1021', reference: 'TRF 88213' }, headers: h }), r);
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+    assert.deepEqual(sent[0], { p_supplier_id: 7, p_amount: 2000, p_pay_branch: 'HO', p_pay_account: '1021', p_reference: 'TRF 88213', p_user_name: 'Sam', p_alloc: null });
+    assert.equal(r.body.still_owed, 2083.7);
+    r = res(); await mainOffice(req('POST', { body: { action: 'pay_agent', supplier_id: 7, amount: 300, pay_account: '1000', alloc: [{ kind: 'cost', id: '12', amount: '200' }, { kind: 'purchase', id: 3, amount: 100 }] }, headers: h }), r);
+    assert.equal(r.code, 200);
+    assert.deepEqual(sent[1].p_alloc, [{ kind: 'cost', id: 12, amount: 200 }, { kind: 'purchase', id: 3, amount: 100 }]);
+    fake(staff, routes);
+    r = res(); await mainOffice(req('POST', { body: { action: 'pay_agent', supplier_id: 7, amount: 1 }, headers: h }), r);
+    assert.equal(r.code, 403);
+    assert.equal(sent.length, 2);
+});
