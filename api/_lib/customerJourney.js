@@ -149,6 +149,14 @@ function byCountry(say, location, b) {
 }
 
 /** a carrier's text -> { say, hint, alert } in our words; HIDE when it is internal; undefined when no rule knows it */
+/** A carrier's hold, in our words for its reason ("On hold awaiting for payment of shipment related fees" ->
+ *  "On hold until import duties are paid") instead of the plain "Briefly on hold". */
+function holdSay(e) {
+    if (e?.source !== 'carrier_api' || !EXCEPTION.has(e.status_code)) return null;
+    const c = carrierSay(e.remark);
+    return c && c.alert ? c.say : null;
+}
+
 export function carrierSay(text) {
     const t = String(text || '').replace(/\s+/g, ' ');
     const r = CARRIER_SAY.find(([re]) => re.test(t));
@@ -205,20 +213,27 @@ export function customerJourney(b, events = [], towns = {}, opts = {}) {
     const keys = MILESTONES.map(m => m.key);
     const first = {};                                   // each step once: when it was first reached
     const updates = Object.fromEntries(keys.map(k => [k, []]));
-    let at = 'booked';                                  // the step the parcel is in, as the events go by
+    let atAll = 'booked';                               // the step the parcel is in, as the events go by
+    const atBox = {};                                   // ... and each box's, when boxes move separately
+    const further = (a, k) => keys.indexOf(k) > keys.indexOf(a) ? k : a;
     for (const e of asc) {
         // a carrier's update the sync kept without a code: our own words for its text (coded ones use SAY below)
         const c = e.source === 'carrier_api' && !e.status_code ? carrierSay(e.status) : undefined;
         if (c === HIDE) continue;
+        const mine = Array.isArray(e.pieces) && e.pieces.length ? e.pieces : null;
+        const at = mine ? mine.map(n => atBox[n] || atAll).reduce(further) : atAll;
         let k = OF[e.status_code];
-        if (!k && c?.hint && !c.alert) k = keys.indexOf(c.hint) > keys.indexOf(at) ? c.hint : at;
-        if (k && keys.indexOf(k) >= keys.indexOf(at)) at = k;
+        if (!k && c?.hint && !c.alert) k = further(at, c.hint);
+        if (k && keys.indexOf(k) >= keys.indexOf(at)) {
+            if (mine) for (const n of mine) atBox[n] = further(atBox[n] || atAll, k);
+            else { atAll = further(atAll, k); for (const n of Object.keys(atBox)) atBox[n] = further(atBox[n], k); }
+        }
         const step = k || (EXCEPTION.has(e.status_code) || c ? at : null);
         if (!step) continue;
         let place = placeOf(e.location, towns, step === 'booked' || step === 'origin');
         if (place && namesAgent(place, agents)) place = null;
         if (k && !first[k]) first[k] = { at: e.event_at, place };
-        let say = c?.say || SAY[e.status_code];
+        let say = c?.say || holdSay(e) || SAY[e.status_code];
         if (say && (c || e.status_code === 'CARRIER_COLLECTED')) say = byCountry(say, e.location, b);
         if (e.status_code === 'OUTBOUND_HUB') {
             const town = (String(e.remark || '').match(/^\s*To:\s*([A-Za-z][A-Za-z .'-]{1,30})\s*$/i) || [])[1];
@@ -301,7 +316,7 @@ export function splitJourney(b, events = [], pieces = [], towns = {}) {
             boxes: list.map(p => p.piece_no),
             weight: Math.round(list.reduce((s, p) => s + (+p.weight || 0), 0) * 100) / 100,
             step, stage: keys.indexOf(step) + 1,
-            title: (code === 'BOOKED' ? 'Booked' : SAY[code]) || MILESTONES[keys.indexOf(step)].title,
+            title: (code === 'BOOKED' ? 'Booked' : (last && holdSay(last)) || SAY[code]) || MILESTONES[keys.indexOf(step)].title,
             at: last?.event_at || null, place: place || null,
             ...(EXCEPTION.has(code) ? { alert: true } : {})
         };

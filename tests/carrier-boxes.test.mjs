@@ -52,3 +52,32 @@ test('sync: DHL scans are sent with our box numbers; new links saved; whole-ship
     const links = calls.filter(c => c.opts.method === 'PATCH' && c.url.includes('booking_pieces')).map(c => [c.url.match(/piece_no=eq\.(\d)/)[1], JSON.parse(c.opts.body).carrier_piece_id]);
     assert.deepEqual(links.sort(), [['1', P2], ['2', P3], ['3', P1]]);
 });
+
+test('DHL: arriving at the shipment\'s destination facility is "Arrived at Destination Hub"', async () => {
+    const ev = await CONNECTORS.dhl.fetchEvents({ call: async () => ({ shipments: [{ destination: { address: { addressLocality: 'DENVER - Colorado - USA' } }, events: [
+        { timestamp: '2026-12-18T08:08:00-07:00', description: 'Arrived at DHL Sort Facility DENVER - USA', location: { address: { addressLocality: 'DENVER - Colorado - USA' } } },
+        { timestamp: '2026-12-18T01:05:00-05:00', description: 'Arrived at DHL Sort Facility CINCINNATI HUB - USA', location: { address: { addressLocality: 'CINCINNATI HUB - Ohio - USA' } } }
+    ] }] }) }, '6422861141');
+    assert.deepEqual(ev.map(e => e.code), ['ARRIVED_DEST_HUB', null]);
+});
+
+test('journey: the fee hold sits in Last mile in our words; the other box\'s later scans stay in transit', async () => {
+    const { splitJourney } = await import('../api/_lib/customerJourney.js');
+    const b = { awb: '0620407', current_status_code: 'ON_HOLD', current_stage: 6, booked_at: '2026-12-09T13:22:00Z', dest_country: 'United States' };
+    const ev = (at, code, status, location, pieces, remark) => ({ event_at: at, status_code: code, status, location, pieces, remark: remark || 'DHL', source: 'carrier_api' });
+    const events = [
+        ev('2026-12-16T17:25:00Z', 'IN_TRANSIT', 'In Transit', 'MUSCAT - OMAN', null, 'Shipment has departed • DHL'),
+        ev('2026-12-18T15:08:00Z', 'ARRIVED_DEST_HUB', 'Arrived at Destination Hub', 'DENVER - Colorado - USA', [1, 2], 'Arrived at DHL Sort Facility DENVER - USA • DHL'),
+        ev('2026-12-18T16:23:00Z', 'ON_HOLD', 'On Hold', 'DENVER - Colorado - USA', [1, 2], 'On hold awaiting for payment of shipment related fees • DHL'),
+        ev('2026-12-19T06:07:00Z', null, 'Arrived at DHL Sort Facility CINCINNATI HUB - USA', 'CINCINNATI HUB - Ohio - USA', [3]),
+        ev('2026-12-19T13:02:00Z', 'IMPORT_CLEARED', 'Import Customs Cleared', 'CINCINNATI HUB - Ohio - USA', [3], 'Clearance processing complete • DHL')
+    ];
+    const pieces = [{ piece_no: 1, weight: 20.8, status_code: 'ON_HOLD' }, { piece_no: 2, weight: 20.8, status_code: 'ON_HOLD' }, { piece_no: 3, weight: 10.8, status_code: 'IMPORT_CLEARED' }];
+    const s = splitJourney(b, events, pieces);
+    const g = s.boxes.groups;
+    assert.deepEqual(g.map(x => [x.boxes, x.step, x.title]), [[[1, 2], 'lastmile', 'On hold until import duties are paid'], [[3], 'transit', 'Cleared customs']]);
+    const ms = Object.fromEntries(s.journey.milestones.map(m => [m.key, m]));
+    assert.deepEqual(ms.lastmile.updates.map(u => [u.title, u.boxes]), [['Arrived at the delivery hub', [1, 2]], ['On hold until import duties are paid', [1, 2]]]);
+    assert.ok(ms.transit.updates.some(u => u.boxes?.join() === '3' && /Cincinnati/i.test(u.place || '')));
+    assert.deepEqual([ms.lastmile.boxes, ms.transit.boxes], [2, 1]);
+});

@@ -516,12 +516,16 @@ export default {
             const d = await call('track', { awb });
             const s = d.shipments?.[0] || {};
             const ids = (v) => (Array.isArray(v) ? v : []).map(clean).filter(Boolean);
+            // arriving at the shipment's destination facility (DHL's "Destination: DENVER - Colorado - USA") is the last mile
+            const dest = clean(s.destination?.address?.addressLocality).toUpperCase();
+            const atDest = (ev) => dest && clean(ev.location?.address?.addressLocality).toUpperCase() === dest && /\barrived\b/i.test(clean(ev.description));
             const out = (s.events || []).map(ev => ({
                 at: toIso(ev.timestamp),
                 description: clean(ev.description || ev.status || ev.statusCode) || 'DHL update',
                 location: clean(ev.location?.address?.addressLocality) || null,
                 remark: clean(ev.remark) || null,
-                code: ev.statusCode === 'delivered' ? 'DELIVERED' : ev.statusCode === 'failure' ? 'DELIVERY_FAILED' : carrierTextToStatus(ev.description || ev.status),
+                code: ev.statusCode === 'delivered' ? 'DELIVERED' : ev.statusCode === 'failure' ? 'DELIVERY_FAILED'
+                    : atDest(ev) ? 'ARRIVED_DEST_HUB' : carrierTextToStatus(ev.description || ev.status),
                 carrierPieces: ids(ev.pieceIds)          // the DHL pieces this scan is for (none = the whole shipment)
             }));
             // every piece of the shipment, in DHL's order (the sync matches them to our boxes)
