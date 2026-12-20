@@ -51,7 +51,7 @@ function Consent({ p }: { p: URLSearchParams }) {
         <h1 className="text-lg font-extrabold leading-snug"><span className="text-[#E86D58]">{client.client_name}</span> wants to read your ERP data</h1>
         <p className="text-sm text-gray-500 mt-2">Signed in as <b className="text-gray-900">{session.name() || 'you'}</b>. It will see only what you can see in the ERP{['super_admin', 'head_office'].includes(session.role()) ? ' (all branches)' : ' (your branch)'}.</p>
         <ul className="mt-5 space-y-2 text-sm">
-            {[['eye', 'Read shipments, tracking, customers, money, loads and summaries'], ['lock', 'Changes only shipment status, delivery agents and new consolidations, after you agree; nothing else'], ['clipboard', 'Every question it asks is in the Activity log'], ['x', 'Disconnect any time: Profile → AI connector']].map(([i, t]) =>
+            {[['eye', 'Read shipments, tracking, customers, money, loads and summaries'], ['lock', 'Changes only shipment status, delivery agents, new consolidations and packing lists, after you agree; nothing else'], ['clipboard', 'Every question it asks is in the Activity log'], ['x', 'Disconnect any time: Profile → AI connector']].map(([i, t]) =>
                 <li key={t} className="flex items-start gap-3"><span className="w-8 h-8 rounded-xl bg-[#F8F8FA] flex items-center justify-center flex-shrink-0"><Icon name={i as any} cls="w-4 h-4 text-gray-600" /></span><span className="pt-1.5">{t}</span></li>)}
         </ul>
         <p className="text-[11px] text-gray-400 mt-5">What it reads is sent to that AI company and handled under their terms.</p>
@@ -70,7 +70,7 @@ function MyApps() {
     const url = d?.url || `${location.origin}/api/mcp`;
     const copy = async () => { try { await navigator.clipboard.writeText(url); toast(true, 'Copied.'); } catch { toast(false, 'Select the address and copy it.'); } };
     return <Card>
-        <p className="text-sm text-gray-600">Ask <b>ChatGPT</b>, <b>Gemini</b> or <b>Claude</b> about your ERP — shipments, customers, money, loads — in their own chat. It sees what you can see, and can update shipment status and delivery agents, and create consolidations, when you agree.</p>
+        <p className="text-sm text-gray-600">Ask <b>ChatGPT</b>, <b>Gemini</b> or <b>Claude</b> about your ERP — shipments, customers, money, loads — in their own chat. It sees what you can see, and can update shipment status, delivery agents and packing lists, and create consolidations, when you agree.</p>
         <label className="ui-label mt-5 block" htmlFor="mcpUrl">Connector address</label>
         <div className="flex gap-2"><input id="mcpUrl" readOnly className="field font-mono text-xs" value={url} onFocus={e => e.target.select()} /><button type="button" className="btn btn-dark" onClick={copy}><Icon name="copy" />Copy</button></div>
         <div className="mt-5 space-y-3 text-xs text-gray-600">

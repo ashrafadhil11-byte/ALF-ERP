@@ -264,13 +264,16 @@ export function customerJourney(b, events = [], towns = {}, opts = {}) {
     const fallback = { booked: from, origin: from, lastmile: to, delivered: to };
     const notice = NOTICE[b?.current_status_code] || null;
     const current = MILESTONES[reached];
+    // a step the parcel (or some of its boxes) is still in shows its latest scan; a step it has passed, when it got there
+    const latest = (k) => [...updates[k]].reverse().find(u => u.place) || null;
+    const head = (m, i) => (i === reached || (i > reached && ahead.has(m.key))) && latest(m.key) || first[m.key] || null;
     const milestones = MILESTONES.map((m, i) => ({
         key: m.key, title: m.title,
         note: i === reached && NOW[b?.current_status_code] ? NOW[b.current_status_code] : m.note,
         done: i <= reached, current: i === reached,
         ...(i > reached && ahead.has(m.key) ? { ahead: true } : {}),
-        at: i <= reached || ahead.has(m.key) ? first[m.key]?.at || null : null,
-        place: i <= reached || ahead.has(m.key) ? first[m.key]?.place || fallback[m.key] || null : null,
+        at: i <= reached || ahead.has(m.key) ? head(m, i)?.at || null : null,
+        place: i <= reached || ahead.has(m.key) ? head(m, i)?.place || fallback[m.key] || null : null,
         updates: i <= reached || ahead.has(m.key) ? updates[m.key] : []
     }));
     return { stage: reached + 1, current, headline: notice ? notice.text : milestones[reached].note, milestones, notice };

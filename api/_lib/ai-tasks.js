@@ -105,6 +105,24 @@ async function findPickup(no, session) {
     return p;
 }
 
+/**
+ * When an update happened, if not now: "2026-12-18 14:30" (Oman time when no zone is given), "2026-12-18T14:30:00+05:30",
+ * "2026-12-18" (that day, 12:00 Oman time). Not in the future (5 minutes' grace). → ISO string, or null for now.
+ */
+export function eventTime(v) {
+    const t = String(v ?? '').trim();
+    if (!t) return null;
+    let m = t.match(/^(\d{4}-\d{2}-\d{2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i);
+    if (!m) throw new TaskError(`"${str(t, 40)}" is not a date and time. Use YYYY-MM-DD HH:MM (Oman time), e.g. 2026-12-18 14:30.`);
+    const [, day, hh = '12', mm = '00', ss = '00', zone] = m;
+    const z = !zone ? '+04:00' : /^z$/i.test(zone) ? 'Z' : zone.length === 5 ? `${zone.slice(0, 3)}:${zone.slice(3)}` : zone;
+    const ms = Date.parse(`${day}T${hh.padStart(2, '0')}:${mm}:${ss}${z}`);
+    if (!Number.isFinite(ms) || +hh > 23) throw new TaskError(`"${str(t, 40)}" is not a real date and time.`);
+    if (ms > Date.now() + 5 * 60e3) throw new TaskError('The update time cannot be in the future.');
+    return new Date(ms).toISOString();
+}
+const omanTime = (iso) => new Date(iso).toLocaleString('en-GB', { timeZone: 'Asia/Muscat', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) + ' (Oman time)';
+
 /** checks a job and describes it; returns { kind, title, lines, payload } — does NOT change anything */
 export async function propose(kind, a = {}, session) {
     const isAdmin = ADMIN_ROLES.includes(session.role);
@@ -134,13 +152,16 @@ export async function propose(kind, a = {}, session) {
             const payload = { awbs, code: st.code };
             if (Object.keys(bx.pieces).length) payload.pieces = bx.pieces;
             for (const f of ['location', 'remark', 'driver', 'to_branch', 'mawb']) if (str(a[f])) payload[f] = str(a[f], 200);
+            const when = eventTime(a.event_at);
+            if (when) payload.event_at = when;
             return {
                 kind, payload,
                 title: `Change ${awbs.length} shipment${awbs.length > 1 ? 's' : ''} to "${st.label}"${payload.pieces ? ' (some boxes only)' : ''}`,
                 lines: [
                     ...found.slice(0, 8).map(f => `${f.awb}${bx.label(f.awb)} — ${f.consignee || ''}${f.dest_country ? `, ${f.dest_country}` : ''} (now: ${f.current_status || '—'})`),
                     ...(found.length > 8 ? [`…and ${found.length - 8} more`] : []),
-                    ...['location', 'remark', 'driver', 'to_branch', 'mawb'].filter(f => payload[f]).map(f => `${f.replace('_', ' ')}: ${payload[f]}`)
+                    ...['location', 'remark', 'driver', 'to_branch', 'mawb'].filter(f => payload[f]).map(f => `${f.replace('_', ' ')}: ${payload[f]}`),
+                    ...(when ? [`time: ${omanTime(when)}`] : [])
                 ]
             };
         }
@@ -173,11 +194,14 @@ export async function propose(kind, a = {}, session) {
             const payload = { awbs, code, [delivery ? 'delivery_agent' : 'fwd_agent']: agent, dockets };
             if (Object.keys(bx.pieces).length) payload.pieces = bx.pieces;
             if (str(a.remark)) payload.remark = str(a.remark, 200);
+            const when = eventTime(a.event_at);
+            if (when) payload.event_at = when;
             return {
                 kind: 'status', payload,
                 title: `${st.label}: ${agent} for ${awbs.length} shipment${awbs.length > 1 ? 's' : ''}${payload.pieces ? ' (some boxes only)' : ''}`,
                 lines: [...awbs.slice(0, 12).map(w => { const f = found.find(x => x.awb === w) || {}; return `${w}${bx.label(w)} → ${dockets[w]}${f.consignee ? ` · ${f.consignee}` : ''}${f.dest_country ? `, ${f.dest_country}` : ''}`; }),
-                    ...(awbs.length > 12 ? [`…and ${awbs.length - 12} more`] : [])]
+                    ...(awbs.length > 12 ? [`…and ${awbs.length - 12} more`] : []),
+                    ...(when ? [`time: ${omanTime(when)}`] : [])]
             };
         }
         case 'consolidation_create': {

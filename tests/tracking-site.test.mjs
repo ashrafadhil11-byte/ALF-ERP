@@ -53,8 +53,9 @@ test('customer journey: five steps, each once, internal steps hidden', () => {
     assert.equal(j.stage, 3);
     assert.deepEqual(j.milestones.map(m => m.done), [true, true, true, false, false]);
     assert.equal(j.milestones[0].place, 'Salalah');                             // branch code -> town
-    assert.equal(j.milestones[2].place, 'Muscat');                              // first time in transit, title case
-    assert.equal(j.milestones[2].at, '2026-11-23T22:00:00Z');
+    assert.equal(j.milestones[2].place, 'Dubai');                               // the step it is in: its latest scan, title case
+    assert.equal(j.milestones[2].at, '2026-11-24T04:00:00Z');
+    assert.equal(j.milestones[1].place, 'Salalah');                             // a step it has passed: when it got there
     assert.equal(j.milestones[3].at, null);
     const text = JSON.stringify(j);
     assert.ok(!/ALFSLL|SORTING|CONSOLIDATED|Global/.test(text));
