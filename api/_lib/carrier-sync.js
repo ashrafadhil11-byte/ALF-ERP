@@ -1,8 +1,9 @@
 // File: api/_lib/carrier-sync.js — pulls tracking from carriers and updates shipments.
 // Which shipments: not archived, not closed, with a forwarding docket ("Assigned Forwarding Agent") or a delivery docket
 // ("Assigned Delivery Agent"). The delivery agent's docket wins once set (the last-mile leg, e.g. Delhivery in India).
+// A carrier that tracks each piece (DHL): its scans are matched to our boxes, so boxes that travel separately each show their own progress.
 // Which carrier: carrierForAgent(agent) in connectors.js.
-import CONNECTORS, { carrierForAgent, tidyCarrierEvents } from './integrations/connectors.js';
+import CONNECTORS, { carrierForAgent, tidyCarrierEvents, matchCarrierPieces } from './integrations/connectors.js';
 import { callApi } from './integrations/http.js';
 import { serviceHeaders } from './auth.js';
 import { customerUpdates } from './customerEmail.js';
@@ -18,6 +19,20 @@ const CONCURRENCY = 4;
  * @param opts.branch only this branch (non-admin "Sync now")
  * @param opts.limit  max shipments per run (oldest-synced first)
  */
+/** A carrier that tracks each piece (DHL): which of our boxes each piece is. Saves new links. → { pieceId: boxNo } | null */
+async function carrierBoxes(rest, bookingId, ids) {
+    if (!Array.isArray(ids) || ids.length < 2) return null;
+    const r = await fetch(`${rest}/booking_pieces?booking_id=eq.${bookingId}&select=piece_no,carrier_piece_id&order=piece_no.asc`, { headers: serviceHeaders() });
+    const m = matchCarrierPieces(ids, r.ok ? await r.json() : []);
+    if (!m) return null;
+    await Promise.all(m.assign.map(a => fetch(`${rest}/booking_pieces?booking_id=eq.${bookingId}&piece_no=eq.${a.piece_no}`, {
+        method: 'PATCH',
+        headers: { ...serviceHeaders(), Prefer: 'return=minimal' },
+        body: JSON.stringify({ carrier_piece_id: a.carrier_piece_id })
+    })));
+    return m.map;
+}
+
 export async function runCarrierSync({ awb, branch, limit = 40 } = {}) {
     const rest = `${process.env.SUPABASE_URL}/rest/v1`;
     const filters = ['archived=is.false', 'or=(fwd_docket.not.is.null,delivery_docket.not.is.null)', `current_status_code=not.in.(${CLOSED.join(',')})`];
@@ -58,7 +73,13 @@ export async function runCarrierSync({ awb, branch, limit = 40 } = {}) {
             const call = (endpoint, params) => callApi(carrier, endpoint, params, row);
             // the carrier's first updates in our words: "Record Created with ...", "Collected by ..." (forwarding leg only)
             const name = String(conn.label || carrier).replace(/\s*\(.*$/, '').replace(/\s+B2B$/i, '');
-            const events = tidyCarrierEvents(await conn.fetchEvents({ call }, String(docket).trim()), name, !lastMile);
+            const raw = await conn.fetchEvents({ call }, String(docket).trim());
+            const boxOf = await carrierBoxes(rest, b.id, raw?.pieceIds);
+            const events = tidyCarrierEvents(raw, name, !lastMile).map(({ carrierPieces, ...e }) => {
+                // the carrier's pieces → our box numbers (no pieces, or pieces we can't match = the whole shipment)
+                const nos = boxOf && carrierPieces?.length ? carrierPieces.map(id => boxOf[id]).filter(Boolean) : [];
+                return nos.length ? { ...e, pieces: nos } : e;
+            });
             const r = await fetch(`${rest}/rpc/apply_carrier_events`, {
                 method: 'POST',
                 headers: serviceHeaders(),

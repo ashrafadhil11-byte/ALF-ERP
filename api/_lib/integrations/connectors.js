@@ -101,6 +101,31 @@ export function tidyCarrierEvents(events, carrierName, forwardLeg = true) {
         });
 }
 
+/**
+ * The carrier's pieces → our boxes. A box keeps the piece it was given before; new pieces go to the free boxes in
+ * box order. Only when the carrier has exactly as many pieces as we have boxes (otherwise its updates stay whole-shipment).
+ * @param ids   the carrier's piece IDs, in its order
+ * @param boxes [{ piece_no, carrier_piece_id }]
+ * @returns { map: { pieceId: boxNo }, assign: [{ piece_no, carrier_piece_id }] (new links to save) } or null
+ */
+export function matchCarrierPieces(ids, boxes) {
+    const list = [...new Set((ids || []).map(clean).filter(Boolean))];
+    const bx = [...(boxes || [])].sort((a, b) => a.piece_no - b.piece_no);
+    if (list.length < 2 || list.length !== bx.length) return null;
+    const map = {};
+    for (const b of bx) if (b.carrier_piece_id && list.includes(b.carrier_piece_id)) map[b.carrier_piece_id] = b.piece_no;
+    const free = bx.filter(b => !Object.values(map).includes(b.piece_no));
+    const assign = [];
+    for (const id of list) {
+        if (map[id]) continue;
+        const b = free.shift();
+        if (!b) return null;
+        map[id] = b.piece_no;
+        assign.push({ piece_no: b.piece_no, carrier_piece_id: id });
+    }
+    return { map, assign };
+}
+
 export function carrierTextToStatus(text) {
     const t = String(text || '');
     if (/not received yet from shipper/i.test(t)) return null;
@@ -489,13 +514,19 @@ export default {
         },
         async fetchEvents({ call }, awb) {
             const d = await call('track', { awb });
-            return (d.shipments?.[0]?.events || []).map(ev => ({
+            const s = d.shipments?.[0] || {};
+            const ids = (v) => (Array.isArray(v) ? v : []).map(clean).filter(Boolean);
+            const out = (s.events || []).map(ev => ({
                 at: toIso(ev.timestamp),
                 description: clean(ev.description || ev.status || ev.statusCode) || 'DHL update',
                 location: clean(ev.location?.address?.addressLocality) || null,
                 remark: clean(ev.remark) || null,
-                code: ev.statusCode === 'delivered' ? 'DELIVERED' : ev.statusCode === 'failure' ? 'DELIVERY_FAILED' : carrierTextToStatus(ev.description || ev.status)
+                code: ev.statusCode === 'delivered' ? 'DELIVERED' : ev.statusCode === 'failure' ? 'DELIVERY_FAILED' : carrierTextToStatus(ev.description || ev.status),
+                carrierPieces: ids(ev.pieceIds)          // the DHL pieces this scan is for (none = the whole shipment)
             }));
+            // every piece of the shipment, in DHL's order (the sync matches them to our boxes)
+            out.pieceIds = [...new Set([...ids(s.details?.pieceIds), ...out.flatMap(e => e.carrierPieces)])];
+            return out;
         },
         testInput: 'AWB',
         async test({ call, input }) {

@@ -233,7 +233,8 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
                                 const docket = x.delivery_agent ? x.delivery_docket : agent ? b.delivery_docket : null;
                                 return <li key={x.piece_no} className="flex items-start justify-between gap-3 py-1.5 first:pt-0 last:pb-0">
                                     <div className="min-w-0"><p className="text-[13px] font-extrabold tabular-nums">{`Box ${x.piece_no}`}<span className="text-gray-400 font-bold">{+x.weight > 0 ? ` · ${+x.weight} kg` : ''}</span></p>
-                                        {agent && <p className="text-[11px] text-gray-500 font-semibold">{`${agent}${docket ? ` / ${docket}` : ''}`}</p>}</div>
+                                        {agent && <p className="text-[11px] text-gray-500 font-semibold">{`${agent}${docket ? ` / ${docket}` : ''}`}</p>}
+                                        {x.carrier_piece_id && <p className="text-[11px] text-gray-400 font-semibold tabular-nums break-all">{`${b.carrier ? String(b.carrier).toUpperCase() : 'Carrier'} piece ${x.carrier_piece_id}`}</p>}</div>
                                     <span className={`pill-tag ${x.status_code === 'DELIVERED' ? 'pill-green' : 'pill-gray'} flex-shrink-0`}>{x.status || x.status_code || '—'}</span>
                                 </li>;
                             })}</ul>
