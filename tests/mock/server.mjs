@@ -567,6 +567,8 @@ http.createServer((req, res) => {
   // online signature (kept while the server runs): waiting once sent; GET /__sign?awb=… signs it as the shipper would
   const esignOf = (a) => (globalThis.__esign || {})[a] || { state: 'none' };
   if (u.pathname === '/__sign') { const a = u.searchParams.get('awb'); (globalThis.__esign ||= {})[a] = { ...esignOf(a), state: 'signed', signed_at: new Date().toISOString(), signer_name: 'Abdul Rahman', print_line: 'Accepted online' }; return send({ ok: true }); }
+  if (u.pathname === '/api/bookings' && u.searchParams.get('cartons')) return send({ invoice: { id: 7, invoice_no: 'INV-ALFSLL-000381', branch_code: 'ALFSLL', currency: 'OMR',
+    lines: globalThis.__cartons || [{ kind: 'freight', description: 'Freight', qty: 1, rate: 58.4, amount: 58.4 }] }, materials: [{ product_id: 5, name: 'CARTOON JUMBO - 55x55x70', price: 2.2, qty: 13 }, { product_id: 2, name: 'CARTOON SMALL - 45x45x45', price: 1.2, qty: -8 }] });
   if (u.pathname === '/api/bookings' && u.searchParams.get('esign')) return send({ esign: esignOf(u.searchParams.get('esign')) });
   if (u.pathname === '/api/bookings' && u.searchParams.get('print')) return send({ booking: { awb: u.searchParams.get('print'), booked_at: new Date().toISOString(), cargo_type_code: '1', shipper: 'Abdul Rahman', shipper_phone: '+968 9000 0000', consignee: 'Fathima S.', consignee_phone: '+91 90000 00000',
     dest_city: 'Kochi', dest_country: 'India', dest_country_code: 'IN', origin_city: 'Salalah', origin_country: 'Oman', pieces: 2, weight: 22, chargeable_weight: 22, boxes: [{ weight: 12, l: 40, w: 30, h: 30 }, { weight: 10, l: 40, w: 30, h: 20 }], receiver_parts: { house: 'Rose Villa', street: 'MG Road', pin: '682001' } },
@@ -591,6 +593,7 @@ http.createServer((req, res) => {
         receiver_state: 'Bihar', receiver_country: 'India', receiver_landmark: '', receiver_whatsapp: '7644938605' }],
       order_box: [{ o_box_weight: '49.00', o_box_packed_items: 'Cloths, Blanket set', box_num: 1 }, { o_box_weight: '37.90', o_box_packed_items: null, box_num: 2 }], order_item: [{ items: 'CLOTHS, UTENSILLS,', unit: 'KG' }], total_box: 2, total_weight: '86.90', grand_amount: '35.90' },
       j.order_no, { branch_code: 'ALFSLL', location: 'Salalah' }) })); return; }
+    if (j.action==='cartons') { const m = j.cartons.map(c => ({ kind: 'material', ...c, amount: c.qty * c.rate })), s = m.reduce((t, c) => t + c.amount, 0); globalThis.__cartons = [{ kind: 'freight', qty: 1, rate: 58.4 - s, amount: 58.4 - s }, ...m]; return send({ success: true, cartons: s }); }
     if (j.action==='esign_send') { const e = (globalThis.__esign ||= {})[j.awb] = { state: 'waiting', sent_at: new Date().toISOString(), sent_by: 'Test User' }; return send({ phone: '+96890000000', message: 'Sign here', link: 'https://example.test/s/x', esign: e }); }
     if (j.action==='create') return send({ result:'imported', awb: j.auto_ref ? '311000001' : j.awb, got: j });
     if (j.action==='create_many') return send({ results: j.rows.map(r=>({awb:r.awb,result:'imported'})) });

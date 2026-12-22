@@ -13,6 +13,8 @@
 //                                                                                  goes to my bell / phone (or stop)
 //   POST   { action:'esign_send', awb }                                         shipper not in the office: a private link to sign
 //                                                                                  the Declaration online (message for WhatsApp, staff tap Send)
+//   GET    ?cartons=XXX                   cartons sold inside an Al-Farha Online total: the invoice lines and what the branch sells
+//   POST   { action:'cartons', awb, cartons:[{ product_id, qty, rate }] }        set them (the total does not change; [] removes them)
 //   GET    ?print=XXX                     to print it again: booking, invoice with its lines, branch
 //   GET    ?esign=XXX                     the booking's online-signing state (_lib/esign.js)
 //   PATCH  { awb, fields }                edit details (logged on the timeline)
@@ -26,6 +28,7 @@ import { customerUpdates } from '../_lib/customerEmail.js';
 import { customerView } from '../_lib/customerView.js';
 import { validEmail } from '../_lib/customerEmail.js';
 import { esignSend, esignStatus } from '../_lib/esign.js';
+import { branchMaterials, cartonLines, cleanCartons } from '../_lib/cartons.js';
 
 // not "active" any more (same list as dashboard_summary's "closed")
 const ACTIVE_CLOSED = ['DELIVERED', 'REVIEW_REQUESTED', 'REVIEWED', 'CANCELLED', 'RETURNED_TO_SHIPPER'];
@@ -76,6 +79,15 @@ export default async function handler(req, res) {
         // the branch holding it, and the branch that booked it (after it goes outbound), both see and update it
         if (!b || (!isAdmin && b.branch_code !== session.branch && b.booked_branch !== session.branch)) throw new UserError(`Shipment ${a} not found.`, 404);
         return b;
+    };
+    const getRows = async (path) => { const r = await fetch(`${rest}/${path}`, { headers: serviceHeaders() }); if (!r.ok) throw new UserError('Could not load that. Try again.', 500); return r.json(); };
+    // cartons inside an Al-Farha Online total: only that order's own invoice, and only the branch that billed it (its stock moves)
+    const cartonInvoice = async (awb) => {
+        const booking = await findBooking(awb);
+        if (booking.source !== 'alfarhaonline') throw new UserError('Only Al-Farha Online orders have cartons inside the total.');
+        const invoice = (await getRows(`invoices?awb=eq.${enc(booking.awb)}&status=neq.void&select=id,invoice_no,branch_code,currency,lines&order=issued_at.desc&limit=1`))[0] || null;
+        if (invoice && !isAdmin && invoice.branch_code !== session.branch) throw new UserError('Only the branch that billed this order can change its cartons.', 403);
+        return { booking, invoice };
     };
     const loadBranch = async (requested) => {
         const code = isAdmin ? requested : session.branch;
@@ -160,6 +172,10 @@ export default async function handler(req, res) {
             if (q.esign) {
                 const booking = await findBooking(q.esign);
                 return res.status(200).json({ awb: booking.awb, esign: await esignStatus(booking) });
+            }
+            if (q.cartons) {
+                const { invoice } = await cartonInvoice(q.cartons);
+                return res.status(200).json({ invoice, materials: invoice ? await branchMaterials(getRows, invoice.branch_code) : [] });
             }
             if (q.print) {
                 // to print a saved booking again: the booking, its invoice with the charge lines, the branch that booked it
@@ -249,6 +265,18 @@ export default async function handler(req, res) {
             } catch (e) { throw new UserError(e.message, e.status || 400); }
         }
 
+        // ---------------- CARTONS inside an Al-Farha Online total ----------------
+        if (req.method === 'POST' && body.action === 'cartons') {
+            let cartons;
+            try { cartons = cleanCartons(body.cartons); } catch (e) { throw new UserError(e.message); }
+            const { invoice } = await cartonInvoice(body.awb);
+            if (!invoice) throw new UserError('This order has no invoice yet. Record its payment first.');
+            const r = await fetch(`${rest}/rpc/invoice_set_cartons`, { method: 'POST', headers: serviceHeaders(), body: JSON.stringify({ p_invoice_id: invoice.id, p_lines: cartons, p_user_name: userName }) });
+            const out = await r.json().catch(() => ({}));
+            if (!r.ok) throw new UserError(out.message || 'Could not save the cartons.');
+            return res.status(200).json({ success: true, ...out });
+        }
+
         // ---------------- SIGN ONLINE (shipper not in the office) ----------------
         if (req.method === 'POST' && body.action === 'esign_send') {
             const booking = await findBooking(body.awb);
@@ -294,6 +322,22 @@ export default async function handler(req, res) {
             }
             // …and its items (order_item) as the contents, when staff left them empty
             if (fromApi && !fields.contents && body.raw && typeof body.raw === 'object') fields.contents = alfarhaItems(body.raw) || undefined;
+
+            // cartons sold with the order, picked by staff: checked before anything is saved
+            let orderLines = null;
+            if (fromApi) {
+                try {
+                    const cartons = cleanCartons(body.cartons);
+                    if (cartons.length) {
+                        const names = Object.fromEntries((await branchMaterials(getRows, branch.branch_code)).map(m => [m.product_id, m.name]));
+                        const kg = fields.chargeable_weight || fields.weight;
+                        const split = cartonLines({ amount: fields.amount, cartons, extra: body.cartons_extra === true, names,
+                            freight: `Freight ${cleanOrderNo(body.awb)}${fields.dest_country ? ' to ' + fields.dest_country : ''}${kg ? ` · ${kg} kg` : ''}` });
+                        orderLines = split.lines;
+                        fields.amount = split.total;
+                    }
+                } catch (e) { throw new UserError(e.message, e.status || 400); }
+            }
 
             // the boxes and their packed items as edited on the review form ([{ box_num, weight, packed }]), else the order's own
             const orderBoxes = fromApi && Array.isArray(body.box_items) && body.box_items.length
@@ -349,7 +393,7 @@ export default async function handler(req, res) {
             if (payStatus === 'full' && !fromApi && ['card', 'bank_transfer', 'bank'].includes(method)) {
                 try { payAccount = pickPayAccount(await receiveAccounts(branch.branch_code), method, body.pay_account, false); } catch { payAccount = null; }
             }
-            const acc = await autoInvoice({ awb: out.awb || awb, branch, userName, lines: fromApi ? undefined : body.charge_lines,
+            const acc = await autoInvoice({ awb: out.awb || awb, branch, userName, lines: fromApi ? orderLines || undefined : body.charge_lines,
                 fields: { ...fields, pay_account: payAccount, card_fee_pct: fromApi ? null : body.card_fee_pct, payment_method: payStatus === 'full' ? method : (['credit', 'pay_on_delivery'].includes(method) ? method : 'credit') } });
             let payment_error = null;
             if (acc.invoice && payStatus === 'partial') {

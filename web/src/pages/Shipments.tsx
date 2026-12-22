@@ -18,6 +18,7 @@ import type { ComboboxHandle } from '../components/fields/Combobox';
 import { ScanInput } from '../components/fields/Scan';
 import { ShipmentDrawer, type DrawerActions } from '../components/ShipmentDrawer';
 import { openPacking } from '../components/PackingList';
+import { CartonRows, CartonSplit, cartonsBody, cartonsTotal, type CartonRow, type Material } from '../components/Cartons';
 import { openPayment } from '../components/PaymentDialog';
 import { api } from '../lib/api';
 import { useLive } from '../lib/live';
@@ -148,9 +149,20 @@ export function Shipments() {
     const [ox, setOx] = useState<OrderExtra | null>(null);
     const shipperWa = useRef<PhoneHandle>(null), receiverWa = useRef<PhoneHandle>(null);
     const setX = (k: keyof Omit<OrderExtra, 'boxes'>) => (e: React.ChangeEvent<HTMLInputElement>) => setOx(v => v && { ...v, [k]: e.target.value });
+    // cartons sold with the order: Al-Farha Online sends one total, so staff pick them here (usually already in the total)
+    const [cartons, setCartons] = useState<CartonRow[]>([]);
+    const [cartonsExtra, setCartonsExtra] = useState(false);
+    const [materials, setMaterials] = useState<Material[]>([]);
+    const isOrder = Boolean(ox);
+    useEffect(() => {
+        if (!fOpen || !isOrder || !fBranch) return;
+        let gone = false;
+        api<{ materials: Material[] }>(`/api/accounts?view=booking_options&branch=${encodeURIComponent(fBranch)}`).then(o => { if (!gone) setMaterials(o.materials || []); }, () => { if (!gone) setMaterials([]); });
+        return () => { gone = true; };
+    }, [fOpen, isOrder, fBranch]);
     function applyOrder(row: any) {
         const x = row ? orderExtra(row) : null;
-        setOx(x);
+        setOx(x); setCartons([]); setCartonsExtra(false);
         if (row?.shipper_whatsapp) shipperWa.current?.setValue(String(row.shipper_whatsapp)); else shipperWa.current?.reset();
         if (row?.receiver_whatsapp) receiverWa.current?.setValue(String(row.receiver_whatsapp)); else receiverWa.current?.reset();
     }
@@ -217,11 +229,14 @@ export function Shipments() {
             } catch (err) { toast(false, (err as Error).message); }
             return;
         }
+        const sold = ox && f.source === 'alfarhaonline' ? cartonsBody(cartons) : [];
+        if (sold.some(c => !(c.qty >= 1) || !(c.rate > 0))) return toast(false, 'Enter the quantity and price of each carton.');
+        if (sold.length && !cartonsExtra && cartonsTotal(cartons) >= (+plain.amount || 0)) return toast(false, 'The cartons must be less than the invoice total.');
         // Ask before adding — last chance to go back and edit.
         const summary = <span className="block bg-[#F8F8FA] rounded-2xl p-4 mt-1 text-xs text-gray-700 leading-6">
             <b>{awb}</b>{` • ${fields.package_type} • ${fields.weight || '—'} kg • ${fields.pieces || 1} pcs`}<br />
             {`${fields.shipper} → `}<b>{fields.consignee}</b><br />
-            {`${[fields.dest_city, fields.dest_country].filter(Boolean).join(', ') || 'No destination'} • ${fields.intake_mode === 'pickup' ? 'Pickup' : 'Drop-off'} • Branch ${branch || '—'}`}</span>;
+            {`${[fields.dest_city, fields.dest_country].filter(Boolean).join(', ') || 'No destination'} • ${fields.intake_mode === 'pickup' ? 'Pickup' : 'Drop-off'} • Branch ${branch || '—'}`}{sold.length > 0 && <><br />{`${sold.reduce((t, c) => t + c.qty, 0)} ${sold.reduce((t, c) => t + c.qty, 0) === 1 ? 'carton' : 'cartons'} · ${cartonsTotal(cartons).toFixed(3)} ${cartonsExtra ? 'added to the total' : 'in the total'}`}</>}</span>;
         if (!await confirm({ title: 'Add this shipment?', message: <>{'Please check the details. Choose '}<b>Cancel</b>{' to go back and edit.'}{summary}</>, confirmText: 'Add shipment' })) return;
         try {
             const more: Record<string, unknown> = {};
@@ -236,8 +251,9 @@ export function Shipments() {
                 if (boxes.length) (fields as Record<string, unknown>).boxes = boxes.map(b => ({ weight: b.weight }));
                 Object.assign(more, { receiver_parts: parts, box_items: boxes.map(b => ({ weight: parseFloat(b.weight) || null, packed: b.packed.trim() })) });
             }
+            if (sold.length) Object.assign(more, { cartons: sold, cartons_extra: cartonsExtra });
             const out = await api('/api/bookings', { method: 'POST', body: { action: 'create', awb, fields, branch, source: f.source, external_ref: f.external_ref, raw: f.raw, ...more } });
-            toast(true, `Shipment ${out.awb} added.`); beep(true);
+            toast(!out.invoice_error, out.invoice_error ? `Shipment ${out.awb} added, but the invoice was not created: ${out.invoice_error}` : `Shipment ${out.awb} added.`); beep(true);
             setFOpen(false); loadList();
             // welcome the customer on WhatsApp (asked, never automatic) — Al-Farha Online orders and counter entries alike
             const phone = customerPhone(fields.shipper_phone);
@@ -549,6 +565,18 @@ export function Shipments() {
                     <div><label className="ui-label" htmlFor="f_declared_value">Declared value</label><input id="f_declared_value" className="field" type="number" step="0.01" min="0" value={plain.declared_value} onChange={setP('declared_value')} /></div>
                     <div><label className="ui-label" htmlFor="f_amount">{ox ? 'Invoice total' : 'Charge / amount'}</label><input id="f_amount" className="field" type="number" step="0.01" min="0" value={plain.amount} onChange={setP('amount')} /></div>
                 </fieldset>
+
+                {ox && <fieldset id="orderCartons" className="space-y-3">
+                    <legend className="text-[10px] font-extrabold text-gray-400 uppercase mb-2">Cartons sold (optional)</legend>
+                    <CartonRows materials={materials} rows={cartons} onChange={setCartons} />
+                    {cartons.length > 0 && <>
+                        <div className="seg w-full" role="group" aria-label="How the cartons are billed">
+                            <button type="button" aria-pressed={!cartonsExtra} className="flex-1" onClick={() => setCartonsExtra(false)}>Already in the total</button>
+                            <button type="button" aria-pressed={cartonsExtra} className="flex-1" onClick={() => setCartonsExtra(true)}>Extra, add to the bill</button>
+                        </div>
+                        <CartonSplit total={+plain.amount || 0} rows={cartons} extra={cartonsExtra} />
+                    </>}
+                </fieldset>}
             </div>
             <div className="flex justify-between items-center pt-4 border-t border-gray-100 gap-2">
                 <p id="formSource" className="text-[11px] text-gray-400">{formSource}</p>

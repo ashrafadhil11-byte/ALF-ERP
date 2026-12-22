@@ -15,6 +15,7 @@
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { pickCard, priceFor, quoteShipment, cleanLines, PAY_MAP, pickPayAccount, applyCardFee } from '../_lib/accounts.js';
 import { addDaybooks, countDenominations, keepsMaterials, mergeClosings } from '../_lib/daybook.js';
+import { branchMaterials } from '../_lib/cartons.js';
 import { awbWeights, linkExpense, resolveLinks } from '../_lib/expenseLinks.js';
 
 const enc = encodeURIComponent;
@@ -117,12 +118,11 @@ export default async function handler(req, res) {
                 const [packages, charges, materials, commodities] = await Promise.all([
                     get(`package_rates?branch_code=eq.${enc(branch)}&active=is.true&dest_country_code=in.(%22*%22,%22${enc(dest || '*')}%22)&select=id,name,price,includes,dest_country_code&order=name`),
                     get(`charge_items?branch_code=eq.${enc(branch)}&active=is.true&dest_country_code=in.(%22*%22,%22${enc(dest || '*')}%22)&select=id,name,basis,price,cargo_type_code,dest_country_code,auto_add&order=name`),
-                    get(`branch_products?branch_code=eq.${enc(branch)}&sell_price=gt.0&select=product_id,sell_price,qty,products!inner(name,unit,track_stock,active)&products.active=is.true`),
+                    branchMaterials(get, branch),
                     get('commodities?active=is.true&select=code,name&order=sort,name')
                 ]);
                 return res.status(200).json({
-                    packages, charges, commodities,
-                    materials: materials.map(m => ({ product_id: m.product_id, name: m.products.name, unit: m.products.unit, price: m.sell_price, qty: m.products.track_stock ? m.qty : null }))
+                    packages, charges, commodities, materials
                 });
             }
 

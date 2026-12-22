@@ -5,6 +5,7 @@ import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNo
 import { useQuery } from '@tanstack/react-query';
 import { Icon } from './Icon';
 import { PageLink } from './PageLink';
+import { openCartons } from './Cartons';
 import { openPrintMenu } from './PrintBooking';
 import { SignOnline } from './SignOnline';
 import { api } from '../lib/api';
@@ -261,6 +262,10 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
                                 {money?.invoice && <p className="text-[11px] text-gray-400 mt-1">{`${money.invoice.invoice_no} · ${money.invoice.currency} ${money.invoice.total.toFixed(3)} · paid ${money.invoice.paid.toFixed(3)}`}</p>}</div>
                             {money?.status !== 'paid' && <button type="button" className="btn btn-light btn-sm flex-shrink-0" onClick={() => openPayment(b.awb)}><Icon name="cash" cls="w-3.5 h-3.5" />Record payment</button>}
                         </div>
+                        {b.source === 'alfarhaonline' && money?.invoice && <div className="sx-tile ui-lift mt-2.5 flex items-center justify-between gap-3" data-carton-tile>
+                            <div className="min-w-0"><p className="sx-k">Cartons sold</p><p className="text-[11px] text-gray-500 mt-1">Cartons inside the Al-Farha Online total</p></div>
+                            <button type="button" className="btn btn-light btn-sm flex-shrink-0" onClick={() => openCartons(b.awb)}><Icon name="box" cls="w-3.5 h-3.5" />Cartons</button>
+                        </div>}
                         <div className="mt-2.5"><SignOnline awb={b.awb} ask /></div>
                         {(b.delivery_docket || b.delivery_agent) && <div className="sx-tile ui-lift mt-2.5 flex items-center justify-between gap-3" data-delivery-agent>
                             <div className="min-w-0"><p className="sx-k">Delivery agent</p><p className="sx-v truncate">{`${b.delivery_agent || '—'} `}<span className="text-gray-400 text-[11px]">{`· ${b.delivery_docket || '—'}`}</span></p></div>

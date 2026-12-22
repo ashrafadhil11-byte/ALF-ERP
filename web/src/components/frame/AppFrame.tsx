@@ -18,6 +18,7 @@ import { ShipmentPeek } from '../ShipmentDrawer';
 import { PackingHost } from '../PackingList';
 import { PaymentHost } from '../PaymentDialog';
 import { PrintHost } from '../PrintBooking';
+import { CartonsHost } from '../Cartons';
 import { WhatsAppChooser } from '../WhatsAppChooser';
 import { InstallCard } from '../InstallCard';
 import { OfflineBar } from './OfflineBar';
@@ -103,6 +104,7 @@ export function AppFrame({ children, mainClassName = MAIN_CLASS, onSearch, after
             <PackingHost />
             <PaymentHost />
             <PrintHost />
+            <CartonsHost />
             <BirthdayCard />
             <GuideHost current={current} />
             <WhatsAppChooser />
