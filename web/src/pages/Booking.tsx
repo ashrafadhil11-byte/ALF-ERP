@@ -16,7 +16,7 @@ import { api } from '../lib/api';
 import { confirm } from '../lib/dialogs';
 import { citiesOf, countries, countryItems, statesOf, type Item } from '../lib/geo';
 import { markClean } from '../lib/guard';
-import { printDoc } from '../lib/print';
+import { INVOICE_COPIES, labelStyle, printInvoice, printLabels, printReceipt, type InvoiceCopy, type LabelStyle } from '../lib/printDocs';
 import { session } from '../lib/session';
 import { beep, toast } from '../lib/toast';
 import './booking.css';
@@ -261,6 +261,8 @@ export function Booking() {
     const [doneOpen, setDoneOpen] = useState(false);
     const [doneSub, setDoneSub] = useState('');
     const [doneMoney, setDoneMoney] = useState<Money | null>(null);
+    const [lblStyle, setLblStyle] = useState<LabelStyle>(labelStyle);
+    const print = (open: () => Window | null) => { if (!open()) toast(false, 'Allow pop-ups to print.'); };
     const [payBank, setPayBank] = useState('');   // card / transfer: the company bank it went into
     const [payFee, setPayFee] = useState('');     // card: the bank's charge %
     const form = useRef<HTMLFormElement>(null);
@@ -329,7 +331,12 @@ export function Booking() {
                 api('/api/pickups', { method: 'POST', body: { action: 'booked', id: pickupId.current, awb: out.awb } }).catch(() => toast(false, 'Booked, but the pickup could not be marked — mark it on the Pickups page.'));
                 pickupId.current = null;
             }
-            setDone({ ...fields, awb: out.awb, booked_at: new Date().toISOString(), cargo_name: t.name, declared_value: fields.declared_value || null, amount: fields.amount || null });
+            const bookedAt = new Date().toISOString();
+            // what the Booking cum Invoice prints: the charge lines as entered, numbered by the invoice the API made
+            const invoice = { invoice_no: out.invoice?.invoice_no, issued_at: out.invoice?.issued_at || bookedAt, currency: out.invoice?.currency || cur(),
+                lines: charges.current.map(l => ({ description: l.description, qty: l.qty, rate: l.rate, amount: r3(l.qty * l.rate) })), total: out.invoice?.total ?? (amount || 0) };
+            setDone({ ...fields, awb: out.awb, booked_at: bookedAt, cargo_name: t.name, declared_value: fields.declared_value || null, amount: fields.amount || null, receiver_pin: v.pin.trim(),
+                consignee_street: [v.house, v.street, v.landmark, v.po].map(x => x.trim()).filter(Boolean).join(', '), invoice });
             markClean(form.current);   // saved — leaving the page no longer asks
             setDoneSub(`${fields.consignee} · ${fields.dest_city}, ${c!.n}` + (out.invoice ? ` · ${out.invoice.invoice_no}` : ''));
             setDoneMoney(out.money || null);
@@ -380,10 +387,21 @@ export function Booking() {
                 {doneMoney.status !== 'paid' && doneMoney.invoice && <button type="button" id="donePay" className="text-[11px] font-extrabold text-[#E86D58] hover:underline" onClick={() => done && openPayment(done.awb)}>Record payment</button>}</div>}
             {done?.awb && <div className="mt-4"><SignOnline awb={done.awb} ask /></div>}
             <div className="grid grid-cols-2 gap-2 mt-6">
-                <button type="button" className="btn btn-dark" onClick={() => done && printDoc('label', done, branch())}><Icon name="hash" />Print label</button>
-                <button type="button" className="btn btn-light" onClick={() => done && printDoc('receipt', done, branch())}><Icon name="clipboard" />Receipt</button>
+                <button type="button" className="btn btn-dark" onClick={() => done && print(() => printLabels(done, branch(), lblStyle))}><Icon name="hash" />{`Print label${+done?.pieces > 1 ? `s (${done.pieces})` : ''}`}</button>
+                <button type="button" className="btn btn-light" onClick={() => done && print(() => printReceipt(done, done.invoice, branch()))}><Icon name="clipboard" />Receipt</button>
                 <button type="button" className="btn btn-light" onClick={whatsappDone}><Icon name="message" />WhatsApp</button>
                 <PageLink id="doneView" page="shipments.html" search={done ? `?awb=${encodeURIComponent(done.awb)}` : ''} className="btn btn-light"><Icon name="eye" />View</PageLink>
+            </div>
+            <div id="doneLabelStyle" className="flex items-center justify-center gap-1.5 mt-3 text-[11px] font-bold text-gray-500">
+                <span>Label</span>
+                {(['tag', 'stub'] as LabelStyle[]).map(s => <button key={s} type="button" aria-pressed={lblStyle === s} onClick={() => setLblStyle(s)}
+                    className={`px-2.5 py-1 rounded-full border ${lblStyle === s ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200'}`}>{s === 'tag' ? 'Tag' : 'Stub'}</button>)}
+            </div>
+            <div id="doneInvoice" className="mt-4 pt-4 border-t border-gray-100 text-left">
+                <p className="sd-label mb-2">Booking cum invoice</p>
+                <div className="grid grid-cols-3 gap-2">{(Object.keys(INVOICE_COPIES) as InvoiceCopy[]).map(k =>
+                    <button key={k} type="button" className="btn btn-light !text-[11px] !px-2" onClick={() => done && print(() => printInvoice(done, done.invoice, branch(), k, session.name()))}>
+                        {k === 'pdf' ? 'Customer · PDF' : k === 'sheet' ? 'Customer · sheet' : 'Office copy'}</button>)}</div>
             </div>
             <button type="button" className="btn btn-coral w-full mt-3" onClick={() => { location.href = location.pathname; }}><Icon name="plus" />New booking</button>
         </Modal>
