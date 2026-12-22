@@ -1,5 +1,5 @@
 // File: api/_routes/accounts.js — Phase C accounts.
-// Roles:  staff            → price quote only (booking form)
+// Roles:  staff            → price quote (booking form) and the counter sale of packing materials, at the branch's set prices
 //         branch_manager   → their branch: overview, invoices, receipts, expenses, cash closing, balances, rate cards, branch P&L
 //         super_admin / head_office → all branches + chart of accounts, journal, trial balance, P&L, balance sheet
 // Reports are per currency (no conversion).
@@ -131,6 +131,17 @@ export default async function handler(req, res) {
                 const branch = String((full ? q.branch : session.branch) || '').toUpperCase();
                 if (!branch) throw new UserError('Choose the branch.');
                 return res.status(200).json({ accounts: (await rpc('receive_accounts', { p_branch: branch })) || [] });
+            }
+
+            // the POS (any role): what the branch sells at its set prices, no costs. Admins choose the branch.
+            if (view === 'counter_sale') {
+                const branches = full ? (await get('branches?select=branch_code,branch_name,branch_type&order=branch_name')).filter(x => x.branch_code !== moCode).map(x => ({ code: x.branch_code, name: x.branch_name })) : undefined;
+                const code = full ? branches.find(x => x.code === String(q.branch || '').toUpperCase())?.code : scope();
+                if (!code) return res.status(200).json({ branch: '', name: '', currency: 'OMR', products: [], branches });
+                const br = (await get(`branches?branch_code=eq.${enc(code)}&select=branch_code,branch_name,currency,address,phone_number`))[0];
+                if (!br) throw new UserError(`Branch ${code} not found.`);
+                return res.status(200).json({ branch: br.branch_code, name: br.branch_name, address: br.address, phone: br.phone_number, currency: br.currency || 'OMR', branches,
+                    products: (await branchMaterials(get, br.branch_code)).map(m => ({ id: m.product_id, name: m.name, unit: m.unit, sell_price: m.price, track_stock: m.qty != null, qty: m.qty })).sort((x, y) => x.name.localeCompare(y.name)) });
             }
 
             need(OPS);
@@ -393,7 +404,18 @@ export default async function handler(req, res) {
 
         if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
         const b = req.body || {};
-        need(OPS);
+        // counter staff may only make a counter sale: packing materials, at the price set for their branch
+        const counter = role === 'staff' && ['invoice', 'carton_sale'].includes(b.action);
+        if (!counter) need(OPS);
+        else {
+            const sold = await branchMaterials(get, writeBranch(b.branch));
+            b.lines = cleanLines((Array.isArray(b.lines) ? b.lines : []).map(l => {
+                const m = l?.kind === 'material' && sold.find(x => x.product_id === +l.product_id);
+                if (!m) throw new UserError('Choose a packing material your branch sells.');
+                return { kind: 'material', product_id: m.product_id, qty: l.qty, rate: m.price, description: m.name };
+            }));
+            if (b.action === 'invoice') { b.awb = null; b.notes = null; b.due_days = null; }
+        }
 
         switch (b.action) {
             // counter sale to an Al-Farha Online order: already paid inside its total, so no cash. With an AWB the amount goes on

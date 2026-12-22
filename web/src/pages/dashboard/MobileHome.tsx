@@ -1,8 +1,7 @@
 // Home on phones and tablets: an app screen, not the desktop widgets.
 //   Today card     date, where you work, three numbers (booked today · active · issues), find a shipment
 //   Your jobs      Book first (the Book popup: new booking, or an order from Al-Farha Online), then the tiles this person may use:
-//     Everyone            Update status · Phone scanner
-//     Office (not staff)  Counter sale
+//     Everyone            Update status · Counter sale (staff: the POS, office: inside Accounts) · Phone scanner
 //     Super admin, cashiers  Main Office cash
 //     Drivers, managers   My deliveries / Deliveries · Pickups
 //   Recent         the last shipments, tap to open
@@ -39,7 +38,7 @@ export function homeTiles({ role, isCashier, isDriver }: HomeAccess): HomeTile[]
     const office = role !== 'staff';
     const t: (HomeTile | false)[] = [
         { id: 'status', label: 'Update status', hint: 'Scan AWBs', icon: 'barcode', tone: 'dark', page: 'status-update.html' },
-        office && { id: 'sale', label: 'Counter sale', hint: 'Packing materials', icon: 'storefront', tone: 'coral', page: 'accounts.html', search: '?tab=overview&do=sale' },
+        { id: 'sale', label: 'Counter sale', hint: 'Packing materials', icon: 'storefront', tone: 'coral', ...(office ? { page: 'accounts.html' as const, search: '?tab=overview&do=sale' } : { page: 'pos.html' as const }) },
         (role === 'super_admin' || isCashier) && { id: 'mocash', label: 'Main Office cash', hint: 'Count · close the day', icon: 'cashRegister', tone: 'violet', page: 'main-office.html', search: '?tab=cash' },
         (isDriver || manager) && { id: 'driver', label: isDriver && !manager ? 'My deliveries' : 'Deliveries', hint: isDriver && !manager ? 'Your run · proof' : 'Dispatch · on the road', icon: 'moped', tone: 'green', page: 'delivery.html' },
         (isDriver || manager) && { id: 'pickup', label: 'Pickups', hint: 'Collect from customers', icon: 'truck', tone: 'amber', page: 'pickups.html' },

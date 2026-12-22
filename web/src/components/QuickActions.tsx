@@ -33,7 +33,7 @@ export function tilesFor({ role, isCashier = false }: { role: string; isCashier?
         { id: 'deliver', group: 'ship', label: 'Deliveries', hint: 'deliver and take proof', icon: 'moped', tone: 'green', page: 'delivery.html' },
         admin && { id: 'plan', group: 'ship', label: 'Plan a load', hint: 'MAWB up to a weight', icon: 'scale', tone: 'dark', page: 'consolidation.html', search: '?tab=mawb&plan=1' },
         { id: 'pay', group: 'money', label: 'Record payment', hint: 'money for a shipment', icon: 'cash', tone: 'green', ask: 'pay' },
-        office && { id: 'sale', group: 'money', label: 'Counter sale', hint: 'sell packing materials', icon: 'storefront', tone: 'coral', page: 'accounts.html', search: '?tab=overview&do=sale' },
+        { id: 'sale', group: 'money', label: 'Counter sale', hint: 'sell packing materials', icon: 'storefront', tone: 'coral', ...(office ? { page: 'accounts.html' as const, search: '?tab=overview&do=sale' } : { page: 'pos.html' as const }) },
         office && { id: 'invoice', group: 'money', label: 'New invoice', hint: 'bill a customer', icon: 'receipt', tone: 'sky', page: 'accounts.html', search: '?tab=invoices&do=invoice' },
         office && { id: 'expense', group: 'money', label: 'Add expense', hint: 'rent, fuel, salary…', icon: 'coins', tone: 'amber', page: 'accounts.html', search: '?tab=expenses&do=expense' },
         manager && { id: 'cash', group: 'money', label: "Close today's cash", hint: 'end of the day', icon: 'cashRegister', tone: 'violet', page: 'accounts.html', search: '?tab=cash' },

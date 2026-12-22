@@ -38,6 +38,7 @@ function groups(): Group[] {
             ['WhatsApp', 'crm.html', 'whatsapp', true, 'message customers']
         ] },
         { id: 'biz', label: 'Money', items: [
+            ['POS', 'pos.html', 'cash', true, 'sell packing materials'],
             ['Accounts', 'accounts.html', 'cash', role !== 'staff', 'invoices · cash · costs'],
             ['Suppliers & agents', 'suppliers.html', 'handshake', role !== 'staff', 'who we pay'],
             ['Main Office', 'main-office.html', 'wallet', isMainOffice, 'approve and pay'],

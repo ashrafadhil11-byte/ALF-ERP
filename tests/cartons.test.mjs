@@ -98,3 +98,33 @@ test('counter sale, Al-Farha order: a wrong AWB saves nothing', async () => {
     assert.equal((await sale({ lines: [] })).code, 400);
     assert.deepEqual(rpcs(calls), []);
 });
+
+// ---------- counter staff: only the counter sale ----------
+const SOLD = { ...BASE, '/rest/v1/employees?id=eq.u1': [STAFF], 'branch_products?branch_code=eq.ALFSLL': [{ product_id: 5, sell_price: 2.2, qty: 9, products: { name: 'JUMBO', unit: 'pcs', track_stock: true } }], 'rpc/invoice_create': { id: 9, invoice_no: 'INV-9', total: 4.4 } };
+const call = async (method, query, body) => {
+    const r = { code: 200, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; }, setHeader() {} };
+    await accounts({ method, query, headers: { authorization: 'Bearer t' }, body }, r); return r;
+};
+test('counter staff: a sale uses the branch price, not the one sent, and carries nothing else', async () => {
+    const calls = fake(SOLD);
+    const r = await sale({ action: 'invoice', pay_method: 'cash', awb: '311', notes: 'x', branch: 'ALFSNY', lines: [{ kind: 'material', product_id: '5', qty: '2', rate: '0.001' }] });
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+    const b = calls.find(c => c.url.includes('invoice_create')).body;
+    assert.deepEqual([b.p_branch, b.p_awb, b.p_notes], ['ALFSLL', null, null]);
+    assert.deepEqual(b.p_lines.map(l => [l.kind, l.product_id, l.qty, l.rate]), [['material', 5, 2, 2.2]]);
+    const c2 = fake(SOLD);
+    assert.equal((await sale({ lines: [{ kind: 'material', product_id: 5, qty: 1, rate: 99 }] })).code, 200);
+    assert.equal(c2.find(c => c.url.includes('carton_total_sale')).body.p_lines[0].rate, 2.2);
+});
+test('counter staff: no other lines, no other Accounts action or page', async () => {
+    const calls = fake(SOLD);
+    assert.equal((await sale({ action: 'invoice', lines: [{ kind: 'charge', description: 'x', qty: 1, rate: 5 }] })).code, 400);
+    assert.equal((await sale({ lines: [{ kind: 'material', product_id: 77, qty: 1, rate: 5 }] })).code, 400);
+    for (const action of ['carton_void', 'invoice_void', 'payment_void', 'expense', 'cash_close', 'product_save', 'stock_count', 'payment']) assert.equal((await call('POST', {}, { action, id: 1 })).code, 403, action);
+    for (const view of ['overview', 'materials', 'invoices', 'cash', 'ledger']) assert.equal((await call('GET', { view })).code, 403, view);
+    assert.deepEqual(rpcs(calls), []);
+    const form = await call('GET', { view: 'counter_sale', branch: 'ALFSNY' });
+    assert.equal(JSON.stringify(form.body).includes('cost'), false);
+    assert.deepEqual([form.body.branch, form.body.branches], ['ALFSLL', undefined]);
+    assert.deepEqual(form.body.products, [{ id: 5, name: 'JUMBO', unit: 'pcs', sell_price: 2.2, track_stock: true, qty: 9 }]);
+});

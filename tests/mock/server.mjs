@@ -470,6 +470,8 @@ http.createServer((req, res) => {
     if (v === 'purchases') return send({ suppliers:[{ id:1, name:'Gulf Packaging', active:true }], owed:[{ supplier_id:1, currency:'OMR', balance:30 }],
       purchases:[{ id:4, purchase_no:'PUR-ALFSLL-000004', purchase_date:new Date().toISOString().slice(0,10), suppliers:{name:'Gulf Packaging'}, bill_ref:'B-77', lines:[{qty:100,description:'Carton box — large'},{qty:1,description:'Bubble roll'}], currency:'OMR', total:60, paid:30, balance:30, status:'partial' }] });
   }
+  if (u.pathname === '/api/accounts' && req.method === 'GET' && u.searchParams.get('view') === 'counter_sale') return send({ branch: 'ALFSLL', name: 'Al-Farha Cargo Salalah', address: 'Al Saada St, Salalah, Dhofar', phone: '+968 2320 0000', currency: 'OMR', ...(role === 'staff' ? {} : { branches: [{ code: 'ALFSLL', name: 'Al-Farha Cargo Salalah' }, { code: 'ALFSNY', name: 'Al-Farha Cargo Sannayya' }] }), products: [
+    { id: 1, name: 'Carton box — large', unit: 'pcs', sell_price: 1.2, track_stock: true, qty: 186 }, { id: 2, name: 'Carton box — small', unit: 'pcs', sell_price: 0.6, track_stock: true, qty: 12 }] });
   if (u.pathname === '/api/accounts' && req.method === 'GET' && u.searchParams.get('view') === 'money') {
     const b = u.searchParams.get('branch') || 'ALFSNY', T = (h) => new Date(Date.now() - h * 36e5).toISOString();
     return send({ branch: b, main_office: { branch_code: 'ALFHO', branch_name: 'Al-Farha Main Office', currency: 'OMR' },
@@ -491,7 +493,7 @@ http.createServer((req, res) => {
     if (req.method === 'POST') { let b=''; req.on('data',c=>b+=c); req.on('end',()=>{ const j=JSON.parse(b||'{}');
       if (j.action==='carton_sale') { const t = j.lines.reduce((s,l)=>s+l.qty*l.rate,0); if (j.awb==='999') { res.statusCode = 400; return send({ error:'999 is not in the ERP yet. Add the order first, or leave the AWB empty.' }); } return send(j.awb ? { success:true, awb:j.awb, invoice_no:'INV-ALFSLL-000381', currency:'OMR', total:t } : { success:true, id:3, sale_no:'CTN-ALFSLL-000003', currency:'OMR', total:t }); }
       if (j.action==='carton_void') return send({ success:true });
-      if (j.action==='invoice') return send({ success:true, id:101, invoice_no:'INV-ALFSLL-000101', total:3, payment: j.pay_method==='credit'?null:{ receipt_no:'RCT-ALFSLL-000090' } });
+      if (j.action==='invoice') return send({ success:true, id:101, invoice_no:'INV-ALFSLL-000101', total:(j.lines||[]).reduce((s,l)=>s+l.qty*l.rate,0), payment: j.pay_method==='credit'?null:{ receipt_no:'RCT-ALFSLL-000090' } });
       if (j.action==='payment') return send({ success:true, receipt_no:'RCT-ALFSLL-000091', amount:+j.amount, currency:'OMR' });
       if (j.action==='expense') return send({ success:true, expense_no:'EXP-ALFSLL-000012', ...(j.links ? { linked: j.links.mawb ? { consolidation_id: 22 } : { shares: j.links.awbs.map(a => ({ awb: a })) } } : {}) });
       if (j.action==='cash_move') return send({ success:true, transfer_no:'TRF-'+(j.branch||'ALFSNY')+'-000017', status:'received' });

@@ -69,6 +69,7 @@ export const router = createBrowserRouter([{
             { path: '/messages', lazy: () => import('./pages/Messages').then(m => ({ Component: m.Messages })) },
             { path: '/reports', lazy: () => import('./pages/Reports').then(m => ({ Component: m.Reports })) },
             { path: '/accounts', lazy: () => import('./pages/Accounts').then(m => ({ Component: m.Accounts })) },
+            { path: '/pos', lazy: () => import('./pages/Pos').then(m => ({ Component: m.Pos })) },
             { path: '/connect', lazy: () => import('./pages/Connect').then(m => ({ Component: m.Connect })) },
             { path: '/suppliers', lazy: () => import('./pages/Accounts').then(m => ({ Component: m.Suppliers })) },
             { path: '/phone-scan', lazy: () => import('./pages/PhoneScan').then(m => ({ Component: m.PhoneScan })) },
