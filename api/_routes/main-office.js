@@ -283,6 +283,8 @@ export default async function handler(req, res) {
                 const amount = num(b.amount);
                 if (amount === null || String(b.amount ?? '').trim() === '') throw new UserError('Enter the real balance.');
                 const branch = String(b.branch || M).toUpperCase();
+                if (String(b.account_code) === '1030')   // the reserve fund's opening / real amount (066)
+                    return res.status(200).json({ success: true, ...(await rpc('reserve_opening', { p_branch: M, p_amount: amount, p_notes: str(b.notes), p_user_name: userName })) });
                 return res.status(200).json({ success: true, ...(await rpc('balance_set', { p_branch: branch, p_account: String(b.account_code || ''), p_amount: amount, p_notes: str(b.notes), p_user_name: userName })) });
             }
             case 'cash_reopen': {

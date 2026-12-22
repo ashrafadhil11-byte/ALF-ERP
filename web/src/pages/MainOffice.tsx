@@ -465,7 +465,8 @@ export function MainOffice() {
                 <div className="flex flex-wrap gap-2">
                     <button type="button" className="btn btn-sm bg-white !text-[#3B1F5E]" onClick={() => openDlg('reserve', r, { dir: 'in', account: '1000' })}>Move in</button>
                     <button type="button" className="btn btn-sm bg-white/15 !text-white" disabled={!(+r.balance > 0)} onClick={() => openDlg('reserve', r, { dir: 'out', account: '1000' })}>Move out</button>
-                    <button type="button" className="btn btn-sm bg-white/15 !text-white" onClick={() => statement({ branch_code: status.main_office.branch_code, account_code: '1030', name: 'Reserve fund', currency: r.currency })}>Statement</button></div></div>}
+                    <button type="button" className="btn btn-sm bg-white/15 !text-white" onClick={() => statement({ branch_code: status.main_office.branch_code, account_code: '1030', name: 'Reserve fund', currency: r.currency })}>Statement</button>
+                    {d.can_set_balance && <button type="button" className="btn btn-sm bg-white/15 !text-white" data-reserve-set onClick={() => openDlg('balance', { branch_code: status.main_office.branch_code, account_code: '1030', name: 'Reserve fund', currency: r.currency, balance: r.balance }, { amount: '', notes: '' })}>Set balance</button>}</div></div>}
             <div className="flex justify-end mb-3"><button type="button" className="btn btn-coral" onClick={() => openDlg('bank', null, { branch: status.main_office.branch_code })}><Icon name="plus" />Add bank account</button></div>
             <Table heads={[['Account'], ['Held by'], ['Bank'], ['Balance', 'right'], ['']]} empty="No accounts.">
                 {d.accounts.map((a: any) => <tr key={a.branch_code + a.account_code}><td className="p-3 pl-4 font-extrabold" data-label="Account">{a.name}<span className="block text-[10px] text-gray-400 font-mono">{a.account_code}</span></td>
@@ -615,7 +616,9 @@ export function MainOffice() {
         }
         if (k === 'balance') {
             const a = dlg.data, now = +a.balance || 0, diff = f.amount === '' || f.amount == null ? null : Math.round((+f.amount - now) * 1000) / 1000;
-            return [`Set balance · ${a.name}`, "Enter what is really in this account now (bank statement, or the cash counted). The ERP balance moves to it with one entry dated today; the difference goes to Owner's equity. It shows on the statement and today's daybook.", <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            return [`Set balance · ${a.name}`, a.account_code === '1030'
+                ? "Enter what is really held in the reserve now (for example the opening amount). The reserve moves to it with one entry dated today; the difference goes to Owner's equity, so Main Office cash and banks do not change."
+                : "Enter what is really in this account now (bank statement, or the cash counted). The ERP balance moves to it with one entry dated today; the difference goes to Owner's equity. It shows on the statement and today's daybook.", <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="sm:col-span-2 flex justify-between bg-[#F8F8FA] rounded-2xl p-3 text-xs"><span className="text-gray-500">Balance in the ERP now</span><span className="money font-extrabold">{money(now, a.currency)}</span></div>
                 {field('fBal', 'Real balance now', <input id="fBal" type="number" step="0.001" inputMode="decimal" className="field" required autoFocus value={f.amount ?? ''} onChange={set('amount')} />)}
                 {field('fBalNotes', 'Notes', <input id="fBalNotes" className="field" placeholder="e.g. bank statement 4 Dec" value={f.notes || ''} onChange={set('notes')} />)}
