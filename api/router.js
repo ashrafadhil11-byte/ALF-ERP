@@ -32,6 +32,7 @@ import postalLookup from './_routes/postal-lookup.js';
 import scanner from './_routes/scanner.js';
 import profile from './_routes/profile.js';
 import portal from './_routes/portal.js';
+import pos from './_routes/pos.js';
 import push from './_routes/push.js';
 import status from './_routes/status.js';
 import summary from './_routes/summary.js';
@@ -70,6 +71,7 @@ const ROUTES = {
     packing,
     'postal-lookup': postalLookup,
     portal,
+    pos,
     profile,
     push,
     status,

@@ -41,6 +41,7 @@ export const router = createBrowserRouter([{
     children: [
     // public pages: no sign-in, no frame
     { path: '/login', lazy: () => import('./pages/Login').then(m => ({ Component: m.Login })) },
+    { path: '/till', lazy: () => import('./pages/Till').then(m => ({ Component: m.Till })) },
     { path: '/track', lazy: () => import('./pages/Track').then(m => ({ Component: m.Track })) },
     {
         element: <Shell />,

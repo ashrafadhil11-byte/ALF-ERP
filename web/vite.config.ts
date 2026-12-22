@@ -11,7 +11,7 @@ export default defineConfig({
         port: 5173,
         strictPort: true,
         proxy: {
-            ...Object.fromEntries(['/api', '/admin', '/assets', '/icons', '/login.html', '/track.html', '/manifest.webmanifest', '/pwa.js', '/sw.js'].map(p => [p, MOCK])),
+            ...Object.fromEntries(['/api', '/admin', '/assets', '/icons', '/login.html', '/track.html', '/manifest.webmanifest', '/pos.webmanifest', '/pwa.js', '/sw.js'].map(p => [p, MOCK])),
             // index.html's <script src="/pwa.js">: the dev server serves it under /app/ (the build keeps /pwa.js)
             '/app/pwa.js': { target: MOCK, rewrite: () => '/pwa.js' }
         }

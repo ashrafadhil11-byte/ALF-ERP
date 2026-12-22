@@ -17,15 +17,17 @@ export function payAccounts(branch: string) {
 const kindOf = (method?: string) => method === 'card' ? 'card' : method === 'bank' || method === 'bank_transfer' ? 'bank' : null;
 
 /** controlled: shows itself only for card / bank transfer */
-export function BankPick({ branch, method, value, onChange, id = 'payBank', fee: feeIn, onFee, amount }: {
+export function BankPick({ branch, method, value, onChange, id = 'payBank', fee: feeIn, onFee, amount, accounts }: {
     branch: string; method?: string; value: string; onChange: (v: string) => void; id?: string;
     fee?: string; onFee?: (v: string) => void; amount?: number | string;
+    accounts?: PayAccount[];      // the banks, when the screen already has them (POS tablets have no ERP sign-in)
 }) {
-    const [list, setList] = useState<PayAccount[] | null>(null);
+    const [loaded, setList] = useState<PayAccount[] | null>(null);
+    const list = accounts || loaded;
     const [feeOwn, setFeeOwn] = useState('');
     const fee = feeIn ?? feeOwn;
     const setFee = (v: string) => { setFeeOwn(v); onFee?.(v); };
-    useEffect(() => { let on = true; payAccounts(branch).then(l => on && setList(l)); return () => { on = false; }; }, [branch]);
+    useEffect(() => { if (accounts) return; let on = true; payAccounts(branch).then(l => on && setList(l)); return () => { on = false; }; /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [branch, !accounts]);
     const kind = kindOf(method);
     const ok = (list || []).filter(a => kind === 'bank' || a.pos);
     // method changed: one choice → chosen, otherwise staff choose again (never carried over from card to transfer)

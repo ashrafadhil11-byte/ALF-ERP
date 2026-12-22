@@ -470,6 +470,30 @@ http.createServer((req, res) => {
     if (v === 'purchases') return send({ suppliers:[{ id:1, name:'Gulf Packaging', active:true }], owed:[{ supplier_id:1, currency:'OMR', balance:30 }],
       purchases:[{ id:4, purchase_no:'PUR-ALFSLL-000004', purchase_date:new Date().toISOString().slice(0,10), suppliers:{name:'Gulf Packaging'}, bill_ref:'B-77', lines:[{qty:100,description:'Carton box — large'},{qty:1,description:'Bubble roll'}], currency:'OMR', total:60, paid:30, balance:30, status:'partial' }] });
   }
+  if (u.pathname === '/pos') { res.statusCode = 302; res.setHeader('Location', '/app/till'); return res.end(); }
+  // ---------- POS tablets (sample: one tablet at a time) ----------
+  if (u.pathname === '/api/pos') {
+    const P = globalThis.__pos ||= { code: null, token: null, tablets: [], staff: [{ id: 1, name: 'Aisha' }, { id: 2, name: 'Salim' }], n: 2 };
+    const bad = (error, s = 400, x = {}) => { res.statusCode = s; return send({ error, ...x }); };
+    const mine = (String(req.headers.cookie || '').match(/alf_pos=([^;]+)/) || [])[1], tab = P.tablets.find(t => t.token === mine);
+    if (req.method === 'GET') {
+      if (u.searchParams.get('view') === 'manage') return send({ branch: 'ALFSLL', name: 'Al-Farha Cargo Salalah', tablets: P.tablets.map(({ token, ...t }) => t), staff: P.staff });
+      if (!tab) return send({ status: mine && mine === P.token ? 'waiting' : 'removed' });
+      return send({ status: 'active', tablet: tab.name, staff: P.staff, branch: 'ALFSLL', name: 'Al-Farha Cargo Salalah', address: 'Al Saada St, Salalah, Dhofar', phone: '+968 2320 0000', currency: 'OMR', accounts: [{ account_code: '1022', name: 'NBO - AKOORTH', pos: true, main_office: true }], products: [{ id: 1, name: 'Carton box — large', unit: 'pcs', sell_price: 1.2, track_stock: true, qty: 186 }, { id: 2, name: 'Carton box — small', unit: 'pcs', sell_price: 0.6, track_stock: true, qty: 12 }] });
+    }
+    let s = ''; req.on('data', c => s += c); req.on('end', () => {
+      const j = JSON.parse(s || '{}'), now = new Date().toISOString();
+      if (j.action === 'start') { P.token = Math.random().toString(16).slice(2).padEnd(64, '0'); P.code = String(Math.floor(Math.random() * 1e6)).padStart(6, '0'); res.setHeader('Set-Cookie', `alf_pos=${P.token}; Path=/api/pos; HttpOnly; Secure; SameSite=Strict`); return send({ code: P.code, expires_at: new Date(Date.now() + 6e5).toISOString() }); }
+      if (j.action === 'sale') { if (!tab) return bad('This tablet is not active any more. Ask your manager for a new code.', 403, { removed: true }); const t = j.lines.reduce((x, l) => x + l.qty * l.rate, 0); P.last = j; return send(j.kind === 'invoice' ? { success: true, invoice_no: `INV-ALFSLL-000${++P.n + 200}`, total: t, payment: { receipt_no: 'RCT-ALFSLL-000091' } } : { success: true, sale_no: `CTN-ALFSLL-00000${++P.n}`, total: t }); }
+      if (j.action === 'lookup') return P.code && String(j.code).replace(/\D/g, '') === P.code ? send({ device: 'Android tablet · Chrome', place: 'Salalah, OM', minutes: 0, same_network: false }) : bad('That code is wrong or has expired. Check the tablet.');
+      if (j.action === 'activate') { if (!P.code || String(j.code).replace(/\D/g, '') !== P.code) return bad('That code is wrong or has expired. Check the tablet.'); P.tablets.unshift({ id: `t${++P.n}`, name: j.name || 'POS tablet', token: P.token, activated_at: now, activated_by: 'Test User', last_seen_at: null }); P.code = P.token = null; return send({ success: true, name: P.tablets[0].name, branch_name: 'Al-Farha Cargo Salalah' }); }
+      if (j.action === 'remove') P.tablets = P.tablets.filter(t => t.id !== j.id);
+      if (j.action === 'staff_add') P.staff.push({ id: ++P.n, name: j.name.trim() });
+      if (j.action === 'staff_remove') P.staff = P.staff.filter(x => x.id !== j.id);
+      send({ success: true });
+    });
+    return;
+  }
   if (u.pathname === '/api/accounts' && req.method === 'GET' && u.searchParams.get('view') === 'counter_sale') return send({ branch: 'ALFSLL', name: 'Al-Farha Cargo Salalah', address: 'Al Saada St, Salalah, Dhofar', phone: '+968 2320 0000', currency: 'OMR', ...(role === 'staff' ? {} : { branches: [{ code: 'ALFSLL', name: 'Al-Farha Cargo Salalah' }, { code: 'ALFSNY', name: 'Al-Farha Cargo Sannayya' }] }), products: [
     { id: 1, name: 'Carton box — large', unit: 'pcs', sell_price: 1.2, track_stock: true, qty: 186 }, { id: 2, name: 'Carton box — small', unit: 'pcs', sell_price: 0.6, track_stock: true, qty: 12 }] });
   if (u.pathname === '/api/accounts' && req.method === 'GET' && u.searchParams.get('view') === 'money') {

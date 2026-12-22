@@ -1,11 +1,13 @@
 // POS — the counter's till for packing materials, made for a tablet: items on the left, the sale on the right, a 58 mm
 // receipt after each sale. Walk-in customer (paid now) or Al-Farha order (already paid online, AWB optional).
-// Prices are the branch's set prices. Data: GET /api/accounts?view=counter_sale[&branch] · POST { action: invoice | carton_sale }
-import { useEffect, useRef, useState } from 'react';
+// Prices are the branch's set prices. The screen itself (TillView) is also used by the counter tablets (pages/Till.tsx).
+// Data: GET /api/accounts?view=counter_sale[&branch] · POST { action: invoice | carton_sale }
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Icon } from '../components/Icon';
 import { Modal } from '../components/Modal';
-import { BankPick } from '../components/fields/BankPick';
+import { PosTablets } from '../components/PosTablets';
+import { BankPick, type PayAccount } from '../components/fields/BankPick';
 import { ScanInput } from '../components/fields/Scan';
 import { api } from '../lib/api';
 import { session } from '../lib/session';
@@ -13,15 +15,32 @@ import { toast } from '../lib/toast';
 import { amount, canBluetooth, connectPrinter, printOnPage, printReceipt, reconnectPrinter, savedReceipts, saveReceipt, subtotal, usePrinter, type Receipt } from '../lib/thermal';
 
 type Product = { id: number; name: string; unit: string; sell_price: number | string; track_stock: boolean; qty: number | null };
-type Data = { branch: string; name: string; address?: string | null; phone?: string | null; currency: string; products: Product[]; branches?: { code: string; name: string }[] };
+export type TillData = { branch: string; name: string; address?: string | null; phone?: string | null; currency: string; products: Product[]; branches?: { code: string; name: string }[]; accounts?: PayAccount[] };
+/** where the screen gets its data and saves a sale: the signed-in ERP, or a counter tablet with its own key */
+export type TillClient = { load: (branch: string) => Promise<TillData>; sell: (sale: { action: string } & Record<string, unknown>) => Promise<any> };
 const PAY = [['cash', 'Cash'], ['card', 'Card'], ['bank', 'Bank']] as const;
 const BRANCH = 'alf_pos_branch';
 const seg = 'min-h-[44px] rounded-full text-xs font-extrabold text-gray-600 aria-pressed:bg-[#111827] aria-pressed:text-white';
 const msg = (e: unknown) => (e as Error).message;
 
+const erp: TillClient = {
+    load: (branch) => api<TillData>(`/api/accounts?view=counter_sale${session.isAdmin() && branch ? `&branch=${encodeURIComponent(branch)}` : ''}`),
+    sell: (sale) => api<any>('/api/accounts', { method: 'POST', body: sale })
+};
+
 export function Pos() {
+    const [branch, setBranch] = useState('');
+    const [open, setOpen] = useState(false);
+    const manages = session.role() !== 'staff';
+    return <TillView client={erp} by={session.name()} onBranch={setBranch}
+        top={manages && branch && <button type="button" className="btn btn-light btn-sm !min-h-[44px]" onClick={() => setOpen(true)} data-tablets><Icon name="key" />Tablets</button>}
+        frame={(page, popups) => <AppFrame after={<>{popups}{manages && <PosTablets branch={branch} open={open} onClose={() => setOpen(false)} />}</>}>{page}</AppFrame>} />;
+}
+
+/** `live`: newer data from outside (the tablet checks every minute), so a changed price shows without a reload */
+export function TillView({ client, by, top, frame, onBranch, live }: { client: TillClient; by: string; top?: ReactNode; frame: (page: ReactNode, popups: ReactNode) => ReactNode; onBranch?: (code: string) => void; live?: TillData }) {
     const printer = usePrinter();
-    const [d, setD] = useState<Data | null>(null);
+    const [d, setD] = useState<TillData | null>(null);
     const [err, setErr] = useState('');
     const [qty, setQty] = useState<Record<number, number>>({});
     const [who, setWho] = useState<'walkin' | 'alfarha'>('walkin');
@@ -36,10 +55,11 @@ export function Pos() {
     const [list, setList] = useState(false);
 
     const load = async (branch = localStorage.getItem(BRANCH) || '') => {
-        try { setD(await api<Data>(`/api/accounts?view=counter_sale${session.isAdmin() && branch ? `&branch=${encodeURIComponent(branch)}` : ''}`)); setErr(''); }
+        try { const r = await client.load(branch); setD(r); onBranch?.(r.branch); setErr(''); }
         catch (e) { setErr(msg(e)); }
     };
     useEffect(() => { load(); reconnectPrinter(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+    useEffect(() => { if (live) setD(live); }, [live]);
     const pickBranch = (b: string) => { localStorage.setItem(BRANCH, b); clear(); load(b); };
     const clear = () => { setQty({}); setWho('walkin'); setName(''); setAwb(''); setPay('cash'); setBank(''); setFee(''); };
 
@@ -62,14 +82,14 @@ export function Pos() {
         saving.current = true; setBusy(true);
         try {
             const lines = cart.map(l => ({ kind: 'material', product_id: l.p.id, qty: l.qty, rate: l.rate }));
-            const post = (body: object) => api<any>('/api/accounts', { method: 'POST', body: { branch: d.branch, lines, ...body } });
+            const post = (body: { action: string } & Record<string, unknown>) => client.sell({ branch: d.branch, lines, ...body });
             const out = who === 'alfarha' ? await post({ action: 'carton_sale', awb: awb.trim() })
                 : await post({ action: 'invoice', customer_name: name.trim() || 'Walk-in', pay_method: pay, pay_account: bank, card_fee_pct: fee });
             const r: Receipt = {
                 no: out.sale_no || out.invoice_no, at: new Date().toISOString(), branch: { code: d.branch, name: d.name, address: d.address, phone: d.phone },
                 who: who === 'alfarha' ? 'Al-Farha order' : name.trim() || 'Walk-in customer', awb: out.awb, currency: cur, total: +out.total,
                 lines: cart.map(l => ({ name: l.p.name, qty: l.qty, rate: l.rate })),
-                paid: who === 'alfarha' ? 'Paid online' : `Paid: ${PAY.find(p => p[0] === pay)![1]}`, receipt_no: out.payment?.receipt_no, by: session.name()
+                paid: who === 'alfarha' ? 'Paid online' : `Paid: ${PAY.find(p => p[0] === pay)![1]}`, receipt_no: out.payment?.receipt_no, by
             };
             saveReceipt(r); clear(); load(d.branch);
             if (printer.status === 'ready') print(r, false); else setDone({ r, print: 'no' });
@@ -108,12 +128,13 @@ export function Pos() {
     </>;
 
     const bankOn = who === 'walkin' && pay !== 'cash';
-    return <AppFrame after={popups}>
+    return frame(
         <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar pb-24 lg:pb-2">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                 {d?.branches ? <select className="field !w-auto" aria-label="Branch" value={d.branch} onChange={e => pickBranch(e.target.value)}><option value="" disabled>Choose the branch…</option>{d.branches.map(b => <option key={b.code} value={b.code}>{b.name}</option>)}</select>
                     : <p className="text-sm font-extrabold">{d?.name}</p>}
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                    {top}
                     <button type="button" className="btn btn-light btn-sm !min-h-[44px]" onClick={() => setList(true)}><Icon name="receipt" />Receipts</button>
                     {canBluetooth() && <button type="button" className="btn btn-light btn-sm !min-h-[44px]" disabled={printer.status === 'connecting'} onClick={connect} data-printer={printer.status}>
                         <span className={`w-2 h-2 rounded-full ${printer.status === 'ready' ? 'bg-emerald-500' : printer.status === 'connecting' ? 'bg-amber-400' : 'bg-gray-300'}`} />
@@ -155,7 +176,7 @@ export function Pos() {
                         <div className="grid grid-cols-3 gap-1 bg-[#F8F8FA] p-1 rounded-full" role="group" aria-label="Payment">
                             {PAY.map(([k, l]) => <button key={k} type="button" className={seg} aria-pressed={pay === k} data-pay={k} onClick={() => { setPay(k); setBank(''); }}>{l}</button>)}
                         </div>
-                        {bankOn && <BankPick branch={d.branch} method={pay} value={bank} onChange={setBank} id="posBank" fee={fee} onFee={setFee} amount={total} />}
+                        {bankOn && <BankPick branch={d.branch} method={pay} value={bank} onChange={setBank} id="posBank" accounts={d.accounts} fee={fee} onFee={setFee} amount={total} />}
                     </div> : <div>
                         <ScanInput mode="fill" inputProps={{ id: 'posAwb', className: 'field', placeholder: 'AWB (optional)', 'aria-label': 'AWB (optional)', autoComplete: 'off', value: awb, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setAwb(e.target.value) }} />
                         <p className="text-[11px] text-gray-500 mt-2">Already paid online, so no cash is added. Without an AWB it comes out of the branch's Al-Farha total.</p>
@@ -164,6 +185,5 @@ export function Pos() {
                     <button type="button" className="btn btn-dark w-full !min-h-[52px]" disabled={!cart.length || busy} onClick={complete} data-complete>{busy ? 'Saving…' : printer.status === 'ready' ? 'Complete and print' : 'Complete sale'}</button>
                 </section>}
             </div>}
-        </div>
-    </AppFrame>;
+        </div>, popups);
 }

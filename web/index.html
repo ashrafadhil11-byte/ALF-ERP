@@ -20,8 +20,9 @@
     <noscript><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet"></noscript>
     <title>Al-Farha Cargo</title>
     <script src="/pwa.js" defer></script>
-    <!-- signed-in pages need a token; the sign-in and tracking pages are public -->
-    <script>if (!localStorage.getItem('cargo_auth_token') && !/^\/app\/(login|track)\/?$/.test(location.pathname)) window.location.replace('/app/login?next=' + encodeURIComponent(location.pathname + location.search));</script>
+    <!-- signed-in pages need a token; the sign-in, tracking and POS tablet pages are public. On a POS tablet "Add to home screen" adds the POS, not the ERP -->
+    <script>if (/^\/app\/till\/?$/.test(location.pathname)) document.querySelector('link[rel=manifest]').href = '/pos.webmanifest';</script>
+    <script>if (!localStorage.getItem('cargo_auth_token') && !/^\/app\/(login|track|till)\/?$/.test(location.pathname)) window.location.replace('/app/login?next=' + encodeURIComponent(location.pathname + location.search));</script>
 </head>
 <!-- Same <body> as the old pages; #root is display:contents so the frame lays out exactly like them (see ui.css). -->
 <body class="bg-[#ECECEF] min-h-screen p-3 lg:p-5 flex gap-5 antialiased text-gray-900">

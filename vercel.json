@@ -2,9 +2,14 @@
   "regions": [
     "hnd1"
   ],
-  "buildCommand": "npm --prefix web ci --no-audit --no-fund && npm --prefix web run build && rm -rf web/node_modules",
-  "outputDirectory": ".",
+  "buildCommand": "npm --prefix web ci --no-audit --no-fund && npm --prefix web run build && node scripts/public-site.mjs",
+  "outputDirectory": "site",
   "redirects": [
+    {
+      "source": "/pos",
+      "destination": "/app/till",
+      "permanent": false
+    },
     {
       "source": "/login.html",
       "destination": "/app/login",
@@ -37,6 +42,32 @@
   ],
   "headers": [
     {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "SAMEORIGIN"
+        }
+      ]
+    },
+    {
+      "source": "/app/till",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        }
+      ]
+    },
+    {
       "source": "/sw.js",
       "headers": [
         {
@@ -50,7 +81,7 @@
       ]
     },
     {
-      "source": "/manifest.webmanifest",
+      "source": "/(manifest|pos).webmanifest",
       "headers": [
         {
           "key": "Content-Type",

@@ -7,7 +7,7 @@ import { serviceHeaders } from './auth.js';
 export const KEEP = 14;
 const PAGE = 1000;
 // columns never written to a backup file
-const SECRET_COLS = { integrations: ['secret'], employees: ['wh_pin_hash'] };
+const SECRET_COLS = { integrations: ['secret'], employees: ['wh_pin_hash'], pos_tablets: ['token_hash', 'code'] };
 const store = () => `${process.env.SUPABASE_URL}/storage/v1`;
 
 async function allRows(rest, table) {

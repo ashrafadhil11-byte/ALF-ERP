@@ -4,7 +4,7 @@
 // and images are removed before saving.
 import { serviceHeaders } from './auth.js';
 
-const SKIP = new Set(['notifications:seen']);           // noise
+const SKIP = new Set(['notifications:seen', 'pos:start']);           // noise
 const PRIVATE = new Set(['chat', 'assistant', 'oauth', 'portal']);   // portal: customers' sign-ins, not staff changes · oauth: sign-in codes and keys never go into the log                      // private messages are never copied into the activity log
 const SECRET = /pass|pin|secret|token|api_?key|apikey|signature|photo|authorization|cookie/i;
 const MAX_JSON = 6000;
