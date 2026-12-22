@@ -17,6 +17,7 @@ import { ChatWidget } from './ChatWidget';
 import { ShipmentPeek } from '../ShipmentDrawer';
 import { PackingHost } from '../PackingList';
 import { PaymentHost } from '../PaymentDialog';
+import { PrintHost } from '../PrintBooking';
 import { WhatsAppChooser } from '../WhatsAppChooser';
 import { InstallCard } from '../InstallCard';
 import { OfflineBar } from './OfflineBar';
@@ -101,6 +102,7 @@ export function AppFrame({ children, mainClassName = MAIN_CLASS, onSearch, after
             <ShipmentPeek />
             <PackingHost />
             <PaymentHost />
+            <PrintHost />
             <BirthdayCard />
             <GuideHost current={current} />
             <WhatsAppChooser />

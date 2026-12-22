@@ -7,6 +7,7 @@ import { AppFrame } from '../components/frame/AppFrame';
 import { Modal } from '../components/Modal';
 import { Icon } from '../components/Icon';
 import { PageLink } from '../components/PageLink';
+import { PrintButtons } from '../components/PrintBooking';
 import { SignOnline } from '../components/SignOnline';
 import { openPayment, PayTag, type Money } from '../components/PaymentDialog';
 import { Combobox, type ComboboxHandle } from '../components/fields/Combobox';
@@ -16,7 +17,6 @@ import { api } from '../lib/api';
 import { confirm } from '../lib/dialogs';
 import { citiesOf, countries, countryItems, statesOf, type Item } from '../lib/geo';
 import { markClean } from '../lib/guard';
-import { INVOICE_COPIES, labelStyle, printInvoice, printLabels, printReceipt, type InvoiceCopy, type LabelStyle } from '../lib/printDocs';
 import { session } from '../lib/session';
 import { beep, toast } from '../lib/toast';
 import './booking.css';
@@ -261,8 +261,6 @@ export function Booking() {
     const [doneOpen, setDoneOpen] = useState(false);
     const [doneSub, setDoneSub] = useState('');
     const [doneMoney, setDoneMoney] = useState<Money | null>(null);
-    const [lblStyle, setLblStyle] = useState<LabelStyle>(labelStyle);
-    const print = (open: () => Window | null) => { if (!open()) toast(false, 'Allow pop-ups to print.'); };
     const [payBank, setPayBank] = useState('');   // card / transfer: the company bank it went into
     const [payFee, setPayFee] = useState('');     // card: the bank's charge %
     const form = useRef<HTMLFormElement>(null);
@@ -278,8 +276,15 @@ export function Booking() {
         if (phone && i >= 0) setStep(i);
         setTimeout(() => { const f = document.getElementById(id); f?.scrollIntoView({ behavior: 'smooth', block: 'center' }); if (focus) f?.focus(); }, 60);
     };
+    const submitting = useRef(false);   // one booking per form: a second tap or Enter does nothing
     async function submit(e: React.FormEvent) {
         e.preventDefault();
+        if (done) { setDoneOpen(true); return; }   // this form is already booked
+        if (submitting.current) return;
+        submitting.current = true;
+        try { await book(); } finally { submitting.current = false; }
+    }
+    async function book() {
         const c = dest(), t = cargo(), b = branch(), city = (cityBox.current?.text || '').trim();
         const need = ([
             [!b.branch_code, 'branch', 'Choose the booking branch.'], [!c, 'destCountry', 'Choose the destination country from the list.'],
@@ -377,8 +382,9 @@ export function Booking() {
     const totalTxt = `${cur()} ${total().toFixed(3)}`;
     const commodityOpts = useMemo(() => commodities.map(o => <option key={o.code} value={o.code}>{o.name}</option>), [commodities]);
 
+    // stays open until New booking or View: closing it used to bring back the filled form, which could be booked again
     const popups = (
-        <Modal id="doneModal" open={doneOpen} onClose={() => setDoneOpen(false)} panelClassName="max-w-md text-center">
+        <Modal id="doneModal" open={doneOpen} onClose={() => {}} panelClassName="max-w-md text-center">
             <span className="w-16 h-16 mx-auto rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center"><Icon name="checkCircle" cls="w-8 h-8" /></span>
             <p className="text-sm font-bold text-gray-500 mt-4">Booking created</p>
             <p id="doneRef" className="text-3xl font-extrabold tracking-tight font-mono mt-1">{done?.awb || '—'}</p>
@@ -386,23 +392,10 @@ export function Booking() {
             {doneMoney && <div className="mt-2 flex items-center justify-center gap-2"><PayTag money={doneMoney} />
                 {doneMoney.status !== 'paid' && doneMoney.invoice && <button type="button" id="donePay" className="text-[11px] font-extrabold text-[#E86D58] hover:underline" onClick={() => done && openPayment(done.awb)}>Record payment</button>}</div>}
             {done?.awb && <div className="mt-4"><SignOnline awb={done.awb} ask /></div>}
-            <div className="grid grid-cols-2 gap-2 mt-6">
-                <button type="button" className="btn btn-dark" onClick={() => done && print(() => printLabels(done, branch(), lblStyle))}><Icon name="hash" />{`Print label${+done?.pieces > 1 ? `s (${done.pieces})` : ''}`}</button>
-                <button type="button" className="btn btn-light" onClick={() => done && print(() => printReceipt(done, done.invoice, branch()))}><Icon name="clipboard" />Receipt</button>
+            <div className="mt-6"><PrintButtons booking={done} invoice={done?.invoice || null} branch={branch()} bookedBy={session.name()}>
                 <button type="button" className="btn btn-light" onClick={whatsappDone}><Icon name="message" />WhatsApp</button>
                 <PageLink id="doneView" page="shipments.html" search={done ? `?awb=${encodeURIComponent(done.awb)}` : ''} className="btn btn-light"><Icon name="eye" />View</PageLink>
-            </div>
-            <div id="doneLabelStyle" className="flex items-center justify-center gap-1.5 mt-3 text-[11px] font-bold text-gray-500">
-                <span>Label</span>
-                {(['tag', 'stub'] as LabelStyle[]).map(s => <button key={s} type="button" aria-pressed={lblStyle === s} onClick={() => setLblStyle(s)}
-                    className={`px-2.5 py-1 rounded-full border ${lblStyle === s ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200'}`}>{s === 'tag' ? 'Tag' : 'Stub'}</button>)}
-            </div>
-            <div id="doneInvoice" className="mt-4 pt-4 border-t border-gray-100 text-left">
-                <p className="sd-label mb-2">Booking cum invoice</p>
-                <div className="grid grid-cols-3 gap-2">{(Object.keys(INVOICE_COPIES) as InvoiceCopy[]).map(k =>
-                    <button key={k} type="button" className="btn btn-light !text-[11px] !px-2" onClick={() => done && print(() => printInvoice(done, done.invoice, branch(), k, session.name()))}>
-                        {k === 'pdf' ? 'Customer · PDF' : k === 'sheet' ? 'Customer · sheet' : 'Office copy'}</button>)}</div>
-            </div>
+            </PrintButtons></div>
             <button type="button" className="btn btn-coral w-full mt-3" onClick={() => { location.href = location.pathname; }}><Icon name="plus" />New booking</button>
         </Modal>
     );

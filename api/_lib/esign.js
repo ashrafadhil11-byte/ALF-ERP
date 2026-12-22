@@ -83,7 +83,7 @@ export function sendMessage(snap, link, expiresAt) {
 
 /**
  * The booking's signing state for staff, from its links (newest first) and the booking as it is now:
- * none | waiting | signed | changed (signed, then boxes / weight / total / destination edited) | ended (not signed in time / cancelled)
+ * none | waiting | signed (matches the booking as it is now) | changed (signed, then boxes / weight / total / destination edited) | ended (not signed in time / cancelled)
  */
 export function esignState(rows, currentHash, now = Date.now()) {
     const list = rows || [];
@@ -91,6 +91,9 @@ export function esignState(rows, currentHash, now = Date.now()) {
     if (!latest) return { state: 'none' };
     const signed = list.find(r => r.status === 'signed');
     const base = { sent_at: latest.sent_at, sent_by: latest.sent_by, expires_at: latest.expires_at, phone: maskPhone(latest.phone) };
+    // a signature that still matches the booking stands, even when another link was sent after it
+    const valid = currentHash && list.find(r => r.status === 'signed' && r.snapshot_hash === currentHash);
+    if (valid) return { state: 'signed', ...base, ...signedView(valid) };
     if (latest.status === 'sent' && Date.parse(latest.expires_at) > now) return { state: 'waiting', ...base, ...(signed ? { previous: signedView(signed) } : {}) };
     if (signed) {
         const v = signedView(signed);
@@ -126,6 +129,7 @@ export async function esignSend(booking, userName) {
     const phone = shipperPhone(booking);
     if (!phone.replace(/\D/g, '')) throw Object.assign(new Error('This booking has no shipper phone or WhatsApp number.'), { status: 400 });
     const snap = await currentSnapshot(booking);
+    if (esignState(await linksFor(booking.id), hashOf(snap)).state === 'signed') throw Object.assign(new Error('This booking is already signed online.'), { status: 409 });
     const token = newToken();
     const r = await fetch(`${rest()}/rpc/esign_send`, {
         method: 'POST', headers: serviceHeaders(),

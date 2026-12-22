@@ -5,6 +5,7 @@ import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNo
 import { useQuery } from '@tanstack/react-query';
 import { Icon } from './Icon';
 import { PageLink } from './PageLink';
+import { openPrintMenu } from './PrintBooking';
 import { SignOnline } from './SignOnline';
 import { api } from '../lib/api';
 import { openPacking } from './PackingList';
@@ -182,6 +183,8 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
                                     title={watching ? 'You get every update of this shipment. Tap to stop.' : 'Get every update of this shipment in your bell and as a phone alert'}
                                     className={`pill-tag inline-flex items-center gap-1 cursor-pointer ${watching ? '!bg-[#111827] !text-white' : '!bg-white !text-gray-700 border border-gray-200'}`}>
                                     <Icon name="bell" cls="w-3 h-3" />{watching ? 'Notifying you' : 'Notify me'}</button>
+                                <button type="button" id="printBtn" onClick={() => openPrintMenu(b.awb)} title="Booking cum invoice, box labels, receipt"
+                                    className="pill-tag inline-flex items-center gap-1 cursor-pointer !bg-white !text-gray-700 border border-gray-200"><Icon name="clipboard" cls="w-3 h-3" />Print</button>
                             </div>
                         </div>
                     </section>

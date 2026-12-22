@@ -13,6 +13,7 @@
 //                                                                                  goes to my bell / phone (or stop)
 //   POST   { action:'esign_send', awb }                                         shipper not in the office: a private link to sign
 //                                                                                  the Declaration online (message for WhatsApp, staff tap Send)
+//   GET    ?print=XXX                     to print it again: booking, invoice with its lines, branch
 //   GET    ?esign=XXX                     the booking's online-signing state (_lib/esign.js)
 //   PATCH  { awb, fields }                edit details (logged on the timeline)
 //   DELETE ?awb=XXX                       delete (managers and admins only)
@@ -159,6 +160,17 @@ export default async function handler(req, res) {
             if (q.esign) {
                 const booking = await findBooking(q.esign);
                 return res.status(200).json({ awb: booking.awb, esign: await esignStatus(booking) });
+            }
+            if (q.print) {
+                // to print a saved booking again: the booking, its invoice with the charge lines, the branch that booked it
+                const found = await findBooking(q.print);
+                const { raw, ...booking } = found;
+                const one = async (path) => { const r = await fetch(`${rest}/${path}`, { headers: serviceHeaders() }); if (!r.ok) throw new UserError('Could not load the booking to print. Try again.', 500); return (await r.json())[0] || null; };
+                const [invoice, branch] = await Promise.all([
+                    one(`invoices?awb=eq.${enc(booking.awb)}&status=neq.void&select=invoice_no,issued_at,currency,lines,subtotal,tax,tax_rate,total,created_by_name&order=issued_at.desc&limit=1`),
+                    one(`branches?branch_code=eq.${enc(booking.booked_branch || booking.branch_code)}&select=branch_name,address,phone_number,currency,location,country&limit=1`)
+                ]);
+                return res.status(200).json({ booking, invoice, branch });
             }
             if (q.awb) {
                 const booking = await findBooking(q.awb);

@@ -1,13 +1,15 @@
 // Shipper not in the office: send a private link on WhatsApp to sign the Declaration online, and see whether it is signed.
 // Used in the booking done window and in the shipment drawer. Server: api/_lib/esign.js (bookings esign_send / ?esign=).
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icon';
 import { Modal } from './Modal';
 import { api } from '../lib/api';
+import { useLive } from '../lib/live';
 import { esignLabel, type Esign } from '../lib/esign';
 import { toast } from '../lib/toast';
 import { whatsapp } from '../lib/whatsapp';
 
+const POLL_MS = 8000;
 const TONES = { wait: 'bg-amber-50 text-amber-800', ok: 'bg-emerald-50 text-emerald-800', bad: 'bg-red-50 text-red-800', grey: 'bg-gray-100 text-gray-700' };
 
 export function SignOnline({ awb, ask = false }: { awb: string; ask?: boolean }) {
@@ -16,12 +18,20 @@ export function SignOnline({ awb, ask = false }: { awb: string; ask?: boolean })
     const [view, setView] = useState(false);
     const [want, setWant] = useState(!ask);
 
+    const shown = useRef(awb); shown.current = awb;
+    const load = () => awb && api<{ esign: Esign }>('/api/bookings?esign=' + encodeURIComponent(awb)).then(o => { if (shown.current === awb) setE(o.esign); }).catch(() => { /* keep what is shown */ });
+    useEffect(() => { setE(null); load(); }, [awb]);   // eslint-disable-line react-hooks/exhaustive-deps
+    useLive(load);
+    // the shipper signs on their own phone: look again every few seconds while waiting, and at once when staff come back from WhatsApp
+    const waiting = e?.state === 'waiting';
     useEffect(() => {
-        let gone = false;
-        setE(null);
-        if (awb) api<{ esign: Esign }>('/api/bookings?esign=' + encodeURIComponent(awb)).then(o => { if (!gone) setE(o.esign); }).catch(() => { /* not shown */ });
-        return () => { gone = true; };
-    }, [awb]);
+        if (!waiting) return;
+        const look = () => { if (!document.hidden) load(); };
+        const t = setInterval(look, POLL_MS);
+        document.addEventListener('visibilitychange', look);
+        window.addEventListener('focus', look);
+        return () => { clearInterval(t); document.removeEventListener('visibilitychange', look); window.removeEventListener('focus', look); };
+    }, [waiting, awb]);   // eslint-disable-line react-hooks/exhaustive-deps
 
     async function send() {
         setBusy(true);
@@ -29,7 +39,7 @@ export function SignOnline({ awb, ask = false }: { awb: string; ask?: boolean })
             const out = await api<{ phone: string; message: string; link: string; esign: Esign }>('/api/bookings', { method: 'POST', body: { action: 'esign_send', awb } });
             setE(out.esign);
             whatsapp(out.phone, out.message);   // staff tap Send
-        } catch (err: any) { toast(false, err.message || 'Could not make the signing link.'); }
+        } catch (err: any) { toast(false, err.message || 'Could not make the signing link.'); load(); }
         finally { setBusy(false); }
     }
     async function copy() {
@@ -39,7 +49,7 @@ export function SignOnline({ awb, ask = false }: { awb: string; ask?: boolean })
             setE(out.esign);
             await navigator.clipboard.writeText(out.link);
             toast(true, 'Link copied. Any older link stopped working.');
-        } catch (err: any) { toast(false, err.message || 'Could not copy the link.'); }
+        } catch (err: any) { toast(false, err.message || 'Could not copy the link.'); load(); }
         finally { setBusy(false); }
     }
 
@@ -52,7 +62,7 @@ export function SignOnline({ awb, ask = false }: { awb: string; ask?: boolean })
                 {signed && <button type="button" className="text-xs font-extrabold underline flex-shrink-0" onClick={() => setView(true)}>View</button>}
             </div>}
             {ask && !label && <label className="flex gap-2.5 items-start rounded-xl bg-amber-50 px-3 py-2.5 text-[13px] cursor-pointer">
-                <input type="checkbox" className="w-4 h-4 mt-0.5 accent-[#E86D58]" checked={want} onChange={ev => setWant(ev.target.checked)} />
+                <input type="checkbox" data-nodirty="" className="w-4 h-4 mt-0.5 accent-[#E86D58]" checked={want} onChange={ev => setWant(ev.target.checked)} />
                 <span><b className="font-extrabold">Customer not present: send for signature</b><span className="block text-xs text-amber-800 mt-0.5">The shipper signs the Declaration on their phone.</span></span>
             </label>}
             {(want || label) && e?.state !== 'signed' && <div className="flex gap-2 mt-2">

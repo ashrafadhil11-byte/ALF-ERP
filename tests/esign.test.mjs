@@ -69,7 +69,9 @@ test('esign: staff state: waiting, signed, changed after signing, ended', () => 
     assert.equal(ok.print_line, 'Accepted online · 22 Dec 2026 14:32 · WhatsApp +968 •••• 5432');
     assert.equal(ok.phone, '+968 •••• 5432');
     assert.equal(esignState([signed], 'h2', now).state, 'changed');
-    // a new link after a signature: waiting again, the old signature kept as "previous"
+    // "Send again" pressed after the shipper had already signed: the signature still stands
+    assert.equal(esignState([{ ...sent, sent_at: '2026-12-22T15:00:00Z' }, signed], 'h1', now).state, 'signed');
+    // the booking was changed, then a new link sent: waiting again, the old signature kept as "previous"
     const again = esignState([{ ...sent, sent_at: '2026-12-22T15:00:00Z' }, signed], 'h2', now);
     assert.equal(again.state, 'waiting');
     assert.equal(again.previous.signer_name, 'Mohammed');
@@ -112,6 +114,32 @@ test('esign route: staff make a link; the message goes to the shipper\'s number;
     assert.equal(sent.p_days, 3);
     assert.equal(sent.p_hash, hashOf(sent.p_snapshot));
     assert.ok(!JSON.stringify(sent.p_snapshot).includes('SECRET'));
+});
+
+test('esign route: a booking already signed gets no new link', async () => {
+    const hash = hashOf(snapshotOf(BOOKING, MONEY));
+    const calls = fake(staffRoutes({ '/rest/v1/booking_signatures?booking_id=eq.b-1': () => [{ status: 'signed', snapshot_hash: hash, signed_at: '2026-12-22T10:32:00Z', phone: '+968 9123 5432' }] }));
+    const r = res();
+    await bookings({ method: 'POST', query: {}, body: { action: 'esign_send', awb: '3220215' }, headers: { authorization: 'Bearer t' } }, r);
+    assert.equal(r.code, 409);
+    assert.match(r.body.error, /already signed/);
+    assert.ok(!calls.some(c => c.url.includes('rpc/esign_send')));
+});
+
+test('print again: the booking, its invoice lines and the branch that booked it; another branch cannot', async () => {
+    const routes = (b) => staffRoutes({ '/rest/v1/bookings?or=(awb.eq.3220215': () => [{ ...BOOKING, raw: { api: 1 }, ...b }],
+        '/rest/v1/invoices?awb=eq.3220215': () => [{ invoice_no: 'I-1', currency: 'OMR', total: 38.5, lines: [{ description: 'Freight', qty: 1, rate: 38.5, amount: 38.5 }] }],
+        '/rest/v1/branches?branch_code=eq.ALFSEB': () => [{ branch_name: 'Al-Farha Cargo Seeb' }] });
+    const get = async () => { const r = res(); await bookings({ method: 'GET', query: { print: '3220215' }, headers: { authorization: 'Bearer t' } }, r); return r; };
+    const calls = fake(routes({ branch_code: 'ALFHUB', booked_branch: 'ALFSEB' }));
+    const r = await get();
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+    assert.equal(r.body.invoice.lines[0].description, 'Freight');
+    assert.equal(r.body.branch.branch_name, 'Al-Farha Cargo Seeb');
+    assert.ok(!('raw' in r.body.booking));
+    assert.ok(calls.some(c => c.url.includes('invoices?') && c.url.includes('status=neq.void')));
+    fake(routes({ branch_code: 'ALFSLL', booked_branch: 'ALFSLL' }));
+    assert.equal((await get()).code, 404);
 });
 
 test('esign route: a booking with no shipper phone cannot be sent', async () => {
