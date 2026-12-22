@@ -2,6 +2,8 @@
 // No library: the HTML comes from docs.ts, the barcode and QR are drawn in code (no CDN).
 import { esc, invoiceHtml, labelHtml, receiptHtml, type Booking, type Branch, type Invoice, type InvoiceCopy, type LabelStyle } from './docs';
 import { INVOICE_CSS, LABEL_CSS, RECEIPT_CSS } from './styles';
+import { api } from '../api';
+import type { Esign } from '../esign';
 
 export type { Booking, Branch, Invoice, InvoiceCopy, LabelStyle } from './docs';
 
@@ -42,13 +44,17 @@ export const printDocument = (title: string, page: string, css: string, body: st
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="${FONTS}">
 <style>@page{size:${page};margin:0}${BASE}${css}</style></head><body>${body}<script>window.NOPRINT=${noPrint ? 'true' : 'false'};${FIT_AND_PRINT}<\/script></body></html>`;
 
-/** writes the document into a new window, which prints itself once fonts are in; null when pop-ups are blocked */
-export function openPrint(title: string, page: string, css: string, body: string, opts: { noPrint?: boolean } = {}): Window | null {
+/** writes the document into a new window, which prints itself once fonts are in; null when pop-ups are blocked.
+ *  The window opens at once (pop-up blockers allow it only during the click); a body still loading is written when it arrives. */
+export function openPrint(title: string, page: string, css: string, body: string | Promise<string>, opts: { noPrint?: boolean } = {}): Window | null {
     const w = window.open('', '_blank', 'width=900,height=1000');
     if (!w) return null;
-    w.document.open();
-    w.document.write(printDocument(title, page, css, body, opts.noPrint));
-    w.document.close();
+    const write = (html: string) => { w.document.open(); w.document.write(printDocument(title, page, css, html, opts.noPrint)); w.document.close(); };
+    if (typeof body === 'string') write(body);
+    else {
+        w.document.write('<p style="font:14px sans-serif;padding:24px">Preparing…</p>');
+        body.then(write, (e: Error) => { w.document.body.textContent = `Could not prepare the print: ${e.message}`; });
+    }
     return w;
 }
 
@@ -65,9 +71,19 @@ export const INVOICE_PAGE_CSS = INVOICE_CSS + A4;
 export const LABEL_PAGE_CSS = LABEL_CSS + '.page{width:100mm;height:150mm}.lab{box-shadow:none}';
 export const RECEIPT_PAGE_CSS = RECEIPT_CSS + '.page{width:80mm;overflow:visible}.rc{box-shadow:none}';
 
+/** the shipper's online signature, as the invoice prints it; only a signature that still matches the booking */
+export function esignForPrint(e: Esign | null | undefined): Booking['esign'] {
+    if (!e || e.state !== 'signed') return null;
+    return { line: e.print_line, image: e.signature, at: e.signed_at, phone: e.signed_phone };
+}
+
+/** prints one copy; the booking's online signature is looked up first */
 export function printInvoice(b: Booking, inv: Invoice, br: Branch, copy: InvoiceCopy, bookedBy = '') {
     const name = copy === 'office' ? 'office copy' : 'customer copy';
-    return openPrint(`Booking ${b.awb} ${name}`, 'A4', INVOICE_PAGE_CSS, invoiceHtml(b, inv, br, copy, bookedBy));
+    const body = api<{ esign: Esign }>('/api/bookings?esign=' + encodeURIComponent(b.awb))
+        .then(o => esignForPrint(o.esign), () => b.esign ?? null)   // no answer: print with the signature lines to sign by hand
+        .then(esign => invoiceHtml({ ...b, esign }, inv, br, copy, bookedBy));
+    return openPrint(`Booking ${b.awb} ${name}`, 'A4', INVOICE_PAGE_CSS, body);
 }
 
 const LABEL_KEY = 'alf_label_style';

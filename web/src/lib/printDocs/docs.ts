@@ -16,7 +16,7 @@ export type Booking = {
     boxes?: Box[] | null; pieces?: number | string; weight?: number | string; chargeable_weight?: number | string;
     contents?: string; declared_value?: number | string | null; notes?: string; created_by_name?: string;
     /** the shipper accepted the Declaration online (remote signing) */
-    esign?: { at: string; phone: string; image?: string } | null;
+    esign?: { at?: string; phone?: string; image?: string | null; line?: string } | null;
 };
 export type InvoiceLine = { description: string; qty: number | string; rate: number | string; amount: number | string };
 export type Invoice = { invoice_no?: string; issued_at?: string; currency?: string; lines: InvoiceLine[]; subtotal?: number | string; tax?: number | string; tax_rate?: number | string; total?: number | string; created_by_name?: string };
@@ -64,6 +64,9 @@ export function country(name?: string, iso2?: string): { code: string; ar: strin
 export const DECL_EN = 'I hereby certify that all information provided is true, accurate, and complete. I confirm that this shipment contains no flammable materials, hazardous substances, prohibited goods, or high-value items, including but not limited to alcohol, drugs, cigarettes, batteries, mobile phones, currency, gold, or jewelry. I acknowledge that the delivery timeframe provided by the company reflects normal operating conditions, and that any delays resulting from circumstances beyond the company\'s control—such as customs processes, airline operations, or destination authorities—shall not be attributed to the company. I agree to all applicable company terms, conditions, and liabilities.';
 export const DECL_AR = 'أقرّ بموجب هذا بصحة ودقة واكتمال جميع المعلومات المقدّمة، وأؤكد أن هذه الشحنة لا تحتوي على مواد قابلة للاشتعال، أو مواد خطرة، أو سلع محظورة، أو سلع ثمينة، بما في ذلك على سبيل المثال لا الحصر: الكحول، أو المخدرات، أو السجائر، أو البطاريات، أو الهواتف المحمولة، أو العملات، أو الذهب، أو المجوهرات. كما أقرّ بأن الإطار الزمني للتسليم الذي تقدّمه الشركة يعكس ظروف التشغيل الاعتيادية، وأن أي تأخير ناتج عن ظروف خارجة عن سيطرة الشركة - مثل إجراءات الجمارك، أو عمليات شركات الطيران، أو سلطات الوجهة - لا يُعزى إلى الشركة. كما أوافق على جميع شروط وأحكام الشركة والتزاماتها المعمول بها.';
 const SERVICES = 'Door to Door Service | Door to Port Cargo | FCL &amp; LCL | Relocation | Packing &amp; Packing Materials | Courier Service';
+
+/** only a picture drawn on the signing page (data URL) goes on the invoice */
+export const signImage = (src?: string | null) => /^data:image\/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(String(src || ''));
 
 const L = (en: string, ar = '') => `<div class="k"><span>${en}</span><span class="ar">${ar}</span></div>`;
 const SH = (no: string, en: string, ar: string, x = '') => `<div class="sh"><span><b>${no}</b>${en}${x}</span><span class="ar">${ar}</span></div>`;
@@ -152,8 +155,8 @@ function invoicePage1(b: Booking, inv: Invoice, br: Branch, copy: InvoiceCopy, b
         <div>${L('Declared value', 'القيمة المعلنة')}<div class="big num">${b.declared_value != null && b.declared_value !== '' ? amt(b.declared_value, cur) : '—'}<small>${b.declared_value != null && b.declared_value !== '' ? esc(cur) : ''}</small></div></div></div>`;
     const who = bookedBy ? `<div class="who">Booked by ${esc(bookedBy)}</div>` : '';
     const custSig = b.esign
-        ? SIGN_LINE('Customer\'s signature', 'توقيع العميل', `Accepted online · ${esc(b.esign.at)} · OTP ${esc(b.esign.phone)}`, '',
-            `<div class="esig">${b.esign.image ? `<img src="${esc(b.esign.image)}" alt="Signature" style="height:10.5mm;max-width:30mm;object-fit:contain">` : '<span></span>'}<span class="st">SIGNED ONLINE</span></div>`)
+        ? SIGN_LINE('Customer\'s signature', 'توقيع العميل', esc(b.esign.line || `Accepted online · ${b.esign.at || ''} · OTP ${b.esign.phone || ''}`), '',
+            `<div class="esig">${signImage(b.esign.image) ? `<img src="${esc(b.esign.image)}" alt="Signature" style="height:10.5mm;max-width:30mm;object-fit:contain">` : '<span></span>'}<span class="st">SIGNED ONLINE</span></div>`)
         : SIGN_LINE('Customer\'s signature', 'توقيع العميل', office ? 'Accepts the Declaration below' : 'I accept the Declaration below', office ? 'يوافق على الإقرار' : 'أوافق على الإقرار أدناه');
     const sigs = office
         ? custSig + SIGN_LINE('Received &amp; checked by', 'استلم وفحص', 'Name · date', 'الاسم · التاريخ') + SIGN_LINE('Office seal &amp; sign', 'الختم والتوقيع', 'Al-Farha Cargo', 'الفرحة', who)
