@@ -260,15 +260,16 @@ export default async function handler(req, res) {
             }
             if (view === 'materials') {
                 const b = writeBranch(q.branch);
-                const [products, stock, suppliers, moves] = await Promise.all([
+                const [products, stock, suppliers, moves, carton_sales] = await Promise.all([
                     get('products?select=*&order=name'),
                     get(`branch_products?branch_code=eq.${enc(b)}&select=*`),
                     get('suppliers?select=*&order=name'),
-                    get(`stock_moves?branch_code=eq.${enc(b)}&select=*,products(name,unit)&order=created_at.desc&limit=60`)
+                    get(`stock_moves?branch_code=eq.${enc(b)}&select=*,products(name,unit)&order=created_at.desc&limit=60`),
+                    get(`carton_sales?branch_code=eq.${enc(b)}&select=*&order=created_at.desc&limit=30`)
                 ]);
                 const br = await branchRow(b);
                 return res.status(200).json({
-                    branch: b, currency: br.currency, suppliers, moves,
+                    branch: b, currency: br.currency, suppliers, moves, carton_sales,
                     products: products.map(pr => { const st = stock.find(x => x.product_id === pr.id) || {}; return { ...pr, sell_price: st.sell_price ?? 0, avg_cost: st.avg_cost ?? 0, qty: st.qty ?? 0, reorder_level: st.reorder_level ?? 0 }; })
                 });
             }
@@ -395,6 +396,29 @@ export default async function handler(req, res) {
         need(OPS);
 
         switch (b.action) {
+            // counter sale to an Al-Farha Online order: already paid inside its total, so no cash. With an AWB the amount goes on
+            // that order's invoice; without one it comes out of the branch's Al-Farha total (migration 070)
+            case 'carton_sale': {
+                const br = await branchRow(writeBranch(b.branch));
+                const lines = cleanLines(b.lines).filter(l => l.kind === 'material' && l.product_id).map(({ product_id, qty, rate }) => ({ product_id, qty, rate }));
+                if (!lines.length) throw new UserError('Add at least one item.');
+                const awb = str(b.awb, 40).toUpperCase().replace(/[^A-Z0-9-]/g, '');
+                if (!awb && str(b.awb)) throw new UserError('That AWB is not valid.');
+                if (!awb) return res.status(200).json({ success: true, ...(await rpc('carton_total_sale', { p_branch: br.branch_code, p_currency: br.currency || 'OMR', p_lines: lines, p_user_name: userName })) });
+                const bk = (await get(`bookings?or=(awb.eq.${enc(awb)},external_ref.eq.${enc(awb)})&select=awb,source&limit=1`))[0];
+                if (!bk) throw new UserError(`${awb} is not in the ERP yet. Add the order first, or leave the AWB empty.`);
+                if (bk.source !== 'alfarhaonline') throw new UserError(`${bk.awb} is not an Al-Farha Online order.`);
+                const inv = (await get(`invoices?awb=eq.${enc(bk.awb)}&status=neq.void&select=id,invoice_no,branch_code,currency&order=issued_at.desc&limit=1`))[0];
+                if (!inv) throw new UserError(`${bk.awb} has no invoice yet. Record its payment first, or leave the AWB empty.`);
+                if (inv.branch_code !== br.branch_code) throw new UserError(`${bk.awb} was billed by ${full ? inv.branch_code : 'another branch'}, not ${br.branch_code}.`);
+                await rpc('invoice_add_cartons', { p_invoice_id: inv.id, p_lines: lines, p_user_name: userName });
+                return res.status(200).json({ success: true, awb: bk.awb, invoice_no: inv.invoice_no, currency: inv.currency, total: Math.round(lines.reduce((t, l) => t + l.qty * l.rate, 0) * 1000) / 1000 });
+            }
+            case 'carton_void': {
+                own((await get(`carton_sales?id=eq.${enc(b.id)}&select=id,branch_code`))[0]);
+                await rpc('carton_total_void', { p_id: +b.id, p_reason: b.reason || '', p_user_name: userName });
+                return res.status(200).json({ success: true });
+            }
             case 'invoice': {
                 const br = await branchRow(writeBranch(b.branch));
                 const lines = cleanLines(b.lines);

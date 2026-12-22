@@ -464,6 +464,8 @@ http.createServer((req, res) => {
                 { id:3, sku:'CTN-S', name:'Carton box — small', unit:'pcs', track_stock:true, active:true, sell_price:0.6, avg_cost:0.25, qty:12, reorder_level:40 },
                 { id:2, sku:'BUB', name:'Bubble roll', unit:'m', track_stock:false, active:true, sell_price:0.2, avg_cost:0, qty:0, reorder_level:0 },
                 { id:4, sku:'TAPE', name:'Packing tape', unit:'roll', track_stock:false, active:true, sell_price:0, avg_cost:0, qty:0, reorder_level:0 }],
+      carton_sales:[{ id:2, sale_no:'CTN-ALFSLL-000002', currency:'OMR', total:4.8, created_at:new Date().toISOString(), created_by_name:'Ali', lines:[{ description:'Carton box — large', qty:4, rate:1.2 }] },
+        { id:1, sale_no:'CTN-ALFSLL-000001', currency:'OMR', total:1.2, void:true, void_reason:'entered twice', created_at:new Date(Date.now()-864e5).toISOString(), created_by_name:'Ali', lines:[{ description:'Carton box — large', qty:1, rate:1.2 }] }],
       moves:[{ created_at:new Date().toISOString(), products:{name:'Carton box — large'}, kind:'sale', qty:-3, note:'INV-ALFSLL-000098' }, { created_at:new Date(Date.now()-864e5).toISOString(), products:{name:'Carton box — large'}, kind:'purchase', qty:100, note:'PUR-ALFSLL-000004' }] });
     if (v === 'purchases') return send({ suppliers:[{ id:1, name:'Gulf Packaging', active:true }], owed:[{ supplier_id:1, currency:'OMR', balance:30 }],
       purchases:[{ id:4, purchase_no:'PUR-ALFSLL-000004', purchase_date:new Date().toISOString().slice(0,10), suppliers:{name:'Gulf Packaging'}, bill_ref:'B-77', lines:[{qty:100,description:'Carton box — large'},{qty:1,description:'Bubble roll'}], currency:'OMR', total:60, paid:30, balance:30, status:'partial' }] });
@@ -487,6 +489,8 @@ http.createServer((req, res) => {
   if (u.pathname === '/api/accounts') {
     const v = u.searchParams.get('view') || 'overview', T = (d) => new Date(Date.now() - d * 864e5).toISOString();
     if (req.method === 'POST') { let b=''; req.on('data',c=>b+=c); req.on('end',()=>{ const j=JSON.parse(b||'{}');
+      if (j.action==='carton_sale') { const t = j.lines.reduce((s,l)=>s+l.qty*l.rate,0); if (j.awb==='999') { res.statusCode = 400; return send({ error:'999 is not in the ERP yet. Add the order first, or leave the AWB empty.' }); } return send(j.awb ? { success:true, awb:j.awb, invoice_no:'INV-ALFSLL-000381', currency:'OMR', total:t } : { success:true, id:3, sale_no:'CTN-ALFSLL-000003', currency:'OMR', total:t }); }
+      if (j.action==='carton_void') return send({ success:true });
       if (j.action==='invoice') return send({ success:true, id:101, invoice_no:'INV-ALFSLL-000101', total:3, payment: j.pay_method==='credit'?null:{ receipt_no:'RCT-ALFSLL-000090' } });
       if (j.action==='payment') return send({ success:true, receipt_no:'RCT-ALFSLL-000091', amount:+j.amount, currency:'OMR' });
       if (j.action==='expense') return send({ success:true, expense_no:'EXP-ALFSLL-000012', ...(j.links ? { linked: j.links.mawb ? { consolidation_id: 22 } : { shares: j.links.awbs.map(a => ({ awb: a })) } } : {}) });

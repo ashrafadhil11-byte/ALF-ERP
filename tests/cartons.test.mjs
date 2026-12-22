@@ -60,3 +60,41 @@ test('cartons route: refused for another branch\'s invoice, a counter booking, o
         assert.ok(!calls.some(c => c.url.includes('invoice_set_cartons')));
     }
 });
+
+// ---------- counter sale to an Al-Farha order ----------
+const { default: accounts } = await import('../api/_routes/accounts.js');
+const MGR = { ...STAFF, role: 'branch_manager' };
+const sale = async (body) => {
+    const r = { code: 200, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; }, setHeader() {} };
+    await accounts({ method: 'POST', query: {}, headers: { authorization: 'Bearer t' }, body: { action: 'carton_sale', lines: [{ kind: 'material', product_id: '5', qty: '2', rate: '2.2' }], ...body } }, r); return r;
+};
+const BASE = { '/rest/v1/employees?id=eq.u1': [MGR], 'branches?branch_code=eq.ALFSLL': [{ branch_code: 'ALFSLL', currency: 'OMR' }], 'rpc/carton_total_sale': { sale_no: 'CTN-1', total: 4.4 }, 'rpc/invoice_add_cartons': {} };
+const rpcs = (calls) => calls.map(c => c.url.split('/rpc/')[1]).filter(Boolean);
+
+test('counter sale, Al-Farha order: no AWB comes out of the branch total', async () => {
+    const calls = fake(BASE);
+    const r = await sale({});
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+    assert.equal(r.body.sale_no, 'CTN-1');
+    assert.deepEqual(rpcs(calls), ['carton_total_sale']);
+});
+test('counter sale, Al-Farha order: with an AWB it goes on that invoice', async () => {
+    const calls = fake(BASE);
+    const r = await sale({ awb: ' 31216416 ' });
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+    assert.equal(r.body.total, 4.4);
+    assert.deepEqual(calls.find(c => c.url.includes('invoice_add_cartons')).body, { p_invoice_id: 381, p_lines: [{ product_id: 5, qty: 2, rate: 2.2 }], p_user_name: 'Aisha' });
+    assert.deepEqual(rpcs(calls), ['invoice_add_cartons']);
+});
+test('counter sale, Al-Farha order: a wrong AWB saves nothing', async () => {
+    for (const over of [{ 'bookings?or=(awb.eq.31216416': [] }, { 'bookings?or=(awb.eq.31216416': [{ awb: '31216416', source: 'manual' }] },
+        { 'invoices?awb=eq.31216416': [] }, { 'invoices?awb=eq.31216416': [{ id: 1, branch_code: 'ALFSNY' }] }]) {
+        const calls = fake({ ...BASE, ...over });
+        assert.equal((await sale({ awb: '31216416' })).code, 400);
+        assert.deepEqual(rpcs(calls), []);
+    }
+    const calls = fake(BASE);
+    assert.equal((await sale({ awb: '///' })).code, 400);
+    assert.equal((await sale({ lines: [] })).code, 400);
+    assert.deepEqual(rpcs(calls), []);
+});

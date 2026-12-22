@@ -3,6 +3,7 @@
 // inventory (stock, movements, warehouse requests, balances), purchases, reports, journal and chart of accounts.
 // One shared form popup (#formModal) is filled by each action, like the old form(title, sub, body, save).
 // Data: /api/accounts?view=… and POST /api/accounts { action }
+import { ScanInput } from '../components/fields/Scan';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { AppFrame } from '../components/frame/AppFrame';
@@ -122,6 +123,23 @@ function PurchaseLines({ d }: { d: any }) {
     return <>
         <div id="puLines" className="space-y-2" onInput={calc}>{rows.map(({ k }) => <PurchaseRow key={k} products={products} onRemove={() => remove(k)} />)}</div>
         <div className="flex justify-between items-center mt-2"><button type="button" className="btn btn-light btn-sm" onClick={() => push({})}><Icon name="plus" />Add item</button><span id="puTotal" className="text-sm font-extrabold">{total}</span></div>
+    </>;
+}
+
+// Counter sale: who it is for. Walk-in customer: name and phone (optional) and how they paid. Al-Farha order: the cartons are
+// already paid inside the online total, so no payment; the AWB is optional (empty = the branch's Al-Farha total).
+function SaleBuyer({ walkin }: { walkin: ReactNode }) {
+    const [who, setWho] = useState<'walkin' | 'alfarha'>('walkin');
+    return <>
+        <input type="hidden" id="saWho" value={who} readOnly />
+        <div className="grid grid-cols-2 gap-1.5 bg-[#F8F8FA] p-1.5 rounded-full" role="group" aria-label="Who is buying">
+            {([['walkin', 'Walk-in customer'], ['alfarha', 'Al-Farha order']] as const).map(([k, l]) => <button key={k} type="button" className="opt py-2.5 rounded-full text-xs font-extrabold" data-who={k} aria-pressed={who === k} onClick={() => setWho(k)}>{l}</button>)}
+        </div>
+        <div className={`mt-4 ${who === 'walkin' ? '' : 'hidden'}`}>{walkin}</div>
+        {who === 'alfarha' && <div className="mt-4" data-alfarha>
+            {field('saAwb', <>AWB <span className="font-medium text-gray-400">(optional)</span></>, <ScanInput mode="fill" inputProps={{ id: 'saAwb', className: 'field', placeholder: 'Empty = in the Al-Farha total', autoComplete: 'off', onKeyDown: e => { if (e.key === 'Enter') e.preventDefault(); } }} />)}
+            <p className="text-[11px] text-gray-500 mt-2">Already paid in the Al-Farha Online total, so no cash is added. With an AWB the amount goes on that order; without one it comes out of the branch's Al-Farha total.</p>
+        </div>}
     </>;
 }
 
@@ -712,20 +730,26 @@ function AccountsPage({ only }: { only?: string }) {
         const d = await ensureMaterials();
         const sellable = d.products.filter((p: any) => p.active && +p.sell_price > 0);
         if (!sellable.length) return toast(false, 'Set a sell price on at least one packing material first.');
-        const customer = <>{field('saName', 'Customer', <input id="saName" className="field" placeholder="Walk-in" />)}{field('saPhone', 'Phone', <PhoneField ref={h => { phones.saPhone = h; }} country="OM" inputProps={{ id: 'saPhone', className: 'field', placeholder: 'Mobile number' }} />)}</>;
-        form('Counter sale', phone ? `Packing materials · ${curBranch()}` : `Packing materials sold at ${curBranch()} (walk-in customers).`, phone ? <>
-            <p className="sd-label mb-2">Tap what the customer is buying</p><SaleLinesPhone d={d} sellable={sellable} />
-            <p className="sd-label mt-5 mb-2">Payment</p><PayChips id="saPay" />
-            <div className="mt-3"><BankPickFor methodId="saPay" branch={curBranch} id="saBank" /></div>
-            <p className="sd-label mt-5 mb-2">Customer <span className="normal-case font-medium text-gray-400">(optional)</span></p>
-            <div className="grid grid-cols-1 gap-3">{customer}</div></> : <>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">{field('saName', 'Customer', <input id="saName" className="field" placeholder="Walk-in" />)}{field('saPhone', 'Phone', <PhoneField ref={h => { phones.saPhone = h; }} country="OM" inputProps={{ id: 'saPhone', className: 'field', placeholder: 'Mobile number' }} />)}
+        const customer = <>{field('saName', 'Customer name (optional)', <input id="saName" className="field" placeholder="Walk-in" />)}{field('saPhone', 'Phone (optional)', <PhoneField ref={h => { phones.saPhone = h; }} country="OM" inputProps={{ id: 'saPhone', className: 'field', placeholder: 'Mobile number' }} />)}</>;
+        form('Counter sale', phone ? `Packing materials · ${curBranch()}` : `Packing materials sold at ${curBranch()}.`, phone ? <>
+            <p className="sd-label mb-2">Who is buying</p><SaleBuyer walkin={<>
+                <div className="grid grid-cols-1 gap-3">{customer}</div>
+                <p className="sd-label mt-5 mb-2">Payment</p><PayChips id="saPay" />
+                <div className="mt-3"><BankPickFor methodId="saPay" branch={curBranch} id="saBank" /></div></>} />
+            <p className="sd-label mt-5 mb-2">Tap what is being sold</p><SaleLinesPhone d={d} sellable={sellable} /></> : <>
+            <SaleBuyer walkin={<div className="grid grid-cols-1 sm:grid-cols-3 gap-4">{customer}
                 {field('saPay', 'Payment', <select id="saPay" className="field"><option value="cash">Cash</option><option value="card">Card</option><option value="bank">Bank</option><option value="credit">Credit</option></select>)}
-                <BankPickFor methodId="saPay" branch={curBranch} id="saBank" /></div>
+                <BankPickFor methodId="saPay" branch={curBranch} id="saBank" /></div>} />
             <p className="sd-label mt-5 mb-2">Items</p><SaleLines d={d} sellable={sellable} /></>,
         async () => {
             const lines = [...document.querySelectorAll('#saLines [data-sl]')].map(x => ({ kind: 'material', product_id: (x.querySelector('[data-k=product_id]') as HTMLSelectElement).value, qty: (x.querySelector('[data-k=qty]') as HTMLInputElement).value, rate: (x.querySelector('[data-k=rate]') as HTMLInputElement).value })).filter(l => +l.qty > 0);
             if (!lines.length) { toast(false, 'Add at least one item.'); return false; }
+            if (val('saWho') === 'alfarha') {
+                const c = await post({ action: 'carton_sale', branch: curBranch(), awb: val('saAwb').trim(), lines });
+                toast(true, c.awb ? `${money(c.currency, c.total)} of cartons put on ${c.awb}. Its total is the same.` : `${c.sale_no}: ${money(c.currency, c.total)} taken from the Al-Farha total. No cash added.`);
+                cache.current.materials = null;
+                return;
+            }
             const r = await post({ action: 'invoice', branch: curBranch(), customer_name: val('saName') || 'Walk-in', customer_phone: phoneValue('saPhone'), pay_method: val('saPay'), pay_account: val('saBank'), card_fee_pct: val('saBankFee'), lines });
             toast(true, `${r.invoice_no} — ${money(r.currency, r.total)}${r.payment ? ' paid' : ''}.`); cache.current.materials = null;
             setTimeout(() => openInvoice(r.id), 300);
@@ -1099,6 +1123,12 @@ function AccountsPage({ only }: { only?: string }) {
                         <td className="p-3 text-right money font-extrabold" data-label="Sell price">{+p.sell_price ? fmt(d.currency, p.sell_price) : +p.qty > 0 ? <span className="text-[#D55C48] text-[11px]">set your price</span> : <span className="text-gray-300">not sold</span>}</td>
                         <td className="p-3 pr-4 text-right whitespace-nowrap" data-label=""><button type="button" className="btn btn-light btn-sm" data-price={p.id} onClick={() => setPrice(p.id)}>Price</button>{ctxRef.current.full && <>{' '}<button type="button" className="btn btn-light btn-sm" onClick={() => editProduct(p.id)}>Edit</button></>}{p.track_stock && <>{' '}<button type="button" className="btn btn-light btn-sm" onClick={() => countStock(p.id)}>Count</button></>}</td></tr>;
                 }), 'No items yet — add cartons, bubble roll, tape…')}
+                {(d.carton_sales || []).length > 0 && <><p className="sd-label mt-6 mb-2">Cartons in the Al-Farha total (no AWB)</p>
+                {table([['No.'], ['When'], ['Items'], ['By'], ['Amount', 'right'], ['']], d.carton_sales.map((c: any) => (
+                    <tr key={c.id} className={c.void ? 'opacity-50' : ''} data-ctn={c.id}><td className="p-3 pl-4 font-extrabold font-mono" data-label="No.">{c.sale_no}</td><td className="p-3" data-label="When">{day(c.created_at)}</td>
+                        <td className="p-3" data-label="Items">{c.lines.map((l: any) => `${+l.qty} × ${l.description}`).join(', ')}</td><td className="p-3" data-label="By">{c.created_by_name || ''}</td>
+                        <td className="p-3 text-right money font-extrabold" data-label="Amount">{money(c.currency, c.total)}</td>
+                        <td className="p-3 pr-4 text-right" data-label="">{c.void ? <span className="pill-tag pill-gray" title={c.void_reason || ''}>void</span> : <button type="button" className="btn btn-light btn-sm" onClick={() => voidDoc('carton_void', c.id, c.sale_no)}>Void</button>}</td></tr>)), '')}</>}
                 <p className="sd-label mt-6 mb-2">Recent stock movements</p>
                 {table([['When'], ['Item'], ['Type'], ['Qty', 'right'], ['Reference']], d.moves.slice(0, 25).map((m: any, i: number) => (
                     <tr key={i}><td className="p-3 pl-4" data-label="When">{day(m.created_at)}</td><td className="p-3" data-label="Item">{m.products?.name || ''}</td>
