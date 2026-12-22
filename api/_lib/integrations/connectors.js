@@ -843,6 +843,23 @@ export default {
             return { ok: true, message: `Sample email sent to ${to}${d.quota != null ? ` · ${d.quota} emails left today` : ''}.` };
         }
     },
+    // Customers sign in to the portal by sending us a code on WhatsApp (api/wa-hook.js receives it from Meta).
+    // Receiving only: nothing is ever sent from here, so there is no access token.
+    whatsapp_cloud: {
+        label: 'WhatsApp Cloud API (customer portal sign-in)',
+        kinds: ['notification'],
+        secrets: { app_secret: 'WA_APP_SECRET', verify_token: 'WA_VERIFY_TOKEN' },
+        requiredSecrets: ['app_secret', 'verify_token'],
+        config: { business_number: '' },
+        endpoints: {},
+        async test({ row }) {
+            const has = (k, env) => Boolean(row?.secret?.[k] || process.env[env]);
+            if (!has('app_secret', 'WA_APP_SECRET')) return { ok: false, message: 'Add the App secret (Meta app → Settings → Basic).' };
+            if (!has('verify_token', 'WA_VERIFY_TOKEN')) return { ok: false, message: 'Add a verify token: any long random word, the same one you type at Meta.' };
+            if (!/^\d{10,15}$/.test(String(row?.config?.business_number || '').replace(/\D/g, ''))) return { ok: false, message: 'Add the business number with its country code, e.g. 96890000000.' };
+            return { ok: true, message: 'Settings are complete. To check Meta reaches us, press "Verify and save" on the webhook page at Meta, then sign in to the portal once.' };
+        }
+    },
     claude: {
         label: 'Claude (Anthropic) — AI assistant',
         kinds: ['ai'],

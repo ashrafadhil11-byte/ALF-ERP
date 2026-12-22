@@ -1,4 +1,5 @@
-// File: api/router.js — the ONLY Vercel function (Hobby plan allows 12).
+// File: api/router.js — the Vercel function behind every route but one (Hobby plan allows 12):
+// api/wa-hook.js is its own function, because Meta's signature needs the request exactly as it was sent.
 // vercel.json rewrites /api/<name> → /api/router?__route=<name>; each handler lives in api/_routes/<name>.js.
 // To add an endpoint: create api/_routes/<name>.js, import it below, add it to ROUTES.
 import { withAudit } from './_lib/audit.js';
@@ -30,6 +31,7 @@ import notifications from './_routes/notifications.js';
 import postalLookup from './_routes/postal-lookup.js';
 import scanner from './_routes/scanner.js';
 import profile from './_routes/profile.js';
+import portal from './_routes/portal.js';
 import push from './_routes/push.js';
 import status from './_routes/status.js';
 import summary from './_routes/summary.js';
@@ -67,6 +69,7 @@ const ROUTES = {
     pickups,
     packing,
     'postal-lookup': postalLookup,
+    portal,
     profile,
     push,
     status,

@@ -27,6 +27,12 @@ function resolveSecrets(conn, row) {
     return out;
 }
 
+/** Settings of an ACTIVE integration for code that receives instead of calling (webhooks); null when it is off. */
+export async function activeSettings(connectorId) {
+    const conn = CONNECTORS[connectorId], row = await loadIntegration(connectorId);
+    return conn && row?.active ? { secrets: resolveSecrets(conn, row), config: { ...(conn.config || {}), ...(row.config || {}) } } : null;
+}
+
 /**
  * Calls one endpoint of one connector.
  *   await callApi('alfarhaonline', 'getOrder', { orderNo: '4120431' })
