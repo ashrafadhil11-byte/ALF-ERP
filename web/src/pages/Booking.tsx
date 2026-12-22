@@ -7,6 +7,7 @@ import { AppFrame } from '../components/frame/AppFrame';
 import { Modal } from '../components/Modal';
 import { Icon } from '../components/Icon';
 import { PageLink } from '../components/PageLink';
+import { SignOnline } from '../components/SignOnline';
 import { openPayment, PayTag, type Money } from '../components/PaymentDialog';
 import { Combobox, type ComboboxHandle } from '../components/fields/Combobox';
 import { PhoneField, type PhoneHandle } from '../components/fields/PhoneField';
@@ -377,6 +378,7 @@ export function Booking() {
             <p id="doneSub" className="text-xs text-gray-400 mt-1">{doneSub}</p>
             {doneMoney && <div className="mt-2 flex items-center justify-center gap-2"><PayTag money={doneMoney} />
                 {doneMoney.status !== 'paid' && doneMoney.invoice && <button type="button" id="donePay" className="text-[11px] font-extrabold text-[#E86D58] hover:underline" onClick={() => done && openPayment(done.awb)}>Record payment</button>}</div>}
+            {done?.awb && <div className="mt-4"><SignOnline awb={done.awb} ask /></div>}
             <div className="grid grid-cols-2 gap-2 mt-6">
                 <button type="button" className="btn btn-dark" onClick={() => done && printDoc('label', done, branch())}><Icon name="hash" />Print label</button>
                 <button type="button" className="btn btn-light" onClick={() => done && printDoc('receipt', done, branch())}><Icon name="clipboard" />Receipt</button>

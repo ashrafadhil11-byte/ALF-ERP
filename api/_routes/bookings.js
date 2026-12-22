@@ -11,6 +11,9 @@
 //   POST   { action:'import', order_nos:[...], branch?, intake_mode? }            bulk import without review
 //   POST   { action:'watch', awb, on }                                            Notify me: every update of this shipment
 //                                                                                  goes to my bell / phone (or stop)
+//   POST   { action:'esign_send', awb }                                         shipper not in the office: a private link to sign
+//                                                                                  the Declaration online (message for WhatsApp, staff tap Send)
+//   GET    ?esign=XXX                     the booking's online-signing state (_lib/esign.js)
 //   PATCH  { awb, fields }                edit details (logged on the timeline)
 //   DELETE ?awb=XXX                       delete (managers and admins only)
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
@@ -21,6 +24,7 @@ import { cleanOrderNo, cleanFields } from '../_lib/booking-map.js';
 import { customerUpdates } from '../_lib/customerEmail.js';
 import { customerView } from '../_lib/customerView.js';
 import { validEmail } from '../_lib/customerEmail.js';
+import { esignSend, esignStatus } from '../_lib/esign.js';
 
 // not "active" any more (same list as dashboard_summary's "closed")
 const ACTIVE_CLOSED = ['DELIVERED', 'REVIEW_REQUESTED', 'REVIEWED', 'CANCELLED', 'RETURNED_TO_SHIPPER'];
@@ -152,6 +156,10 @@ export default async function handler(req, res) {
                 delete view.review;
                 return res.status(200).json(view);
             }
+            if (q.esign) {
+                const booking = await findBooking(q.esign);
+                return res.status(200).json({ awb: booking.awb, esign: await esignStatus(booking) });
+            }
             if (q.awb) {
                 const booking = await findBooking(q.awb);
                 const [ev, watch, bx] = await Promise.all([
@@ -226,6 +234,15 @@ export default async function handler(req, res) {
             try {
                 const out = await bookingPayment({ booking, branch, userName, amount: body.amount, method: body.method, reference: body.reference, charge: body.charge, account: body.pay_account, roundOff: body.round_off === true, roundOffBig: body.round_off_big === true, cardFee: body.card_fee_pct });
                 return res.status(200).json({ success: true, ...out });
+            } catch (e) { throw new UserError(e.message, e.status || 400); }
+        }
+
+        // ---------------- SIGN ONLINE (shipper not in the office) ----------------
+        if (req.method === 'POST' && body.action === 'esign_send') {
+            const booking = await findBooking(body.awb);
+            try {
+                const out = await esignSend(booking, userName);
+                return res.status(200).json({ success: true, awb: booking.awb, ...out, esign: await esignStatus(booking) });
             } catch (e) { throw new UserError(e.message, e.status || 400); }
         }
 
