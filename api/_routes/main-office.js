@@ -12,6 +12,10 @@
 //        { action:'pay_bill', kind: cost|purchase, id, amount, pay_account, reference }
 //        { action:'pay_agent', supplier_id, amount, pay_account, reference, alloc?:[{kind, id, amount}] }
 //              one amount to an agent: oldest bills first, or as split in alloc; all saved or none (RPC agent_pay)
+//        { action:'chitty_save', name, organiser, monthly, months, start, notes }   Chitty / Kuri (Main Office only)
+//        { action:'chitty_pay', id, amount, pay_account, date, reference }   an instalment (money put aside, not a cost)
+//        { action:'chitty_win', id, amount, account, date }   the lot is won: the pot comes in
+//        { action:'reserve_move', dir: in|out, account, amount, notes }   the reserve fund (1030): Main Office page only
 //        { action:'transfer', from_account, to_branch, to_account, amount, reference, notes, date }
 //        { action:'transfer_cancel', id, reason }                   a float sent to a branch, not received yet
 //        { action:'bill_split', supplier_id, cost_type, bill_ref, date, description, consolidation_id?, shares:[{branch, amount}] }
@@ -25,6 +29,7 @@
 //        { action:'cash_reopen', date }                             admins: the last closed day opens again
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { canMainOffice, isSuperAdmin, mainOfficeOf, pinAction } from '../_lib/pin.js';
+import { awbWeights, linkExpense, resolveLinks } from '../_lib/expenseLinks.js';
 import { addDaybooks, countDenominations, keepsMaterials, mergeClosings } from '../_lib/daybook.js';
 import { cardFeePct } from '../_lib/accounts.js';
 
@@ -121,7 +126,7 @@ export default async function handler(req, res) {
                     get('accounts?type=eq.expense&active=is.true&select=code,name&order=code'),
                     get(`branches?currency=eq.${enc(mo.currency || 'OMR')}&select=branch_code,branch_name,branch_type&order=branch_name`)
                 ]);
-                return res.status(200).json({ expenses: expenses.map(x => ({ ...x, branch_name: br[x.branch_code] || x.branch_code })), categories, branches, money: await rpc('money_balances', { p_branch: M }) });
+                return res.status(200).json({ expenses: expenses.map(x => ({ ...x, branch_name: br[x.branch_code] || x.branch_code })), categories, branches, money: await rpc('money_balances', { p_branch: M }), chitties: await rpc('chitty_list', { p_branch: M }) });
             }
             if (q.view === 'transfers') {
                 const [transfers, br, branches, banks] = await Promise.all([
@@ -144,9 +149,12 @@ export default async function handler(req, res) {
                         ...accts.map(a => ({ ...a, kind: 'bank' }))
                     ].map(a => ({ ...a, branch_name: br[a.branch_code] || a.branch_code, balance: balances[`${a.branch_code}|${a.account_code}`] ?? 0 })),
                     branches: (await get('branches?select=branch_code,branch_name,branch_type&order=branch_name')),
+                    reserve: { account_code: '1030', currency: mo.currency, balance: +(await rpc('reserve_balance', { p_branch: M })) || 0 },
+                    money: await rpc('money_balances', { p_branch: M }),   // Main Office cash / banks, for the reserve fund's move in / out
                     can_set_balance: isSuperAdmin(session)
                 });
             }
+            if (q.view === 'awb_weights') return res.status(200).json({ rows: await awbWeights(get, q.awbs) });
             if (q.view === 'statement') {
                 const branch = String(q.branch || M), account = String(q.account || '1000');
                 if (branch !== M && !(await get(`money_accounts?branch_code=eq.${enc(branch)}&account_code=eq.${enc(account)}&select=id`)).length) throw new UserError('Not a bank account of that location.');
@@ -202,13 +210,26 @@ export default async function handler(req, res) {
             case 'reject_request':
                 await rpc('payment_request_decline', { p_id: +b.id, p_status: 'rejected', p_reason: str(b.reason), p_user_name: userName });
                 return res.status(200).json({ success: true });
-            case 'expense':
-                return res.status(200).json({ success: true, ...(await rpc('expense_record_from', {
+            case 'expense': {
+                // links: { awbs:[...] } | { mawb } — transport / handling / customs shared to shipments
+                const resolved = await resolveLinks(get, b.links, { account: b.account_code, err: (m) => new UserError(m) });
+                const out = await rpc('expense_record_from', {
                     p_branch: String(b.branch || M), p_account: String(b.account_code || ''), p_amount: num(b.amount), p_pay_branch: M, p_pay_account: String(b.pay_account || ''),
                     p_paid_to: str(b.paid_to), p_reference: str(b.reference), p_date: b.date || null, p_notes: str(b.notes), p_user_name: userName
-                })) });
+                });
+                const linked = await linkExpense(rpc, out, resolved, userName);
+                return res.status(200).json({ success: true, ...out, ...(linked ? { linked } : {}) });
+            }
             case 'pay_bill':
                 return res.status(200).json({ success: true, ...(await rpc('bill_pay_from', { p_kind: b.kind === 'purchase' ? 'purchase' : 'cost', p_id: +b.id, p_amount: num(b.amount), p_pay_branch: M, p_pay_account: String(b.pay_account || ''), p_reference: str(b.reference), p_user_name: userName })) });
+            case 'chitty_save':
+                return res.status(200).json({ success: true, ...(await rpc('chitty_save', { p_branch: M, p_name: str(b.name), p_organiser: str(b.organiser), p_monthly: num(b.monthly), p_months: Math.trunc(num(b.months)), p_start: b.start ? `${String(b.start).slice(0, 7)}-01` : null, p_notes: str(b.notes), p_user_name: userName })) });
+            case 'chitty_pay':
+                return res.status(200).json({ success: true, ...(await rpc('chitty_pay', { p_id: +b.id, p_amount: num(b.amount), p_pay_account: String(b.pay_account || ''), p_date: b.date || null, p_reference: str(b.reference), p_user_name: userName })) });
+            case 'chitty_win':
+                return res.status(200).json({ success: true, ...(await rpc('chitty_win', { p_id: +b.id, p_amount: num(b.amount), p_account: String(b.account || ''), p_date: b.date || null, p_user_name: userName })) });
+            case 'reserve_move':
+                return res.status(200).json({ success: true, ...(await rpc('reserve_move', { p_branch: M, p_dir: b.dir === 'out' ? 'out' : 'in', p_account: String(b.account || ''), p_amount: num(b.amount), p_notes: str(b.notes), p_user_name: userName })) });
             case 'pay_agent': {
                 const alloc = Array.isArray(b.alloc) ? b.alloc.slice(0, 100).map(a => ({ kind: a.kind === 'purchase' ? 'purchase' : 'cost', id: +a.id, amount: num(a.amount) })) : null;
                 return res.status(200).json({ success: true, ...(await rpc('agent_pay', { p_supplier_id: +b.supplier_id || null, p_amount: num(b.amount), p_pay_branch: M, p_pay_account: String(b.pay_account || ''), p_reference: str(b.reference), p_user_name: userName, p_alloc: alloc })) });

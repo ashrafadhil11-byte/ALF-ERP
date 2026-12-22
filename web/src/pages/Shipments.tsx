@@ -29,6 +29,7 @@ import { whatsapp as openWhatsapp } from '../lib/whatsapp';
 import { usePhone } from '../lib/usePhone';
 import { PhoneHero } from '../components/PhoneHero';
 import { welcomeMessage, customerPhone } from '../lib/welcomeMessage';
+import { statusMessage, type CustomerView } from '../lib/statusMessage';
 
 const STAGES = ['', 'Booking', 'Pickup', 'Origin', 'Export', 'Transit', 'Destination', 'Last Mile', 'Delivered', 'Review'];
 const FIELDS = ['package_type', 'weight', 'pieces', 'shipper', 'shipper_phone', 'origin_city', 'origin_country', 'consignee', 'consignee_phone', 'consignee_address', 'dest_city', 'dest_country', 'declared_value', 'amount'] as const;
@@ -369,12 +370,16 @@ export function Shipments() {
             toast(true, `${a} deleted.`); loadList(); closeDrawer();
         } catch (e) { toast(false, (e as Error).message); }
     }
-    function whatsapp(a: string) { // same confirmation message idea as the old mobile booking screen
+    // the shipment's current status, in the customer's words (the tracking site's steps); staff check it, then send
+    async function whatsapp(a: string) {
         const b = listCache.current.find(x => x.awb === a); if (!b) return;
-        let phone = String(b.shipper_phone || '').replace(/[^0-9]/g, '');
-        if (phone.length === 8) phone = '968' + phone; // Omani local number
-        const text = welcomeMessage({ ...b, awb: a });
-        openWhatsapp(phone, text);
+        const phone = customerPhone(b.shipper_phone);
+        let view: CustomerView;
+        try { view = await api('/api/bookings?' + new URLSearchParams({ customer_status: a })); }
+        catch (e) { toast(false, (e as Error).message); return; }
+        const text = statusMessage({ ...b, awb: a }, view);
+        if (await confirm({ title: `Status update for ${a}`, message: <>{'Send '}<b>{b.shipper || 'the customer'}</b>{' this update on WhatsApp?'}<span className="block bg-[#F0FDF4] rounded-2xl p-3 mt-2 text-xs text-gray-700 whitespace-pre-line max-h-60 overflow-y-auto">{text}</span></>, confirmText: 'Send on WhatsApp' }))
+            openWhatsapp(phone, text);
     }
 
     // ---------- shipment card drawer (web/src/components/ShipmentDrawer.tsx) ----------

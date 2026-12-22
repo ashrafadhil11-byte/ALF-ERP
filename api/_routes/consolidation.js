@@ -89,6 +89,12 @@ export default async function handler(req, res) {
                     fetch(`${rest}/rpc/consolidation_branch_shares`, { method: 'POST', headers: serviceHeaders(), body: JSON.stringify({ p_id: Number(q.id) }) }).then(r => r.ok ? r.json() : []),
                     get('branches?select=branch_code,branch_name,branch_type')
                 ]);
+                // expenses shared to this load (Add expense → MAWB / load) count with its bills
+                const linked = (await get(`expense_links?consolidation_id=eq.${enc(q.id)}&select=id,currency,amount,expenses(expense_no,branch_code,account_code,paid_to,reference,expense_date,void,accounts(name))`))
+                    .filter(l => l.expenses && !l.expenses.void)
+                    .map(l => ({ bill_no: l.expenses.expense_no, branch_code: l.expenses.branch_code, cost_type: l.expenses.accounts?.name || l.expenses.account_code, description: l.expenses.paid_to || null, bill_ref: l.expenses.reference || null,
+                        bill_date: l.expenses.expense_date, currency: l.currency, amount: l.amount, paid: l.amount, status: 'paid', expense: true }));
+                costs.push(...linked);
                 const nm = Object.fromEntries(names.map(x => [x.branch_code, x.branch_name]));
                 const packing = await packingSummaries(items.map(i => i.bookings?.id).filter(Boolean)).catch(() => ({}));
                 const labels = await get(`consolidation_boxes?consolidation_id=eq.${enc(q.id)}&select=booking_id,piece_no,label,seq&order=seq.asc`);

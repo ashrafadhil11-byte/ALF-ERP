@@ -5,6 +5,7 @@
 // A password sign-in on a phone that has a PIN keeps that PIN. ChangePin (profile) sets a new one.
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { usePublicPage } from '../lib/publicPage';
+import { buzz } from '../lib/haptic';
 import { changePin, device, dropDevice, keepSignIn, pinSignIn, renewPin, setupPin, PIN_LENGTH, type SignIn } from '../lib/appLock';
 
 const CORAL = '#D55C48', PLUM = '#3B1F5E';
@@ -74,6 +75,7 @@ function usePin(done: (pin: string) => void, busy: boolean) {
     const [pin, setPin] = useState('');
     const key = (k: string) => {
         if (busy) return;
+        buzz('tap');
         setPin(p => {
             const v = k === 'del' ? p.slice(0, -1) : (p + k).slice(0, PIN_LENGTH);
             if (v.length === PIN_LENGTH && p.length < PIN_LENGTH) setTimeout(() => done(v), 120);
@@ -96,10 +98,10 @@ function PinUnlock({ name, onPassword }: { name: string; onPassword: () => void 
     const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [shake, setShake] = useState(false);
     const p = usePin(async (pin) => {
         setBusy(true); setErr('');
-        try { await pinSignIn(pin); window.location.replace(nextPage()); }
+        try { await pinSignIn(pin); buzz('ok'); window.location.replace(nextPage()); }
         catch (e) {
             const forget = (e as { forget?: boolean }).forget;
-            setErr((e as Error).message); setShake(true); setTimeout(() => setShake(false), 400); p.clear(); setBusy(false);
+            setErr((e as Error).message); setShake(true); buzz('error'); setTimeout(() => setShake(false), 400); p.clear(); setBusy(false);
             if (forget) setTimeout(onPassword, 1600);
         }
     }, busy);
@@ -120,12 +122,12 @@ function PinUnlock({ name, onPassword }: { name: string; onPassword: () => void 
 
 function SetPin({ name, refresh }: { name: string; refresh: string }) {
     const [firstPin, setFirstPin] = useState(''), [busy, setBusy] = useState(false), [err, setErr] = useState(''), [shake, setShake] = useState(false);
-    const fail = (m: string) => { setErr(m); setShake(true); setTimeout(() => setShake(false), 400); };
+    const fail = (m: string) => { setErr(m); setShake(true); buzz('error'); setTimeout(() => setShake(false), 400); };
     const p = usePin(async (pin) => {
         if (!firstPin) { setFirstPin(pin); setErr(''); p.clear(); return; }
         if (pin !== firstPin) { fail('The PINs did not match. Start again.'); setFirstPin(''); p.clear(); return; }
         setBusy(true);
-        try { await setupPin(pin, refresh, name); window.location.replace(nextPage()); }
+        try { await setupPin(pin, refresh, name); buzz('ok'); window.location.replace(nextPage()); }
         catch (e) { fail((e as Error).message); setFirstPin(''); p.clear(); setBusy(false); }
     }, busy);
     return (
@@ -230,7 +232,7 @@ export function ChangePin({ onClose }: { onClose: (changed: boolean) => void }) 
     const [newPin, setNewPin] = useState(''), [password, setPassword] = useState('');
     const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [shake, setShake] = useState(false);
     useEffect(() => { resetZoom(); }, [step]);
-    const fail = (m: string) => { setErr(m); setShake(true); setTimeout(() => setShake(false), 400); };
+    const fail = (m: string) => { setErr(m); setShake(true); buzz('error'); setTimeout(() => setShake(false), 400); };
     const save = async (c: { pin: string } | { password: string }, pin: string) => {
         setBusy(true);
         try { await changePin(c, pin); onClose(true); }

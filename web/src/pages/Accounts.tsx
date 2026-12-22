@@ -16,6 +16,7 @@ import { api } from '../lib/api';
 import { useLive } from '../lib/live';
 import { confirm } from '../lib/dialogs';
 import { markClean } from '../lib/guard';
+import { ExpenseShipments, linksValue } from '../components/ExpenseShipments';
 import { toast } from '../lib/toast';
 import { usePhone } from '../lib/usePhone';
 import './accounts.css';
@@ -486,10 +487,12 @@ function AccountsPage({ only }: { only?: string }) {
                 {field('eDate', 'Date', <input id="eDate" type="date" className="field" defaultValue={iso(new Date())} />)}
                 {field('eTo', 'Paid to', <input id="eTo" className="field" placeholder="e.g. Shell, landlord" />)}
                 {field('eRef', 'Bill / reference no.', <input id="eRef" className="field" />)}
-                <div className="sm:col-span-2">{field('eNotes', 'Notes', <input id="eNotes" className="field" />)}</div></div>,
+                <div className="sm:col-span-2">{field('eNotes', 'Notes', <input id="eNotes" className="field" />)}</div>
+                <ExpenseShipments id="eLinks" categoryId="eCat" amountId="eAmt" fmt={n => n.toFixed(3)}
+                    lookup={async (awbs) => (await api(`/api/accounts?view=awb_weights&awbs=${encodeURIComponent(awbs.join(','))}&${qs()}`)).rows} /></div>,
             async () => {
-                const r = await post({ action: 'expense', branch: xb(), account_code: val('eCat'), amount: val('eAmt'), method: val('eMethod'), date: val('eDate'), paid_to: val('eTo'), reference: val('eRef'), notes: val('eNotes') });
-                toast(true, `${r.expense_no} saved.`);
+                const r = await post({ action: 'expense', branch: xb(), account_code: val('eCat'), amount: val('eAmt'), method: val('eMethod'), date: val('eDate'), paid_to: val('eTo'), reference: val('eRef'), notes: val('eNotes'), links: linksValue('eLinks') });
+                toast(true, `${r.expense_no} saved${r.linked ? (r.linked.shares ? ` · shared to ${r.linked.shares.length} shipment${r.linked.shares.length === 1 ? '' : 's'}` : ' · added to the load\'s costs') : ''}.`);
             });
     };
     const voidDoc = (action: string, id: any, no: string) => {

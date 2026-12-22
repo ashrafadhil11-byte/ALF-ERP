@@ -8,6 +8,7 @@
 //   Cash & bank   all cash and bank accounts, statements, add a bank account (Main Office or a branch)
 //   Cash closing  the daily count of Main Office Cash
 // Data: /api/main-office with the unlock token in the x-office-token header.
+import { ExpenseShipments, linksValue } from '../components/ExpenseShipments';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { PinInput } from '../components/fields/PinInput';
@@ -30,7 +31,7 @@ type Mode = 'enter' | 'set' | 'change';
 type Tab = 'overview' | 'approvals' | 'payments' | 'expenses' | 'transfers' | 'accounts' | 'cash';
 const TABS: [Tab, string][] = [['overview', 'Overview'], ['approvals', 'Approvals'], ['payments', 'Payments'], ['expenses', 'Expenses'], ['transfers', 'Transfers'], ['accounts', 'Cash & bank'], ['cash', 'Cash closing']];
 type Money = { account_code: string; name: string; kind: string; bank_name?: string; account_no?: string; balance: number };
-type Dlg = { kind: 'receive' | 'pay_request' | 'reject' | 'pay_bill' | 'pay_agent' | 'expense' | 'transfer' | 'bank' | 'statement' | 'void' | 'split' | 'balance'; data?: any };
+type Dlg = { kind: 'receive' | 'pay_request' | 'reject' | 'pay_bill' | 'pay_agent' | 'reserve' | 'chitty_new' | 'chitty_win' | 'expense' | 'transfer' | 'bank' | 'statement' | 'void' | 'split' | 'balance'; data?: any };
 const COST_TYPES: [string, string][] = [['freight', 'Freight (airline / shipping line)'], ['customs', 'Customs & clearance'], ['trucking', 'Trucking / transport'], ['handling', 'Handling / terminal'], ['other', 'Other']];
 
 function Table({ heads, children, empty }: { heads: [string, ('right' | undefined)?][]; children: ReactNode[]; empty: string }) {
@@ -207,14 +208,28 @@ export function MainOffice() {
             } else if (k === 'pay_bill') {
                 const r = await post({ action: 'pay_bill', kind: d.kind, id: d.id, amount: f.amount, pay_account: f.pay_account, reference: f.reference });
                 toast(true, `${r.payment_no}: ${money(r.amount)} paid for ${d.no}.`);
+            } else if (k === 'reserve') {
+                const r = await post({ action: 'reserve_move', dir: f.dir, account: f.account, amount: f.amount, notes: f.notes });
+                toast(true, `${money(f.amount)} moved ${f.dir === 'out' ? 'out of' : 'into'} the reserve fund. Reserve now ${money(r.balance)}.`);
             } else if (k === 'pay_agent') {
                 const bills = agentBills(f.supplier_id || ''), parts = spread(bills), total = r3(parts.reduce((t, x) => t + x, 0));
                 const r = await post({ action: 'pay_agent', supplier_id: f.supplier_id, amount: total, pay_account: f.pay_account, reference: f.reference,
                     alloc: f.mode === 'hand' ? bills.map((b, i) => ({ kind: b.kind, id: b.id, amount: parts[i] })).filter(a => a.amount > 0) : undefined });
                 toast(true, `${money(r.paid)} paid on ${r.payments.length} bill${r.payments.length === 1 ? '' : 's'}${+r.still_owed ? ` — still owed ${money(r.still_owed)}` : ' — all paid'}.`);
+            } else if (k === 'expense' && f.account_code === 'chitty') {
+                const c = (view?.d?.chitties || []).find((x: any) => String(x.id) === String(f.chitty_id));
+                const r = await post({ action: 'chitty_pay', id: f.chitty_id, amount: f.amount, pay_account: f.pay_account, date: f.date, reference: f.reference });
+                toast(true, r.settled != null ? `${c?.name}: last instalment paid. Chitty finished${+r.settled > 0 ? ` — ${money(r.settled)} kept by the organiser, booked as an expense` : +r.settled < 0 ? ` — ${money(-r.settled)} gain, booked as income` : ''}.`
+                    : `${c?.name}: month ${r.month} of ${r.months} paid. Still to pay ${money(r.still_to_pay)}.`);
+            } else if (k === 'chitty_new') {
+                await post({ action: 'chitty_save', name: f.name, organiser: f.organiser, monthly: f.monthly, months: f.months, start: f.start, notes: f.notes });
+                toast(true, `${f.name} added. Pay instalments from Add expense → Chitty / Kuri instalment.`);
+            } else if (k === 'chitty_win') {
+                const r = await post({ action: 'chitty_win', id: d.id, amount: f.amount, account: f.account, date: f.date });
+                toast(true, r.settled != null ? `${d.name}: won and fully paid — chitty finished.` : `${d.name}: ${money(f.amount)} received. ${d.months_left} instalment${d.months_left === 1 ? '' : 's'} still due.`);
             } else if (k === 'expense') {
-                const r = await post({ action: 'expense', branch: f.branch, account_code: f.account_code, amount: f.amount, pay_account: f.pay_account, paid_to: f.paid_to, reference: f.reference, date: f.date, notes: f.notes });
-                toast(true, `${r.expense_no} saved.`);
+                const r = await post({ action: 'expense', branch: f.branch, account_code: f.account_code, amount: f.amount, pay_account: f.pay_account, paid_to: f.paid_to, reference: f.reference, date: f.date, notes: f.notes, links: linksValue('fLinks') });
+                toast(true, `${r.expense_no} saved${r.linked ? (r.linked.shares ? ` · shared to ${r.linked.shares.length} shipment${r.linked.shares.length === 1 ? '' : 's'}` : ' · added to the load\'s costs') : ''}.`);
             } else if (k === 'transfer') {
                 const toBranch = f.to_branch || status.main_office.branch_code;
                 const r = await post({ action: 'transfer', from_account: f.from_account, to_branch: toBranch, to_account: f.to_account, amount: f.amount, reference: f.reference, notes: f.notes, date: f.date });
@@ -387,8 +402,33 @@ export function MainOffice() {
                     <td className="p-3 pr-4 text-right" data-label="">{b.currency === cur ? <button type="button" className="btn btn-dark btn-sm" onClick={() => openDlg('pay_bill', b, { amount: String(b.owed) })}>Pay</button> : <span className="text-[10px] text-gray-400">{b.currency}</span>}</td></tr>)])}
             </Table></>;
     }
+    function Chitties(d: any) {
+        const list = d.chitties || [];
+        const monthName = (s: string, add = 0) => { const t = new Date(s + 'T00:00:00'); t.setMonth(t.getMonth() + add); return t.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }); };
+        return <section className="mb-5" data-chitties>
+            <div className="flex items-center justify-between gap-3 mb-2"><p className="text-xs font-extrabold text-gray-500 uppercase tracking-wider">Chitty / Kuri</p>
+                <button type="button" className="btn btn-light btn-sm" onClick={() => openDlg('chitty_new', null, { start: iso().slice(0, 7) })}><Icon name="plus" />New chitty</button></div>
+            {!list.length ? <p className="text-xs text-gray-400 bg-[#F8F8FA] rounded-2xl p-4">No chitty yet. Add one, then pay each month from Add expense → Chitty / Kuri instalment.</p>
+                : <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">{list.map((c: any) => {
+                    const done = !!c.settled_at, pct = Math.min(100, Math.round(+c.paid / +c.total * 100));
+                    return <div key={c.id} className={`rounded-[1.5rem] border border-gray-100 bg-white p-4 ${done ? 'opacity-60' : ''}`} data-chitty={c.id}>
+                        <div className="flex items-start justify-between gap-3"><div><p className="font-extrabold">{c.name}</p>
+                            <p className="text-[11px] text-gray-500">{[c.organiser && `organiser: ${c.organiser}`, `${fmt(c.monthly_amount)} × ${c.months} months`, `started ${monthName(c.start_month)}`].filter(Boolean).join(' · ')}</p></div>
+                            {done ? <span className="pill-tag pill-gray">Finished</span> : c.won_date ? <span className="pill-tag pill-green">{c.months_left ? `Won · ${c.months_left} instalment${c.months_left === 1 ? '' : 's'} still due` : 'Won'}</span> : <span className="pill-tag pill-amber">Running</span>}</div>
+                        <div className="h-1.5 rounded-full bg-[#F3F4F6] mt-3 overflow-hidden" role="progressbar" aria-label={`${c.name} paid`} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><div className="h-full rounded-full bg-[#703280]" style={{ width: pct + '%' }} /></div>
+                        <div className="grid grid-cols-3 gap-2 mt-3 text-center">
+                            <div><p className="sd-label">Paid</p><p className="font-extrabold money text-sm">{fmt(c.paid)}</p><p className="text-[10px] text-gray-400">{`${c.months_paid} of ${c.months}`}</p></div>
+                            <div><p className="sd-label">Months left</p><p className="font-extrabold text-sm">{c.months_left}</p>{c.months_left > 0 && <p className="text-[10px] text-gray-400">{`ends ${monthName(c.start_month, c.months - 1)}`}</p>}</div>
+                            <div><p className="sd-label">Still to pay</p><p className="font-extrabold money text-sm">{fmt(c.still_to_pay)}</p></div></div>
+                        {c.won_date && <p className="text-[11px] text-gray-500 mt-2">{`Won ${day(c.won_date)} · received ${money(c.won_amount, c.currency)}`}{done && +c.settled_amount ? ` · ${+c.settled_amount > 0 ? `${fmt(c.settled_amount)} kept by the organiser (expense)` : `${fmt(-c.settled_amount)} gain`}` : ''}</p>}
+                        {!done && <div className="flex flex-wrap gap-2 mt-3">
+                            {c.months_left > 0 && <button type="button" className="btn btn-light btn-sm" onClick={() => openDlg('expense', null, { account_code: 'chitty', chitty_id: String(c.id), amount: String(Math.min(+c.monthly_amount, +c.still_to_pay)), date: iso() })}>Pay instalment</button>}
+                            {!c.won_date && <button type="button" className="btn btn-light btn-sm" onClick={() => openDlg('chitty_win', c, { date: iso(), account: '1000' })}>Won the lot</button>}</div>}
+                    </div>; })}</div>}
+        </section>;
+    }
     function Expenses(d: any) {
-        return <><div className="flex justify-end mb-3"><button type="button" className="btn btn-coral" onClick={() => openDlg('expense', null, { branch: status.main_office.branch_code, date: iso() })}><Icon name="plus" />Add expense</button></div>
+        return <>{Chitties(d)}<div className="flex justify-end mb-3"><button type="button" className="btn btn-coral" onClick={() => openDlg('expense', null, { branch: status.main_office.branch_code, date: iso() })}><Icon name="plus" />Add expense</button></div>
             <Table heads={[['No.'], ['Date'], ['For'], ['Category'], ['Paid to'], ['Paid from'], ['Amount', 'right'], ['']]} empty="No expenses paid by Main Office yet.">
                 {d.expenses.map((x: any) => <tr key={x.id} className={x.void ? 'opacity-50' : ''}><td className="p-3 pl-4 font-extrabold font-mono" data-label="No.">{x.expense_no}</td>
                     <td className="p-3" data-label="Date">{day(x.expense_date)}</td>
@@ -417,7 +457,16 @@ export function MainOffice() {
             </Table></>;
     }
     function Accounts(d: any) {
-        return <><div className="flex justify-end mb-3"><button type="button" className="btn btn-coral" onClick={() => openDlg('bank', null, { branch: status.main_office.branch_code })}><Icon name="plus" />Add bank account</button></div>
+        const r = d.reserve;
+        return <>{r && <div className="rounded-[1.5rem] p-5 mb-4 text-white flex flex-wrap items-center justify-between gap-4" style={{ background: 'linear-gradient(135deg,#3B1F5E,#703280)' }} data-reserve>
+                <div><p className="text-[11px] font-extrabold uppercase tracking-wider text-purple-200 flex items-center gap-1.5"><Icon name="lock" cls="w-3.5 h-3.5" />Reserve fund · Main Office only</p>
+                    <p className="text-2xl font-extrabold money mt-1">{money(r.balance, r.currency)}</p>
+                    <p className="text-[11px] text-purple-200 mt-0.5">Kept apart from Main Office cash. Not in pay-from lists, branch screens or Cash closing.</p></div>
+                <div className="flex flex-wrap gap-2">
+                    <button type="button" className="btn btn-sm bg-white !text-[#3B1F5E]" onClick={() => openDlg('reserve', r, { dir: 'in', account: '1000' })}>Move in</button>
+                    <button type="button" className="btn btn-sm bg-white/15 !text-white" disabled={!(+r.balance > 0)} onClick={() => openDlg('reserve', r, { dir: 'out', account: '1000' })}>Move out</button>
+                    <button type="button" className="btn btn-sm bg-white/15 !text-white" onClick={() => statement({ branch_code: status.main_office.branch_code, account_code: '1030', name: 'Reserve fund', currency: r.currency })}>Statement</button></div></div>}
+            <div className="flex justify-end mb-3"><button type="button" className="btn btn-coral" onClick={() => openDlg('bank', null, { branch: status.main_office.branch_code })}><Icon name="plus" />Add bank account</button></div>
             <Table heads={[['Account'], ['Held by'], ['Bank'], ['Balance', 'right'], ['']]} empty="No accounts.">
                 {d.accounts.map((a: any) => <tr key={a.branch_code + a.account_code}><td className="p-3 pl-4 font-extrabold" data-label="Account">{a.name}<span className="block text-[10px] text-gray-400 font-mono">{a.account_code}</span></td>
                     <td className="p-3" data-label="Held by">{a.branch_code === status.main_office.branch_code ? 'Main Office' : a.branch_name}</td>
@@ -458,6 +507,16 @@ export function MainOffice() {
             field('fReason', 'Reason', <input id="fReason" className="field" required value={f.reason || ''} onChange={set('reason')} />), 'Reject'];
         if (k === 'pay_bill') return [`Pay ${d.no}`, `${d.branch_name || d.branch_code} · ${d.party || 'no supplier'} · owed ${money(d.owed, d.currency)}`,
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">{field('fAmt', 'Amount', <input id="fAmt" type="number" step="0.001" min="0" className="field" required value={f.amount || ''} onChange={set('amount')} />)}{payFrom()}{field('fRef', 'Reference', <input id="fRef" className="field" value={f.reference || ''} onChange={set('reference')} />)}</div>, 'Pay'];
+        if (k === 'reserve') {
+            const out = f.dir === 'out', acct = (id: string) => field(id, out ? 'Move to' : 'Take from', <select id={id} className="field" required value={f.account || ''} onChange={set('account')}>
+                {moneyOf().filter(m => m.account_code !== '1001').map(m => <option key={m.account_code} value={m.account_code}>{`${m.account_code === '1000' ? 'Main Office Cash' : m.name} — ${money(m.balance)}`}</option>)}</select>);
+            return [out ? 'Move out of the reserve fund' : 'Move into the reserve fund', `Reserve fund now ${money(d.balance, d.currency)}.${out ? '' : ' It stays apart from Main Office cash until you move it out.'}`,
+                <div className="space-y-3"><div className="grid grid-cols-2 gap-1.5 bg-[#F8F8FA] p-1.5 rounded-full">
+                    <button type="button" className="opt py-2 rounded-full text-[11px] font-extrabold" aria-pressed={!out} onClick={() => setF(x => ({ ...x, dir: 'in' }))}>Move in</button>
+                    <button type="button" className="opt py-2 rounded-full text-[11px] font-extrabold" aria-pressed={out} onClick={() => setF(x => ({ ...x, dir: 'out' }))}>Move out</button></div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">{field('rAmt', 'Amount', <input id="rAmt" type="number" step="0.001" min="0.001" max={out ? +d.balance || undefined : undefined} className="field" required value={f.amount || ''} onChange={set('amount')} />)}{acct('rAcct')}
+                        {field('rNote', 'Note', <input id="rNote" className="field" placeholder="Optional" value={f.notes || ''} onChange={set('notes')} />)}</div></div>, out ? 'Move out' : 'Move in'];
+        }
         if (k === 'pay_agent') {
             const groups = new Map<string, { name: string; owed: number }>();
             for (const b of (view?.d?.bills || []).filter((b: any) => b.supplier_id && b.currency === cur)) {
@@ -495,17 +554,51 @@ export function MainOffice() {
                 {f.supplier_id && !bills.length && <p className="text-xs text-gray-500">Nothing owed to this agent in {cur}.</p>}
             </div>, paying > 0 && !over ? `Pay ${money(paying)}` : 'Pay'];
         }
+        if (k === 'chitty_new') {
+            return ['New chitty / kuri', 'A fixed amount every month for a set number of months. Instalments are money put aside, not a cost.', <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {field('cName', 'Name', <input id="cName" className="field" required placeholder="e.g. Muscat Kuri" value={f.name || ''} onChange={set('name')} />)}
+                {field('cOrg', 'Organiser', <input id="cOrg" className="field" placeholder="Who runs it" value={f.organiser || ''} onChange={set('organiser')} />)}
+                {field('cMon', 'Monthly amount', <input id="cMon" type="number" step="0.001" min="0.001" className="field" required value={f.monthly || ''} onChange={set('monthly')} />)}
+                {field('cN', 'Number of months', <input id="cN" type="number" step="1" min="1" max="240" className="field" required value={f.months || ''} onChange={set('months')} />)}
+                {field('cStart', 'Start month', <input id="cStart" type="month" className="field" required value={f.start || ''} onChange={set('start')} />)}
+                {field('cNotes', 'Notes', <input id="cNotes" className="field" value={f.notes || ''} onChange={set('notes')} />)}
+                {+f.monthly > 0 && +f.months > 0 && <p className="sm:col-span-2 text-[11px] text-gray-500">{`In total ${money(+f.monthly * +f.months)} over ${f.months} months.`}</p>}</div>, 'Add chitty'];
+        }
+        if (k === 'chitty_win') {
+            return [`Won the lot · ${d.name}`, `Paid in so far ${money(d.paid)} (${d.months_paid} of ${d.months}). ${d.months_left ? `${d.months_left} instalment${d.months_left === 1 ? '' : 's'} (${money(d.still_to_pay)}) will still be due after this.` : 'All instalments are paid.'}`,
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {field('wAmt', 'Amount received', <input id="wAmt" type="number" step="0.001" min="0.001" className="field" required value={f.amount || ''} onChange={set('amount')} />)}
+                    {field('wAcct', 'Received into', <select id="wAcct" className="field" required value={f.account || ''} onChange={set('account')}><option value="">Choose cash or bank…</option>
+                        {moneyOf().filter(m => m.account_code !== '1001').map(m => <option key={m.account_code} value={m.account_code}>{m.account_code === '1000' ? 'Main Office Cash' : m.name}</option>)}</select>)}
+                    {field('wDate', 'Date', <input id="wDate" type="date" className="field" max={iso()} value={f.date || ''} onChange={set('date')} />)}</div>, 'Save'];
+        }
+        if (k === 'expense' && f.account_code === 'chitty') {
+            const v = view?.d || {}, open = (v.chitties || []).filter((c: any) => !c.settled_at), c = open.find((x: any) => String(x.id) === String(f.chitty_id));
+            const pick = (id: string) => { const x = open.find((y: any) => String(y.id) === id); setF(o => ({ ...o, chitty_id: id, amount: x ? String(x.monthly_amount) : o.amount })); };
+            return ['Add expense', 'A chitty instalment is money put aside (it comes back when you win the lot), so it is not counted as a cost.', <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {field('fCat', 'Category', <select id="fCat" className="field" required value="chitty" onChange={set('account_code')}><option value="">Choose…</option><option value="chitty">Chitty / Kuri instalment</option>{(v.categories || []).map((x: any) => <option key={x.code} value={x.code}>{x.name}</option>)}</select>)}
+                {field('fChit', 'Which chitty', <select id="fChit" className="field" required value={f.chitty_id || ''} onChange={e => pick(e.target.value)}><option value="">Choose…</option>
+                    {open.map((x: any) => <option key={x.id} value={x.id}>{`${x.name} · ${fmt(x.monthly_amount)} × ${x.months} months`}</option>)}</select>)}
+                {field('fAmt', 'Amount', <input id="fAmt" type="number" step="0.001" min="0.001" max={c ? +c.still_to_pay : undefined} className="field" required value={f.amount || ''} onChange={set('amount')} />)}
+                {field('fMonth', 'Month', <input id="fMonth" className="field bg-[#F8F8FA]" readOnly value={c ? `${new Date().toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })} · ${Math.min(c.months, c.months_paid + Math.max(1, Math.floor((+f.amount || 0) / +c.monthly_amount + 0.0005)))} of ${c.months}` : '—'} />)}
+                {payFrom()}
+                {field('fDate', 'Date', <input id="fDate" type="date" className="field" max={iso()} value={f.date || ''} onChange={set('date')} />)}
+                {field('fRef', 'Receipt / reference no.', <input id="fRef" className="field" value={f.reference || ''} onChange={set('reference')} />)}
+                {!open.length && <p className="sm:col-span-2 text-[11px] font-bold text-[#D55C48]">No chitty yet. Add one on the Expenses tab (New chitty).</p>}</div>, 'Save instalment'];
+        }
         if (k === 'expense') {
             const v = view?.d || {};
             return ['Add expense', 'For Main Office itself, or a cost paid for a branch (it shows in that branch’s profit & loss and the branch owes Main Office).', <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {field('fFor', 'Cost belongs to', <select id="fFor" className="field" value={f.branch || ''} onChange={set('branch')}>{(v.branches || []).map((b: any) => <option key={b.branch_code} value={b.branch_code}>{b.branch_code === M ? 'Main Office' : b.branch_name}</option>)}</select>)}
-                {field('fCat', 'Category', <select id="fCat" className="field" required value={f.account_code || ''} onChange={set('account_code')}><option value="">Choose…</option>{(v.categories || []).map((c: any) => <option key={c.code} value={c.code}>{c.name}</option>)}</select>)}
+                {field('fCat', 'Category', <select id="fCat" className="field" required value={f.account_code || ''} onChange={e => { const val = e.target.value, open = (v.chitties || []).filter((c: any) => !c.settled_at); setF(o => ({ ...o, account_code: val, ...(val === 'chitty' && open.length === 1 ? { chitty_id: String(open[0].id), amount: String(open[0].monthly_amount) } : {}) })); }}><option value="">Choose…</option><option value="chitty">Chitty / Kuri instalment</option>{(v.categories || []).map((c: any) => <option key={c.code} value={c.code}>{c.name}</option>)}</select>)}
                 {field('fAmt', 'Amount', <input id="fAmt" type="number" step="0.001" min="0" className="field" required value={f.amount || ''} onChange={set('amount')} />)}
                 {payFrom()}
                 {field('fTo', 'Paid to', <input id="fTo" className="field" placeholder="e.g. landlord, agent" value={f.paid_to || ''} onChange={set('paid_to')} />)}
                 {field('fRef', 'Bill / reference no.', <input id="fRef" className="field" value={f.reference || ''} onChange={set('reference')} />)}
                 {field('fDate', 'Date', <input id="fDate" type="date" className="field" max={iso()} value={f.date || ''} onChange={set('date')} />)}
-                {field('fNotes', 'Notes', <input id="fNotes" className="field" value={f.notes || ''} onChange={set('notes')} />)}</div>, 'Save expense'];
+                {field('fNotes', 'Notes', <input id="fNotes" className="field" value={f.notes || ''} onChange={set('notes')} />)}
+                <ExpenseShipments id="fLinks" categoryId="fCat" amountId="fAmt" fmt={n => fmt(n)}
+                    lookup={async (awbs) => (await mo(`/api/main-office?view=awb_weights&awbs=${encodeURIComponent(awbs.join(','))}`)).rows} /></div>, 'Save expense'];
         }
         if (k === 'transfer') {
             const v = view?.d || {}, toBranch = f.to_branch || M;

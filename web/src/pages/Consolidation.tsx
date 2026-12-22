@@ -465,7 +465,7 @@ export function Consolidation() {
                         {detail && canCost && (detail.costs.length ? detail.costs.map((k: any) => (
                             <div key={k.bill_no} className="flex items-center justify-between gap-3 text-xs bg-[#F8F8FA] rounded-xl px-3 py-2">
                                 <span><b>{k.bill_no}</b>{` · ${k.cost_type}${k.suppliers?.name ? ' · ' + k.suppliers.name : ''}${k.bill_ref ? ' · bill ' + k.bill_ref : ''}${k.description ? ' · ' + k.description : ''}`}{k.split && (k.cost_bill_shares || []).length > 0 && <span className="block text-gray-400 mt-0.5">{'shared: ' + k.cost_bill_shares.map((x: any) => `${x.branch_code} ${(+x.amount).toFixed(3)}`).join(' · ')}</span>}</span>
-                                <span className="font-extrabold tabular-nums whitespace-nowrap">{money(k.currency, k.amount) + ' '}<span className={`pill-tag ${k.status === 'paid' ? 'pill-green' : 'pill-amber'}`}>{k.status === 'unpaid' ? 'owed' : k.status}</span></span></div>
+                                <span className="font-extrabold tabular-nums whitespace-nowrap">{money(k.currency, k.amount) + ' '}<span className={`pill-tag ${k.status === 'paid' ? 'pill-green' : 'pill-amber'}`}>{k.expense ? 'expense' : k.status === 'unpaid' ? 'owed' : k.status}</span></span></div>
                         )) : <p className="text-xs text-gray-400">No costs yet — add the airline / shipping line, customs, trucking bills here.</p>)}
                     </div>
                     <div id="allocBox">

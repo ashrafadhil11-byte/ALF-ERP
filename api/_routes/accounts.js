@@ -15,6 +15,7 @@
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { pickCard, priceFor, quoteShipment, cleanLines, PAY_MAP, pickPayAccount, applyCardFee } from '../_lib/accounts.js';
 import { addDaybooks, countDenominations, keepsMaterials, mergeClosings } from '../_lib/daybook.js';
+import { awbWeights, linkExpense, resolveLinks } from '../_lib/expenseLinks.js';
 
 const enc = encodeURIComponent;
 const FULL = ADMIN_ROLES;                         // super_admin, head_office
@@ -318,6 +319,7 @@ export default async function handler(req, res) {
                 return res.status(200).json({ party: { id: party.id, name: party.name, kind: party.kind, phone: party.phone, email: party.email, address: party.address, city: party.city, country: party.country, tax_no: party.tax_no },
                     branch, from, to, currencies });
             }
+            if (view === 'awb_weights') return res.status(200).json({ rows: await awbWeights(get, q.awbs, full ? null : session.branch) });
             if (view === 'costs') {
                 const [bills, cons, parties] = await Promise.all([
                     get(`cost_bills?bill_date=gte.${from}&bill_date=lte.${to}${bf(branch)}&select=*,suppliers(name),consolidations(mawb,kind),bookings(awb)&order=bill_date.desc,id.desc&limit=300`),
@@ -431,18 +433,20 @@ export default async function handler(req, res) {
             }
             case 'expense': {
                 const br = await branchRow(writeBranch(b.branch));
-                if (String(b.method || '').startsWith('acct:')) {   // one of the branch's own bank accounts
-                    return res.status(200).json({ success: true, ...(await rpc('expense_record_from', {
+                // links: { awbs:[...] } | { mawb } — transport / handling / customs shared to shipments (branch staff: their own)
+                const resolved = await resolveLinks(get, b.links, { account: b.account_code, branch: full ? null : br.branch_code, err: (m) => new UserError(m) });
+                const out = String(b.method || '').startsWith('acct:')   // one of the branch's own bank accounts
+                    ? await rpc('expense_record_from', {
                         p_branch: br.branch_code, p_account: b.account_code, p_amount: num(b.amount), p_pay_branch: br.branch_code, p_pay_account: String(b.method).slice(5),
                         p_paid_to: b.paid_to || null, p_reference: b.reference || null, p_date: b.date || null, p_notes: b.notes || null, p_user_name: userName
-                    })) });
-                }
-                const out = await rpc('expense_record', {
-                    p_branch: br.branch_code, p_account: b.account_code, p_currency: br.currency || 'OMR', p_amount: num(b.amount),
-                    p_method: PAY_MAP[b.method] || b.method, p_paid_to: b.paid_to || null, p_reference: b.reference || null,
-                    p_date: b.date || null, p_notes: b.notes || null, p_user_name: userName
-                });
-                return res.status(200).json({ success: true, ...out });
+                    })
+                    : await rpc('expense_record', {
+                        p_branch: br.branch_code, p_account: b.account_code, p_currency: br.currency || 'OMR', p_amount: num(b.amount),
+                        p_method: PAY_MAP[b.method] || b.method, p_paid_to: b.paid_to || null, p_reference: b.reference || null,
+                        p_date: b.date || null, p_notes: b.notes || null, p_user_name: userName
+                    });
+                const linked = await linkExpense(rpc, out, resolved, userName);
+                return res.status(200).json({ success: true, ...out, ...(linked ? { linked } : {}) });
             }
             // ---------- the branch's money and Main Office (send cash, confirm a float, ask Main Office to pay) ----------
             case 'cash_send_split': {

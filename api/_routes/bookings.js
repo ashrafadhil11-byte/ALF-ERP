@@ -4,6 +4,7 @@
 //                                         view=lastmile: "Out for Delivery" — with the local delivery team (stage 7, not an exception)
 //                                         view=delivered: delivered in the last 30 days (with delivered_on)
 //   GET    ?awb=XXX                       one booking + tracking timeline
+//   GET    ?customer_status=XXX           what the customer sees on the tracking site (for the WhatsApp status update)
 //   POST   { action:'preview', order_no, branch? }            fetch from Al-Farha Online, NOT saved — for review
 //   POST   { action:'create', awb, fields, branch?, source?, external_ref?, raw?, receiver_parts?, box_items? }   save one shipment
 //   POST   { action:'create_many', rows:[{ awb, ...fields }], branch? }            CSV upload (after review)
@@ -18,6 +19,7 @@ import { callApi, loadIntegration } from '../_lib/integrations/http.js';
 import CONNECTORS, { alfarhaPayment, alfarhaBoxes, alfarhaItems, packedItems } from '../_lib/integrations/connectors.js';
 import { cleanOrderNo, cleanFields } from '../_lib/booking-map.js';
 import { customerUpdates } from '../_lib/customerEmail.js';
+import { customerView } from '../_lib/customerView.js';
 import { validEmail } from '../_lib/customerEmail.js';
 
 // not "active" any more (same list as dashboard_summary's "closed")
@@ -143,6 +145,13 @@ export default async function handler(req, res) {
         // ---------------- READ ----------------
         if (req.method === 'GET') {
             const q = req.query || {};
+            if (q.customer_status) {
+                const booking = await findBooking(q.customer_status);   // only shipments this person may open
+                const view = await customerView(booking.awb);
+                if (!view) throw new UserError('Shipment not found.', 404);
+                delete view.review;
+                return res.status(200).json(view);
+            }
             if (q.awb) {
                 const booking = await findBooking(q.awb);
                 const [ev, watch, bx] = await Promise.all([
