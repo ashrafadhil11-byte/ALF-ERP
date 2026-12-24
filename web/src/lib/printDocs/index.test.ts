@@ -49,3 +49,14 @@ describe('small 50 x 25 mm label', () => {
         expect(h).toContain('AIR <i>→</i> IND');
     });
 });
+
+describe('small label: barcode + weight only', () => {
+    it('carries the small weight line and the option on the print page', async () => {
+        const { labelHtml } = await import('./docs');
+        const { printDocument } = await import('./index');
+        const h = printDocument('lab', '50mm 25mm', '', labelHtml({ ...b, boxes: [{ weight: 21.94 }] }, {}, 'mini'), true);
+        expect(h).toContain('<div class="mpw num">21.9 kg</div>');
+        expect(h).toContain('id="mplain"');
+        expect(h).toContain("'alf_mini_plain'");
+    });
+});
