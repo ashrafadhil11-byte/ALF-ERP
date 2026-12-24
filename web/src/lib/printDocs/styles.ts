@@ -245,6 +245,12 @@ export const LABEL_CSS = `.ar{font-family:"Cairo","Segoe UI",Tahoma,sans-serif;d
 .lab.mini .mf{display:flex;justify-content:space-between;align-items:baseline;margin-top:auto;border-top:.3mm solid #000;padding-top:.4mm;line-height:1}
 .lab.mini .mb{font-size:7pt;font-weight:700}.lab.mini .mb b{font-size:9pt;font-weight:900}
 .lab.mini .mw{font-size:11.5pt;font-weight:900}.lab.mini .mw small{font-size:6pt;font-weight:700;margin-left:.4mm}
+/* "Barcode + weight only" (ticked on the print page): no name, route or box line; the weight in small text */
+.lab.mini .mpw{display:none}
+.plain .lab.mini{justify-content:center;padding:1.5mm 2.5mm}
+.plain .lab.mini .mh,.plain .lab.mini .mf{display:none}
+.plain .lab.mini svg{height:13.5mm;margin-top:0}
+.plain .lab.mini .mpw{display:block;text-align:center;font-size:6pt;font-weight:600;line-height:1.1;margin-top:.5mm}
 .lab .bcd{padding:1.6mm 4mm 1mm;display:flex;flex-direction:column;justify-content:center}
 .lab .bcd svg{display:block;width:100%;height:15mm}
 .lab .bcd .t{font-size:7pt;letter-spacing:.35em;text-align:center;margin-top:.6mm;font-weight:700}

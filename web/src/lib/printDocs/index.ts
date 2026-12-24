@@ -23,6 +23,15 @@ function fitAll() {
   document.querySelectorAll('.fitw').forEach(function (el) { var pt = parseFloat(el.style.fontSize) || parseFloat(getComputedStyle(el).fontSize) * .75;
     while (el.scrollWidth > el.clientWidth + 1 && pt > 6) el.style.fontSize = (pt -= .25) + 'pt'; });
 }
+// small 50 x 25 mm labels: "Barcode + weight only", remembered on this computer
+(function () {
+  if (!document.querySelector('.lab.mini')) return;
+  var root = document.documentElement, box = document.getElementById('mplain'), KEY = 'alf_mini_plain';
+  root.classList.add('has-mini');
+  var on = false; try { on = localStorage.getItem(KEY) === '1'; } catch (e) {}
+  root.classList.toggle('plain', on); if (box) { box.checked = on;
+    box.onchange = function () { root.classList.toggle('plain', box.checked); try { localStorage.setItem(KEY, box.checked ? '1' : '0'); } catch (e) {} }; }
+})();
 var imgs = Array.prototype.slice.call(document.images).map(function (i) { return i.complete ? 0 : new Promise(function (r) { i.onload = i.onerror = r; }); });
 var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
 Promise.race([Promise.all([document.fonts.ready].concat(imgs)), wait(4000)]).then(function () {
@@ -40,10 +49,12 @@ const BASE = `*{box-sizing:border-box}html,body{margin:0;padding:0;background:#f
 .pbar{position:fixed;top:0;left:0;right:0;z-index:9;display:flex;gap:8px;justify-content:space-between;align-items:center;padding:10px 12px;background:#111827;color:#fff;font:600 14px/1.2 "Plus Jakarta Sans","Segoe UI",sans-serif}
 .pbar button{font:inherit;font-weight:800;border:0;border-radius:10px;padding:10px 16px;background:#fff;color:#111827;cursor:pointer}
 .pbar .pr{background:#E86D58;color:#fff}
+.pbar .opt{display:none;align-items:center;gap:6px;font-size:13px;cursor:pointer;margin-left:auto}.pbar .opt input{width:18px;height:18px}
+.has-mini .pbar .opt{display:flex}
 @media screen{body{padding-top:58px}}@media print{.pbar{display:none!important}}`;
 
 /** on screen only (phones open the print as a new tab): go back to the app, or print again */
-const BAR = (back: string) => `<div class="pbar"><button type="button" onclick="(function(){try{window.close()}catch(e){}setTimeout(function(){if(history.length>1)history.back();else location.href=${esc(JSON.stringify(back))}},300)})()">&larr; Back</button><button type="button" class="pr" onclick="window.print()">Print</button></div>`;
+const BAR = (back: string) => `<div class="pbar"><button type="button" onclick="(function(){try{window.close()}catch(e){}setTimeout(function(){if(history.length>1)history.back();else location.href=${esc(JSON.stringify(back))}},300)})()">&larr; Back</button><label class="opt"><input type="checkbox" id="mplain">Barcode + weight only</label><button type="button" class="pr" onclick="window.print()">Print</button></div>`;
 const backUrl = () => (typeof location === 'undefined' ? '/app/' : location.href);
 
 /** the whole print document as one HTML string */

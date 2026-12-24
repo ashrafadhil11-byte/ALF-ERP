@@ -218,7 +218,7 @@ export function labelHtml(b: Booking, br: Branch, style: LabelStyle): string {
     return rows.map((x, i) => {
         const no = i + 1, code = `${b.awb}-${p2(no)}`;   // the barcode stays the plain booking ID, so every scanner still reads it
         if (style === 'mini') return `<div class="page"><div class="lab mini"><div class="mh"><span>AL-FARHA CARGO</span><span class="mt">${esc(mode.en)} <i>→</i> ${esc(to.code)}</span></div>
-            ${code128Svg(b.awb)}<div class="mc num">${esc(code)}</div>
+            ${code128Svg(b.awb)}<div class="mc num">${esc(code)}</div><div class="mpw num">${x.w ? f1(x.w) + ' kg' : ''}</div>
             <div class="mf"><span class="mb">BOX <b>${p2(no)}</b>/${total}</span><span class="mw num">${x.w ? f1(x.w) : '—'}<small>kg</small></span></div></div></div>`;
         const idb = `<div class="idb"><div><div class="mrow"><span class="mv">${esc(mode.en)}</span><span class="ar ma">${mode.ar}</span></div><div class="bid">${esc(b.awb)}</div></div>
             <div class="bx"><div class="k" style="justify-content:center"><span>Box</span></div><div class="n">${p2(no)}</div><div class="of">of ${total}</div></div></div>`;
