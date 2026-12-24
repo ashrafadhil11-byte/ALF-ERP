@@ -60,9 +60,11 @@ const dhlDate = (o) => {         // "2026-12-24T17:00:00 GMT+04:00", the branch'
 const DHL_NO_POSTCODE = ['OM', 'AE', 'SA', 'KW', 'QA', 'BH'];
 // places DHL does not know by name → the city it knows them under (checked on mydhl.express.dhl)
 const DHL_CITY = { 'OM:al awqadain': 'Salalah' };
-const dhlPlace = (p) => ({
+// only for our own branches: DHL has no name for Duqm, so its parcels start in Muscat. Never for a receiver, whose parcel would go to the wrong city.
+const DHL_FROM_CITY = { ...DHL_CITY, 'OM:duqm': 'Muscat' };
+const dhlPlace = (p, cities = DHL_CITY) => ({
     postalCode: DHL_NO_POSTCODE.includes(p.country_code) ? '' : clean(p.postal_code),
-    cityName: (DHL_CITY[`${p.country_code}:${clean(p.city).toLowerCase()}`] || clean(p.city)).slice(0, 45), countryCode: p.country_code
+    cityName: (cities[`${p.country_code}:${clean(p.city).toLowerCase()}`] || clean(p.city)).slice(0, 45), countryCode: p.country_code
 });
 const dhlAddress = (p) => {
     const text = clean(p.address), code = clean(p.postal_code);
@@ -607,7 +609,7 @@ export default {
             },
             quote(o, config) {
                 return {
-                    customerDetails: { shipperDetails: dhlPlace(o.sender), receiverDetails: dhlPlace(o.receiver) },
+                    customerDetails: { shipperDetails: dhlPlace(o.sender, DHL_FROM_CITY), receiverDetails: dhlPlace(o.receiver) },
                     accounts: [{ typeCode: 'shipper', number: clean(config.account_number) }],
                     plannedShippingDateAndTime: dhlDate(o), unitOfMeasurement: 'metric', isCustomsDeclarable: o.declare, nextBusinessDay: true,
                     ...(o.declare ? { monetaryAmount: [{ typeCode: 'declaredValue', value: o.value, currency: o.currency }] } : {}),
@@ -620,11 +622,11 @@ export default {
                 return { code: clean(p.productCode), name: properCase(p.productName), price: t ? +t.price : null, currency: t ? clean(t.priceCurrency) : null, arrives: clean(p.deliveryCapabilities?.estimatedDeliveryDateAndTime).slice(0, 10) || null };
             }).filter(p => p.code).sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity)),
             order(o, config) {
-                const party = (p, company) => {
+                const party = (p, cities) => {
                     const [a, b, c] = lines(dhlAddress(p), 45).map(l => l.slice(0, 45));
                     return {
-                        postalAddress: { ...dhlPlace(p), addressLine1: a, ...(b ? { addressLine2: b } : {}), ...(c ? { addressLine3: c } : {}) },
-                        contactInformation: { phone: clean(p.phone), companyName: clean(company).slice(0, 100), fullName: clean(p.name) }
+                        postalAddress: { ...dhlPlace(p, cities), addressLine1: a, ...(b ? { addressLine2: b } : {}), ...(c ? { addressLine3: c } : {}) },
+                        contactInformation: { phone: clean(p.phone), companyName: clean(p.name).slice(0, 100), fullName: clean(p.name) }
                     };
                 };
                 const day = dhlDate(o);
@@ -639,7 +641,7 @@ export default {
                             ...(o.declare ? [{ typeCode: 'invoice', templateName: 'COMMERCIAL_INVOICE_P_10', isRequested: true, invoiceType: o.reason === 'commercial_purpose_or_sale' ? 'commercial' : 'proforma' }] : [])
                         ]
                     },
-                    customerDetails: { shipperDetails: party(o.sender, o.sender.name), receiverDetails: party(o.receiver, o.receiver.name) },
+                    customerDetails: { shipperDetails: party(o.sender, DHL_FROM_CITY), receiverDetails: party(o.receiver) },
                     content: {
                         packages: dhlBoxes(o), isCustomsDeclarable: o.declare, description: o.contents.slice(0, 70).trim(), unitOfMeasurement: 'metric',
                         incoterm: 'DAP',         // the receiver pays the duty

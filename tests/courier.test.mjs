@@ -269,6 +269,14 @@ test('dhl: Gulf addresses go by city without a postcode, the code stays in the a
     // DHL does not know Al Awqadain; it is in Salalah
     const india = await ask({ office: { location: 'Al Awqadain', postal_code: '217' }, ship: { ...SHIP, dest_country: 'India', dest_city: 'Kannur' } }, { city: 'Kannur', postal_code: '670561' });
     assert.deepEqual(india, { shipperDetails: { postalCode: '', cityName: 'Salalah', countryCode: 'OM' }, receiverDetails: { postalCode: '670561', cityName: 'Kannur', countryCode: 'IN' } });
+    // from our Duqm branch: Muscat. To a receiver in Duqm: never Muscat, in the prices and in the booking
+    const duqm = { location: 'Duqm', postal_code: '716' }, kannur = { location: 'Kannur', country: 'India', postal_code: '670561' };
+    const toDuqm = { ...SHIP, dest_country: 'Oman', dest_city: 'Duqm' };
+    assert.equal((await ask({ office: duqm }, { city: 'Riyadh', postal_code: '12211' })).shipperDetails.cityName, 'Muscat');
+    assert.equal((await ask({ office: kannur, ship: toDuqm }, { city: 'Duqm', postal_code: '716' })).receiverDetails.cityName, 'Duqm');
+    const booked = async (opts, receiver) => { const g = fake({ dhl: () => [201, DHL_GOOD], ...opts }); const r = await call('POST', { ...DHL, receiver: { ...DHL.receiver, ...receiver } }); assert.equal(r.code, 200, r.body.error); return g.toDhl()[0].body.customerDetails; };
+    assert.equal((await booked({ office: duqm })).shipperDetails.postalAddress.cityName, 'Muscat');
+    assert.equal((await booked({ office: kannur, ship: toDuqm }, { city: 'Duqm', postal_code: '716' })).receiverDetails.postalAddress.cityName, 'Duqm');
     const f = fake({ dhl: () => [201, DHL_GOOD] });
     assert.equal((await call('POST', DHL)).code, 200);
     const to = f.toDhl()[0].body.customerDetails.receiverDetails.postalAddress;
