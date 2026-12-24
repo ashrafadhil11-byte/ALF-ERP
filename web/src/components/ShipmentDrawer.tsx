@@ -10,7 +10,6 @@ import { openPrintMenu } from './PrintBooking';
 import { SignOnline } from './SignOnline';
 import { api } from '../lib/api';
 import { openPacking } from './PackingList';
-import { canBookCourier, openCourier } from './CourierBooking';
 import { openPayment, PayTag, type Money } from './PaymentDialog';
 import { useLive } from '../lib/live';
 import { toast } from '../lib/toast';
@@ -268,10 +267,6 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
                             <button type="button" className="btn btn-light btn-sm flex-shrink-0" onClick={() => openCartons(b.awb)}><Icon name="box" cls="w-3.5 h-3.5" />Cartons</button>
                         </div>}
                         <div className="mt-2.5"><SignOnline awb={b.awb} ask /></div>
-                        {canBookCourier() && !cancelled && b.current_stage < 8 && <div className="sx-tile ui-lift mt-2.5 flex items-center justify-between gap-3" data-courier-tile>
-                            <div className="min-w-0"><p className="sx-k">Courier</p><p className="text-[11px] text-gray-500 mt-1">Book with SMSA, print its labels, record its cost</p></div>
-                            <button type="button" className="btn btn-light btn-sm flex-shrink-0" onClick={() => openCourier(b.awb)}><Icon name="truck" cls="w-3.5 h-3.5" />Book with courier</button>
-                        </div>}
                         {(b.delivery_docket || b.delivery_agent) && <div className="sx-tile ui-lift mt-2.5 flex items-center justify-between gap-3" data-delivery-agent>
                             <div className="min-w-0"><p className="sx-k">Delivery agent</p><p className="sx-v truncate">{`${b.delivery_agent || '—'} `}<span className="text-gray-400 text-[11px]">{`· ${b.delivery_docket || '—'}`}</span></p></div>
                             <p className="text-[11px] font-bold text-right text-gray-500">{b.carrier_error ? <span className="text-coral-600">{b.carrier_error}</span> : 'Tracked by carrier sync'}</p>

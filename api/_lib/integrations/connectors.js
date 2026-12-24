@@ -34,9 +34,6 @@
 //   fetchEvents({ call }, awb)  CARRIERS ONLY: return the tracking events (any order):
 //                  [{ at: ISO time, description, location, remark, code: <our status code or null> }]
 //                  The carrier sync job uses this to update shipment statuses automatically.
-//   booking        COURIERS WE CAN BOOK WITH: { name, agent, supplier, testUrl, hasKey, services, awbDigits, order(o, config), read(reply), found(reply) }
-//                  plus the endpoints book, label and find (by our reference). Optional: liveUrl (when booking is another address than
-//                  tracking), check(o) → what is wrong, and quotes(reply) with the endpoint rates and quote(o, config): prices first. Used by api/_routes/courier.js.
 //
 // =====================================================================
 
@@ -44,33 +41,6 @@ import { searchOman } from '../oman-places.js';
 
 const enc = encodeURIComponent;
 const clean = (v) => String(v ?? '').trim();
-const smsaBookingKey = ({ secrets, params }) => ({ apikey: params.test ? secrets.test_key : secrets.booking_key || secrets.api_key });
-// MyDHL API: a user name and password (Basic). Nothing else of the DHL connector uses them.
-const dhlLogin = ({ secrets }) => ({ Authorization: `Basic ${Buffer.from(`${secrets.booking_user}:${secrets.booking_password}`).toString('base64')}` });
-/** Splits a text into lines of at most n letters, between words. */
-const lines = (s, n) => clean(s).split(/\s+/).reduce((out, w) => {
-    if (out.length && `${out[out.length - 1]} ${w}`.length <= n) out[out.length - 1] += ` ${w}`; else if (w) out.push(w);
-    return out;
-}, []);
-const dhlDate = (o) => {         // "2026-12-24T17:00:00 GMT+04:00", the branch's own time; an hour ahead, because DHL refuses a time that has passed
-    const zone = o.sender.country_code === 'IN' ? ['+05:30', 5.5] : ['+04:00', 4];
-    return `${new Date(Date.now() + (zone[1] + 1) * 36e5).toISOString().slice(0, 19)} GMT${zone[0]}`;
-};
-// DHL finds places in the Gulf countries by city, its own form has no postcode there: we send none (an Omani one came back as "origin location is invalid") and keep the code in the address text
-const DHL_NO_POSTCODE = ['OM', 'AE', 'SA', 'KW', 'QA', 'BH'];
-// places DHL does not know by name → the city it knows them under (checked on mydhl.express.dhl)
-const DHL_CITY = { 'OM:al awqadain': 'Salalah' };
-// only for our own branches: DHL has no name for Duqm, so its parcels start in Muscat. Never for a receiver, whose parcel would go to the wrong city.
-const DHL_FROM_CITY = { ...DHL_CITY, 'OM:duqm': 'Muscat' };
-const dhlPlace = (p, cities = DHL_CITY) => ({
-    postalCode: DHL_NO_POSTCODE.includes(p.country_code) ? '' : clean(p.postal_code),
-    cityName: (cities[`${p.country_code}:${clean(p.city).toLowerCase()}`] || clean(p.city)).slice(0, 45), countryCode: p.country_code
-});
-const dhlAddress = (p) => {
-    const text = clean(p.address), code = clean(p.postal_code);
-    return code && DHL_NO_POSTCODE.includes(p.country_code) && !text.includes(code) ? `${text} ${code}` : text;
-};
-const dhlBoxes = (o) => o.boxes.map(b => ({ weight: b.weight, dimensions: { length: b.l, width: b.w, height: b.h } }));
 const properCase = (s) => clean(s).toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
 const first = (...vals) => vals.find(v => v !== undefined && v !== null && clean(v) !== '' && clean(v) !== '0');
 const num = (v) => {
@@ -365,49 +335,13 @@ export default {
     //  SMSA Express — tracking (endpoint from alfwebapp Database.gs)
     // -----------------------------------------------------------------
     smsa: {
-        label: 'SMSA Express (tracking and booking)',
+        label: 'SMSA Express (tracking)',
         kinds: ['carrier'],
         baseUrl: 'https://ecomapis.smsaexpress.com',
-        // booking_key: only if SMSA gives a separate key for booking · test_key: their test system's own key
-        secrets: { api_key: 'SMSA_API_KEY', booking_key: 'SMSA_BOOKING_KEY', test_key: 'SMSA_TEST_KEY' },
-        requiredSecrets: ['api_key'],
-        config: { booking: '' },          // '' (off) | test | live
+        secrets: { api_key: 'SMSA_API_KEY' },
         headers: ({ secrets }) => ({ apikey: secrets.api_key }),
         endpoints: {
-            track: { method: 'GET', path: ({ params }) => `/api/track/single/${enc(clean(params.awb))}` },
-            book: { method: 'POST', path: '/api/shipment/b2c/new', headers: smsaBookingKey, body: ({ params }) => params.order, timeoutMs: 30000 },
-            label: { method: 'GET', path: ({ params }) => `/api/shipment/b2c/query/${enc(clean(params.awb))}`, headers: smsaBookingKey, timeoutMs: 20000 },
-            find: { method: 'GET', path: ({ params }) => `/api/track/reference/${enc(clean(params.reference))}`, headers: smsaBookingKey, timeoutMs: 20000 }
-        },
-        // Booking (api/_routes/courier.js), from SMSA's guide: portal.smsaexpress.com/docs/api (needs the SMSA login).
-        // The guide has no cancel for these shipments (only for pickup returns): a manager cancels with SMSA directly.
-        booking: {
-            name: 'SMSA Express', agent: 'SMSA', supplier: /smsa/i,
-            testUrl: 'https://ecomapis-sandbox.azurewebsites.net',
-            services: [
-                { code: 'EIDL', name: 'International Delivery Lite', abroad: true }, { code: 'EIED', name: 'International Economy', abroad: true },
-                { code: 'EDDL', name: 'Domestic Delivery Lite', abroad: false }, { code: 'EDDH', name: 'Domestic Delivery Heavy', abroad: false }
-            ],
-            awbDigits: 12,
-            hasKey: (secrets, test) => Boolean(test ? secrets.test_key : secrets.booking_key || secrets.api_key),
-            order(o) {
-                const address = (p) => ({
-                    ContactName: clean(p.name).slice(0, 150), ContactPhoneNumber: clean(p.phone), Country: p.country_code, City: clean(p.city).slice(0, 50),
-                    AddressLine1: clean(p.address).slice(0, 100), AddressLine2: clean(p.address).slice(100, 200), District: clean(p.district), PostalCode: clean(p.postal_code)
-                });
-                return {
-                    ConsigneeAddress: { ...address(o.receiver), ConsigneeID: '' }, ShipperAddress: address(o.sender),
-                    OrderNumber: o.reference, DeclaredValue: +(+o.value).toFixed(2), CODAmount: 0, Parcels: o.pieces, ShipDate: o.ship_date,
-                    ShipmentCurrency: o.currency, Weight: +o.weight, WeightUnit: 'KG', ContentDescription: o.contents, WaybillType: 'PDF', VatPaid: true, DutyPaid: false,
-                    ServiceCode: o.service
-                };
-            },
-            // { awb, pieces, labels }; awb is empty when the reply has no shipment number
-            read(d) {
-                const list = Array.isArray(d?.waybills) ? d.waybills : [];
-                return { awb: clean(d?.sawb), pieces: list.map(w => clean(w.awb)).filter(Boolean), labels: list.filter(w => w.awbFile).map(w => ({ awb: clean(w.awb), pdf: w.awbFile })) };
-            },
-            found: (d) => clean(d?.AWB ?? d?.awb)
+            track: { method: 'GET', path: ({ params }) => `/api/track/single/${enc(clean(params.awb))}` }
         },
         // SMSA scan type codes from the old system; anything else goes through the text rules.
         scanCodes: { AF: 'ARRIVED_DEST_HUB', CC: 'READY_FOR_COLLECTION', CR: 'IMPORT_CLEARED', DE: 'DELIVERY_FAILED', IC: 'IMPORT_CUSTOMS', ST77: 'IN_TRANSIT', HIP: null, PU: null },
@@ -565,104 +499,18 @@ export default {
     },
 
     dhl: {
-        label: 'DHL (tracking and booking)',
+        label: 'DHL (tracking)',
         kinds: ['carrier'],
         baseUrl: 'https://api-eu.dhl.com',
-        // booking_user, booking_password: DHL Express's own login for the MyDHL API (another one than the tracking key)
-        secrets: { api_key: 'DHL_API_KEY', booking_user: 'DHL_BOOKING_USER', booking_password: 'DHL_BOOKING_PASSWORD' },
-        requiredSecrets: ['api_key'],
-        config: { service: 'express', booking: '', account_number: '' },       // booking: '' (off) | test | live
+        secrets: { api_key: 'DHL_API_KEY' },
+        config: { service: 'express' },
+        headers: ({ secrets }) => ({ 'DHL-API-Key': secrets.api_key }),
         endpoints: {
-            rates: { method: 'POST', path: '/rates', headers: dhlLogin, body: ({ params }) => params.order, timeoutMs: 25000 },
-            book: { method: 'POST', path: '/shipments', headers: dhlLogin, body: ({ params }) => params.order, timeoutMs: 40000 },
-            find: {
-                method: 'GET', path: '/tracking', headers: dhlLogin, timeoutMs: 20000,
-                query: ({ params, config }) => ({
-                    shipmentReference: clean(params.reference), shipmentReferenceType: 'CU', shipperAccountNumber: clean(config.account_number),
-                    dateRangeFrom: new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10), dateRangeTo: new Date(Date.now() + 864e5).toISOString().slice(0, 10),
-                    trackingView: 'shipment-details-only', levelOfDetail: 'shipment'
-                })
-            },
             track: {
                 method: 'GET',
                 path: '/track/shipments',
-                headers: ({ secrets }) => ({ 'DHL-API-Key': secrets.api_key }),
                 query: ({ params, config }) => ({ trackingNumber: clean(params.awb), service: config.service || undefined })
             }
-        },
-        // Booking (api/_routes/courier.js), from DHL's MyDHL API 3.4.1: developer.dhl.com/api-reference/dhl-express-mydhl-api
-        // DHL has no endpoint to print a label again or to cancel a shipment that was booked without a pickup.
-        booking: {
-            name: 'DHL Express', agent: 'DHL', supplier: /dhl/i, awbDigits: 10,
-            testUrl: 'https://express.api.dhl.com/mydhlapi/test', liveUrl: 'https://express.api.dhl.com/mydhlapi',
-            reasons: [
-                { code: 'personal_belongings_or_personal_use', name: 'Personal use' }, { code: 'gift', name: 'Gift' },
-                { code: 'commercial_purpose_or_sale', name: 'Sale' }, { code: 'sample', name: 'Sample' }, { code: 'return', name: 'Return' }
-            ],
-            hasKey: (secrets, test, config) => Boolean(secrets.booking_user && secrets.booking_password && clean(config.account_number)),
-            check(o) {
-                if (/[^\x20-\x7e]/.test(o.contents)) return 'Write what is inside in English letters. DHL accepts nothing else there.';
-                if (lines(dhlAddress(o.receiver), 45).length > 3 || lines(dhlAddress(o.receiver), 45).some(l => l.length > 45)) return 'The address is too long for DHL. Shorten it to about 130 letters.';
-                if (lines(dhlAddress(o.sender), 45).length > 3) return 'The address of the branch is too long for DHL. Shorten it in Branches to about 130 letters.';
-                if (o.receiver.city.length > 45) return 'The city is too long for DHL (45 letters).';
-                return null;
-            },
-            quote(o, config) {
-                return {
-                    customerDetails: { shipperDetails: dhlPlace(o.sender, DHL_FROM_CITY), receiverDetails: dhlPlace(o.receiver) },
-                    accounts: [{ typeCode: 'shipper', number: clean(config.account_number) }],
-                    plannedShippingDateAndTime: dhlDate(o), unitOfMeasurement: 'metric', isCustomsDeclarable: o.declare, nextBusinessDay: true,
-                    ...(o.declare ? { monetaryAmount: [{ typeCode: 'declaredValue', value: o.value, currency: o.currency }] } : {}),
-                    packages: dhlBoxes(o)
-                };
-            },
-            // [{ code, name, price, currency, arrives }], cheapest first: our own price (BILLC), never DHL's public one
-            quotes: (d) => (d?.products || []).map(p => {
-                const t = (p.totalPrice || []).find(x => x.currencyType === 'BILLC' && x.price > 0);
-                return { code: clean(p.productCode), name: properCase(p.productName), price: t ? +t.price : null, currency: t ? clean(t.priceCurrency) : null, arrives: clean(p.deliveryCapabilities?.estimatedDeliveryDateAndTime).slice(0, 10) || null };
-            }).filter(p => p.code).sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity)),
-            order(o, config) {
-                const party = (p, cities) => {
-                    const [a, b, c] = lines(dhlAddress(p), 45).map(l => l.slice(0, 45));
-                    return {
-                        postalAddress: { ...dhlPlace(p, cities), addressLine1: a, ...(b ? { addressLine2: b } : {}), ...(c ? { addressLine3: c } : {}) },
-                        contactInformation: { phone: clean(p.phone), companyName: clean(p.name).slice(0, 100), fullName: clean(p.name) }
-                    };
-                };
-                const day = dhlDate(o);
-                return {
-                    plannedShippingDateAndTime: day, pickup: { isRequested: false }, productCode: o.service,
-                    accounts: [{ typeCode: 'shipper', number: clean(config.account_number) }],
-                    customerReferences: [{ value: o.reference, typeCode: 'CU' }],
-                    outputImageProperties: {
-                        encodingFormat: 'pdf',
-                        imageOptions: [
-                            { typeCode: 'label', templateName: 'ECOM26_84_001' }, { typeCode: 'waybillDoc', templateName: 'ARCH_8X4', isRequested: true },
-                            ...(o.declare ? [{ typeCode: 'invoice', templateName: 'COMMERCIAL_INVOICE_P_10', isRequested: true, invoiceType: o.reason === 'commercial_purpose_or_sale' ? 'commercial' : 'proforma' }] : [])
-                        ]
-                    },
-                    customerDetails: { shipperDetails: party(o.sender, DHL_FROM_CITY), receiverDetails: party(o.receiver) },
-                    content: {
-                        packages: dhlBoxes(o), isCustomsDeclarable: o.declare, description: o.contents.slice(0, 70).trim(), unitOfMeasurement: 'metric',
-                        incoterm: 'DAP',         // the receiver pays the duty
-                        ...(o.declare ? {
-                            declaredValue: o.value, declaredValueCurrency: o.currency,
-                            exportDeclarations: [{
-                                // one line for the whole shipment: we do not know the weight of each thing inside, and never guess it for customs
-                                lineItems: [{ number: 1, description: o.contents, price: o.value, quantity: { value: 1, unitOfMeasurement: 'SET' }, manufacturerCountry: o.origin, exportReasonType: o.reason, weight: { grossValue: o.weight } }],
-                                invoice: { number: o.reference, date: day.slice(0, 10) }, exportReasonType: o.reason
-                            }]
-                        } : {})
-                    }
-                };
-            },
-            read(d) {
-                const awb = clean(d?.shipmentTrackingNumber);
-                const names = { label: 'Labels', waybillDoc: 'Waybill', invoice: 'Customs invoice' };
-                return { awb, pieces: (d?.packages || []).map(p => clean(p.trackingNumber)).filter(Boolean),
-                    labels: (d?.documents || []).filter(x => x.content && /pdf/i.test(x.imageFormat)).map(x => ({ awb, name: names[x.typeCode] || clean(x.typeCode), pdf: x.content })) };
-            },
-            found: (d) => clean([...(d?.shipments || [])].sort((a, b) => String(b.shipmentTimestamp || '').localeCompare(String(a.shipmentTimestamp || '')))[0]?.shipmentTrackingNumber)
         },
         async fetchEvents({ call }, awb) {
             const d = await call('track', { awb });

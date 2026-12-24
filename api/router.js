@@ -16,7 +16,6 @@ import branches from './_routes/branches.js';
 import codes from './_routes/codes.js';
 import consolidation from './_routes/consolidation.js';
 import carrierSync from './_routes/carrier-sync.js';
-import courier from './_routes/courier.js';
 import countries from './_routes/countries.js';
 import createUser from './_routes/create-user.js';
 import customers from './_routes/customers.js';
@@ -58,7 +57,6 @@ const ROUTES = {
     consolidation,
     'carrier-sync': carrierSync,
     countries,
-    courier,
     'create-user': createUser,
     customers,
     'dashboard-layout': dashboardLayout,
