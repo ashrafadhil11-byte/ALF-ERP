@@ -10,7 +10,7 @@ const SHIP = { id: 'b1', awb: '311000123', branch_code: 'ALFSLL', consignee: 'Sa
 const BOOK = { action: 'book', awb: '311000123', courier: 'smsa', service: 'EIDL', receiver: { name: 'Sample Receiver', phone: '+966500000000', address: 'King Fahd Road, Olaya', city: 'Riyadh', postal_code: '12211' }, contents: 'Clothes x 12', value: 85, cost: '18.5' };
 const GOOD = { sawb: '231056789010', waybills: [{ awb: '231056789011', awbFile: 'JVBERi0=' }, { awb: '231056789012', awbFile: 'JVBERi0=' }] };
 
-function fake({ employee = MANAGER, mode = 'live', ship = SHIP, smsa = () => [200, GOOD], claim = 201, row, rpcFail, older, dhl } = {}) {
+function fake({ employee = MANAGER, mode = 'live', ship = SHIP, office = {}, smsa = () => [200, GOOD], claim = 201, row, rpcFail, older, dhl } = {}) {
     const calls = [];
     globalThis.fetch = async (u, opts = {}) => {
         const url = decodeURIComponent(String(u)), method = opts.method || 'GET', body = typeof opts.body === 'string' ? JSON.parse(opts.body) : undefined;
@@ -23,7 +23,7 @@ function fake({ employee = MANAGER, mode = 'live', ship = SHIP, smsa = () => [20
         if (url.includes('/rest/v1/employees')) return json([employee]);
         if (url.includes('/integrations?adapter=eq.smsa')) return json([{ adapter: 'smsa', active: true, config: { booking: mode }, secret: { api_key: 'LIVE', test_key: 'TEST' } }]);
         if (url.includes('/bookings?awb=eq.')) return json(ship ? [ship] : []);
-        if (url.includes('/branches?')) return json([{ country: 'Oman', location: 'Salalah', address: 'Main Street, Salalah', phone_number: '+96890000000', postal_code: '211', currency: 'OMR' }]);
+        if (url.includes('/branches?')) return json([{ country: 'Oman', location: 'Salalah', address: 'Main Street, Salalah', phone_number: '+96890000000', postal_code: '211', currency: 'OMR', ...office }]);
         if (url.includes('/suppliers?')) return json([{ id: 7, name: 'SMSA Express' }, { id: 8, name: 'DHL Express' }]);
         if (url.includes('/courier_bookings') && method === 'POST') return json(claim === 201 ? [{ id: 5, created_at: new Date().toISOString() }] : { code: '23505' }, claim);
         if (url.includes('/courier_bookings?id=eq.') && method === 'GET') return json(row ? [{ id: 5, courier: 'smsa', test: false, courier_awb: '231056789010', pieces: [], created_at: new Date().toISOString(), bookings: { awb: SHIP.awb, branch_code: 'ALFSLL', current_stage: 1, current_sort: 110 }, ...row }] : []);
@@ -255,6 +255,24 @@ test('dhl: a live booking sends real weights, sizes and customs answers, and kee
     const done = f.calls.find(c => c.url.includes('/rpc/courier_booking_done')).body;
     assert.deepEqual([done.p_awb, done.p_agent, done.p_pieces, done.p_labels.map(l => l.name)], ['1234567890', 'DHL', ['JD01', 'JD02'], ['Labels', 'Customs invoice']]);
     assert.equal(f.calls.find(c => c.url.includes('/rpc/courier_booking_cost')).body.p_supplier_id, 8);
+});
+
+test('dhl: Gulf addresses go by city without a postcode, the code stays in the address text; other countries keep it', async () => {
+    const ask = async (opts, receiver) => {
+        const f = fake({ dhl: () => [200, { products: [{ productName: 'X', productCode: 'P' }] }], ...opts });
+        const r = await call('POST', { action: 'quote', awb: DHL.awb, courier: 'dhl', receiver, value: 85, sizes: DHL.sizes });
+        assert.equal(r.code, 200, r.body.error);
+        return f.toDhl()[0].body.customerDetails;
+    };
+    assert.deepEqual(await ask({}, { city: 'Riyadh', postal_code: '12211' }), {
+        shipperDetails: { postalCode: '', cityName: 'Salalah', countryCode: 'OM' }, receiverDetails: { postalCode: '', cityName: 'Riyadh', countryCode: 'SA' } });
+    // DHL does not know Al Awqadain; it is in Salalah
+    const india = await ask({ office: { location: 'Al Awqadain', postal_code: '217' }, ship: { ...SHIP, dest_country: 'India', dest_city: 'Kannur' } }, { city: 'Kannur', postal_code: '670561' });
+    assert.deepEqual(india, { shipperDetails: { postalCode: '', cityName: 'Salalah', countryCode: 'OM' }, receiverDetails: { postalCode: '670561', cityName: 'Kannur', countryCode: 'IN' } });
+    const f = fake({ dhl: () => [201, DHL_GOOD] });
+    assert.equal((await call('POST', DHL)).code, 200);
+    const to = f.toDhl()[0].body.customerDetails.receiverDetails.postalAddress;
+    assert.deepEqual(to, { postalCode: '', cityName: 'Riyadh', countryCode: 'SA', addressLine1: 'King Fahd Road, Olaya 12211' });
 });
 
 test('dhl: a test booking goes to the test address and changes nothing', async () => {

@@ -56,6 +56,18 @@ const dhlDate = (o) => {         // "2026-12-24T17:00:00 GMT+04:00", the branch'
     const zone = o.sender.country_code === 'IN' ? ['+05:30', 5.5] : ['+04:00', 4];
     return `${new Date(Date.now() + (zone[1] + 1) * 36e5).toISOString().slice(0, 19)} GMT${zone[0]}`;
 };
+// DHL finds places in the Gulf countries by city, its own form has no postcode there: we send none (an Omani one came back as "origin location is invalid") and keep the code in the address text
+const DHL_NO_POSTCODE = ['OM', 'AE', 'SA', 'KW', 'QA', 'BH'];
+// places DHL does not know by name → the city it knows them under (checked on mydhl.express.dhl)
+const DHL_CITY = { 'OM:al awqadain': 'Salalah' };
+const dhlPlace = (p) => ({
+    postalCode: DHL_NO_POSTCODE.includes(p.country_code) ? '' : clean(p.postal_code),
+    cityName: (DHL_CITY[`${p.country_code}:${clean(p.city).toLowerCase()}`] || clean(p.city)).slice(0, 45), countryCode: p.country_code
+});
+const dhlAddress = (p) => {
+    const text = clean(p.address), code = clean(p.postal_code);
+    return code && DHL_NO_POSTCODE.includes(p.country_code) && !text.includes(code) ? `${text} ${code}` : text;
+};
 const dhlBoxes = (o) => o.boxes.map(b => ({ weight: b.weight, dimensions: { length: b.l, width: b.w, height: b.h } }));
 const properCase = (s) => clean(s).toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
 const first = (...vals) => vals.find(v => v !== undefined && v !== null && clean(v) !== '' && clean(v) !== '0');
@@ -588,15 +600,14 @@ export default {
             hasKey: (secrets, test, config) => Boolean(secrets.booking_user && secrets.booking_password && clean(config.account_number)),
             check(o) {
                 if (/[^\x20-\x7e]/.test(o.contents)) return 'Write what is inside in English letters. DHL accepts nothing else there.';
-                if (lines(o.receiver.address, 45).length > 3 || lines(o.receiver.address, 45).some(l => l.length > 45)) return 'The address is too long for DHL. Shorten it to about 130 letters.';
-                if (lines(o.sender.address, 45).length > 3) return 'The address of the branch is too long for DHL. Shorten it in Branches to about 130 letters.';
+                if (lines(dhlAddress(o.receiver), 45).length > 3 || lines(dhlAddress(o.receiver), 45).some(l => l.length > 45)) return 'The address is too long for DHL. Shorten it to about 130 letters.';
+                if (lines(dhlAddress(o.sender), 45).length > 3) return 'The address of the branch is too long for DHL. Shorten it in Branches to about 130 letters.';
                 if (o.receiver.city.length > 45) return 'The city is too long for DHL (45 letters).';
                 return null;
             },
             quote(o, config) {
-                const place = (p) => ({ postalCode: clean(p.postal_code), cityName: clean(p.city).slice(0, 45), countryCode: p.country_code });
                 return {
-                    customerDetails: { shipperDetails: place(o.sender), receiverDetails: place(o.receiver) },
+                    customerDetails: { shipperDetails: dhlPlace(o.sender), receiverDetails: dhlPlace(o.receiver) },
                     accounts: [{ typeCode: 'shipper', number: clean(config.account_number) }],
                     plannedShippingDateAndTime: dhlDate(o), unitOfMeasurement: 'metric', isCustomsDeclarable: o.declare, nextBusinessDay: true,
                     ...(o.declare ? { monetaryAmount: [{ typeCode: 'declaredValue', value: o.value, currency: o.currency }] } : {}),
@@ -610,9 +621,9 @@ export default {
             }).filter(p => p.code).sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity)),
             order(o, config) {
                 const party = (p, company) => {
-                    const [a, b, c] = lines(p.address, 45).map(l => l.slice(0, 45));
+                    const [a, b, c] = lines(dhlAddress(p), 45).map(l => l.slice(0, 45));
                     return {
-                        postalAddress: { postalCode: clean(p.postal_code), cityName: clean(p.city).slice(0, 45), countryCode: p.country_code, addressLine1: a, ...(b ? { addressLine2: b } : {}), ...(c ? { addressLine3: c } : {}) },
+                        postalAddress: { ...dhlPlace(p), addressLine1: a, ...(b ? { addressLine2: b } : {}), ...(c ? { addressLine3: c } : {}) },
                         contactInformation: { phone: clean(p.phone), companyName: clean(company).slice(0, 100), fullName: clean(p.name) }
                     };
                 };
