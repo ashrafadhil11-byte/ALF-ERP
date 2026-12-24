@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Icon } from '../components/Icon';
+import { PartyPick, courierOptions } from '../components/fields/PartyPick';
 import { PageLink } from '../components/PageLink';
 import { ScanInput } from '../components/fields/Scan';
 import { api } from '../lib/api';
@@ -154,7 +155,6 @@ export function StatusUpdate() {
     // milestone list grouped by stage, exceptions together
     const groups: Record<string, Status[]> = {};
     statuses.forEach(s => (groups[s.is_exception ? 'Exceptions' : STAGES[s.stage]] ||= []).push(s));
-    const known = new Set((agents || []).map(a => a.name.toLowerCase()));
 
     const statusFields = (<>
         <div><label className="ui-label" htmlFor="statusSelect">Milestone <span className="req">*</span></label>
@@ -170,7 +170,7 @@ export function StatusUpdate() {
                 return (
                     <div key={x.id}><label className="ui-label" htmlFor={`x_${x.id}`}>{x.label} <span className="req">*</span></label>
                         {x.kind === 'docket' ? <ScanInput mode="fill" inputProps={{ ...props, 'aria-label': 'agent docket number', autoComplete: 'off', placeholder: 'Scan or type' }} />
-                            : x.kind === 'agent' ? <input {...props} list="carrierList" autoComplete="off" placeholder="Pick or type the agent" />
+                            : x.kind === 'agent' ? <PartyPick id={props.id} data-extra={x.id} title={x.label} placeholder="Choose or type" allowCustom value={props.value} onChange={v => setExtra(e => ({ ...e, [x.id]: v }))} options={courierOptions(agents || [], CARRIERS)} />
                                 : <input {...props} />}
                     </div>
                 );
@@ -186,15 +186,7 @@ export function StatusUpdate() {
     </>);
 
     return (
-        <AppFrame after={
-            <datalist id="carrierList">
-                {agents === null ? CARRIERS.map(n => <option key={n}>{n}</option>) : <>
-                    {/* saved agents first (Accounts → Suppliers & agents), then the common carriers */}
-                    {agents.map(a => <option key={'a' + a.name} value={a.name}>Saved agent</option>)}
-                    {CARRIERS.filter(n => !known.has(n.toLowerCase())).map(n => <option key={n} value={n}></option>)}
-                </>}
-            </datalist>
-        }>
+        <AppFrame>
             <div className="flex-1 overflow-y-auto pr-1 custom-scrollbar max-lg:pb-40">
                 <section className="flex flex-col sm:flex-row sm:items-center justify-between pb-6 mb-6 border-b border-gray-100 gap-4">
                     <div className="page-badge flex items-center gap-3.5 bg-[#F8F8FA] p-1.5 pr-5 rounded-full border border-gray-200/70 shadow-sm self-start">

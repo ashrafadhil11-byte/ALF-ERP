@@ -65,7 +65,7 @@ const FLOWS = {
         ['select-two', async (p) => { const boxes = p.locator('#readyRows [data-sel]'); await boxes.nth(0).check(); if (await boxes.count() > 1) await boxes.nth(1).check(); }],
         ['search', async (p) => { await p.type('#pickInput', 'sal'); }],
         ['dispatch-form', async (p) => { await p.fill('#pickInput', ''); await p.dispatchEvent('#pickInput', 'input'); await p.click('#selSend'); }],
-        ['dispatch-agent', async (p) => { await p.click('[data-mode="agent"]'); await p.click('#dAgent'); await p.type('#dAgent', 'aram'); }],
+        ['dispatch-agent', async (p) => { await p.click('[data-mode="agent"]'); await p.click('[data-party-pick="dAgent"] button'); await p.type('[data-party-list] input', 'aram'); }],
         ['dispatch-agent-picked', async (p) => { await p.keyboard.press('Enter'); await p.fill('#dRef', 'AX-77'); }],
         ['dispatched', async (p) => { await p.click('#dispatchBtn'); }],
         ['out-tab', async (p) => { await p.click('[data-tab="out"]'); }],

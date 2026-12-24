@@ -15,6 +15,7 @@ import { PinInput } from '../components/fields/PinInput';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Modal, useDismiss } from '../components/Modal';
 import { Icon } from '../components/Icon';
+import { PartyPick, partyOptions } from '../components/fields/PartyPick';
 import { api, ApiError } from '../lib/api';
 import { confirm } from '../lib/dialogs';
 import { toast } from '../lib/toast';
@@ -519,16 +520,17 @@ export function MainOffice() {
                         {field('rNote', 'Note', <input id="rNote" className="field" placeholder="Optional" value={f.notes || ''} onChange={set('notes')} />)}</div></div>, out ? 'Move out' : 'Move in'];
         }
         if (k === 'pay_agent') {
-            const groups = new Map<string, { name: string; owed: number }>();
+            const groups = new Map<string, { name: string; owed: number; supplier: any }>();
             for (const b of (view?.d?.bills || []).filter((b: any) => b.supplier_id && b.currency === cur)) {
-                const g = groups.get(String(b.supplier_id)) || { name: b.party || '—', owed: 0 }; g.owed += b.owed; groups.set(String(b.supplier_id), g);
+                const g = groups.get(String(b.supplier_id)) || { name: b.party || '—', owed: 0, supplier: b.supplier }; g.owed += b.owed; groups.set(String(b.supplier_id), g);
             }
             const bills = agentBills(f.supplier_id || ''), parts = spread(bills);
             const owed = r3(bills.reduce((t, b) => t + b.owed, 0)), paying = r3(parts.reduce((t, x) => t + x, 0));
             const over = paying > owed || bills.some((b, i) => parts[i] > b.owed + 1e-9), name = groups.get(f.supplier_id || '')?.name || 'an agent';
             return [`Pay ${name}`, f.supplier_id ? `Owed ${money(owed)} on ${bills.length} bill${bills.length === 1 ? '' : 's'}. Pay what is available now; the rest stays owed.` : 'Pay one amount; it clears the oldest bills first.', <div className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {field('aSup', 'Agent / supplier', <select id="aSup" className="field" required value={f.supplier_id || ''} onChange={set('supplier_id')}><option value="">Choose…</option>{[...groups].map(([id, g]) => <option key={id} value={id}>{`${g.name} — owed ${fmt(g.owed)}`}</option>)}</select>)}
+                    {field('aSup', 'Agent / supplier', <PartyPick id="aSup" title="Agent / supplier" required value={f.supplier_id || ''} onChange={v => setF(x => ({ ...x, supplier_id: v }))}
+                        options={partyOptions([...groups].map(([id, g]) => ({ ...g.supplier, id, name: g.name })), { amount: p => fmt(groups.get(String(p.id))!.owed) })} />)}
                     {f.mode === 'hand'
                         ? field('aAmt', 'Amount paid now', <p id="aAmt" className="field flex items-center font-extrabold">{fmt(paying)}</p>)
                         : field('aAmt', 'Amount paid now', <input id="aAmt" type="number" step="0.001" min="0.001" max={owed || undefined} className="field font-extrabold" required value={f.amount || ''} onChange={set('amount')} />)}
@@ -646,7 +648,7 @@ export function MainOffice() {
             const setRow = (i: number, k2: 'branch' | 'amount', v: string) => setRows(rs => rs.map((r, j) => j === i ? { ...r, [k2]: v } : r));
             return ['Split an agent bill', 'One bill for shipments of several branches. Main Office owes the agent and pays it; each branch carries its share as its own cost and owes Main Office that share.', <div className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {field('sSup', 'Agent / supplier', <select id="sSup" className="field" required value={f.supplier_id || ''} onChange={set('supplier_id')}><option value="">Choose…</option>{([['Agents', (x: any) => x.kind !== 'supplier'], ['Suppliers', (x: any) => x.kind === 'supplier']] as const).map(([g, f]) => { const xs = (d.suppliers || []).filter(f); return xs.length ? <optgroup key={g} label={g}>{xs.map((x: any) => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup> : null; })}</select>)}
+                    {field('sSup', 'Agent / supplier', <PartyPick id="sSup" title="Agent / supplier" required value={f.supplier_id || ''} onChange={v => setF(x => ({ ...x, supplier_id: v }))} options={partyOptions(d.suppliers || [])} />)}
                     {field('sType', 'Cost', <select id="sType" className="field" value={f.cost_type || 'freight'} onChange={set('cost_type')}>{COST_TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>)}
                     {field('sRef', 'Their bill no.', <input id="sRef" className="field" value={f.bill_ref || ''} onChange={set('bill_ref')} />)}
                     {field('sDate', 'Bill date', <input id="sDate" type="date" className="field" max={iso()} value={f.date || ''} onChange={set('date')} />)}

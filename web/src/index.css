@@ -72,7 +72,7 @@ main > .overflow-y-auto { padding-bottom: 6.5rem !important; }
 }
 /* touch screens: text boxes at 16px, or iPhone zooms in (and shifts the page sideways) when one is tapped */
 @media (pointer: coarse) {
-    input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=color], [type=button], [type=submit]), textarea, select { font-size: 16px !important; }
+    input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=color], [type=button], [type=submit]), textarea, select, [data-party-pick] > button { font-size: 16px !important; }
 }
 @keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .ui-modal.open > .panel { animation: none !important; } }

@@ -107,14 +107,14 @@ export default async function handler(req, res) {
             }
             if (q.view === 'bills') {
                 const [cost, purchases, br] = await Promise.all([
-                    get('cost_bills?status=in.(unpaid,partial)&select=id,bill_no,bill_date,branch_code,currency,amount,paid,cost_type,description,bill_ref,split,supplier_id,suppliers(name),consolidations(mawb,kind),bookings(awb),cost_bill_shares(branch_code,amount)&order=bill_date.asc&limit=300'),
-                    get('purchases?status=in.(unpaid,partial)&select=id,purchase_no,purchase_date,branch_code,currency,total,paid,bill_ref,supplier_id,suppliers(name)&order=purchase_date.asc&limit=300'),
+                    get('cost_bills?status=in.(unpaid,partial)&select=id,bill_no,bill_date,branch_code,currency,amount,paid,cost_type,description,bill_ref,split,supplier_id,suppliers(name,kind,city,services),consolidations(mawb,kind),bookings(awb),cost_bill_shares(branch_code,amount)&order=bill_date.asc&limit=300'),
+                    get('purchases?status=in.(unpaid,partial)&select=id,purchase_no,purchase_date,branch_code,currency,total,paid,bill_ref,supplier_id,suppliers(name,kind,city,services)&order=purchase_date.asc&limit=300'),
                     names()
                 ]);
                 return res.status(200).json({
                     bills: [
-                        ...cost.map(c => ({ kind: 'cost', id: c.id, no: c.bill_no, date: c.bill_date, branch_code: c.branch_code, branch_name: br[c.branch_code], currency: c.currency, total: +c.amount, owed: +c.amount - +c.paid, supplier_id: c.supplier_id || null, party: c.suppliers?.name || null, ref: c.bill_ref, about: [c.cost_type, c.consolidations ? `${c.consolidations.kind} ${c.consolidations.mawb}` : c.bookings?.awb, c.description, c.split ? `split: ${(c.cost_bill_shares || []).map(s => `${s.branch_code} ${s.amount}`).join(', ')}` : null].filter(Boolean).join(' · ') })),
-                        ...purchases.map(p => ({ kind: 'purchase', id: p.id, no: p.purchase_no, date: p.purchase_date, branch_code: p.branch_code, branch_name: br[p.branch_code], currency: p.currency, total: +p.total, owed: +p.total - +p.paid, supplier_id: p.supplier_id || null, party: p.suppliers?.name || null, ref: p.bill_ref, about: 'purchase' }))
+                        ...cost.map(c => ({ kind: 'cost', id: c.id, no: c.bill_no, date: c.bill_date, branch_code: c.branch_code, branch_name: br[c.branch_code], currency: c.currency, total: +c.amount, owed: +c.amount - +c.paid, supplier_id: c.supplier_id || null, party: c.suppliers?.name || null, supplier: c.suppliers || null, ref: c.bill_ref, about: [c.cost_type, c.consolidations ? `${c.consolidations.kind} ${c.consolidations.mawb}` : c.bookings?.awb, c.description, c.split ? `split: ${(c.cost_bill_shares || []).map(s => `${s.branch_code} ${s.amount}`).join(', ')}` : null].filter(Boolean).join(' · ') })),
+                        ...purchases.map(p => ({ kind: 'purchase', id: p.id, no: p.purchase_no, date: p.purchase_date, branch_code: p.branch_code, branch_name: br[p.branch_code], currency: p.currency, total: +p.total, owed: +p.total - +p.paid, supplier_id: p.supplier_id || null, party: p.suppliers?.name || null, supplier: p.suppliers || null, ref: p.bill_ref, about: 'purchase' }))
                     ].sort((x, y) => String(x.date).localeCompare(String(y.date))),
                     money: await rpc('money_balances', { p_branch: M })
                 });
@@ -163,7 +163,7 @@ export default async function handler(req, res) {
             }
             if (q.view === 'split_options') {
                 const [suppliers, consolidations, branches] = await Promise.all([
-                    get('suppliers?active=is.true&select=id,name,kind&order=name'),
+                    get('suppliers?active=is.true&select=id,name,kind,city,services&order=name'),
                     get('consolidations?select=id,kind,mawb,closed,dest_country,created_at&order=created_at.desc&limit=100'),
                     get(`branches?currency=eq.${enc(mo.currency || 'OMR')}&status=neq.Dismissed&select=branch_code,branch_name,branch_type&order=branch_name`)
                 ]);

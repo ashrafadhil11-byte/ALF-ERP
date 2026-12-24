@@ -111,7 +111,7 @@ export default async function handler(req, res) {
             if (q.view === 'purchases') {
                 const [purchases, suppliers] = await Promise.all([
                     get(`purchases?branch_code=eq.${enc(wh)}&select=*,suppliers(name)&order=purchase_date.desc,id.desc&limit=100`),
-                    get('suppliers?active=is.true&kind=in.(supplier,both)&select=id,name&order=name')
+                    get('suppliers?active=is.true&kind=in.(supplier,both)&select=id,name,city,services&order=name')
                 ]);
                 return res.status(200).json({ purchases, suppliers });
             }

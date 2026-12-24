@@ -28,7 +28,7 @@ export default async function handler(req, res) {
         if (req.method === 'GET') {
             const [r, a] = await Promise.all([
                 fetch(`${rest}/statuses?active=is.true&select=code,label,customer_label,stage,sort,is_exception,requires&order=is_exception,stage,sort`, { headers: serviceHeaders() }),
-                fetch(`${rest}/suppliers?active=is.true&kind=in.(agent,both)&select=id,name&order=name`, { headers: serviceHeaders() })
+                fetch(`${rest}/suppliers?active=is.true&kind=in.(agent,both)&select=id,name,kind,city,services&order=name`, { headers: serviceHeaders() })
             ]);
             // agents saved under Accounts → Suppliers & agents, offered when assigning a forwarding agent
             return res.status(200).json({ statuses: r.ok ? await r.json() : [], agents: a.ok ? await a.json() : [] });

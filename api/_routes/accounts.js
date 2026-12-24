@@ -336,7 +336,7 @@ export default async function handler(req, res) {
                 const [bills, cons, parties] = await Promise.all([
                     get(`cost_bills?bill_date=gte.${from}&bill_date=lte.${to}${bf(branch)}&select=*,suppliers(name),consolidations(mawb,kind),bookings(awb)&order=bill_date.desc,id.desc&limit=300`),
                     get(`consolidations?select=id,mawb,kind,closed,origin_branch&order=closed.asc,created_at.desc&limit=100${full ? '' : `&origin_branch=eq.${enc(session.branch || '-')}`}`),
-                    get('suppliers?active=is.true&select=id,name,kind&order=name')
+                    get('suppliers?active=is.true&select=id,name,kind,city,services&order=name')
                 ]);
                 return res.status(200).json({ bills, consolidations: cons, parties });
             }

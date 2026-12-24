@@ -10,6 +10,7 @@ import { AppFrame } from '../components/frame/AppFrame';
 import { Modal, useDismiss } from '../components/Modal';
 import { EmptyRow } from '../components/Empty';
 import { Icon } from '../components/Icon';
+import { PartyPick, courierOptions, partyOptions } from '../components/fields/PartyPick';
 import { Combobox, type ComboboxHandle } from '../components/fields/Combobox';
 import { ScanInput } from '../components/fields/Scan';
 import { api } from '../lib/api';
@@ -57,7 +58,7 @@ export function Consolidation() {
     const [fromBranches, setFromBranches] = useState<{ code: string; name: string; main_office: boolean }[]>([]);   // admins: where a new load leaves from
     const navigate = useNavigate();
     const [statuses, setStatuses] = useState<any[]>([]);
-    const [agents, setAgents] = useState<string[] | null>(null);
+    const [agents, setAgents] = useState<any[]>([]);
     const [cfilter, setCfilter] = useState('open');
     const [batch, setBatch] = useState<Set<string>>(new Set());
     const [obPieces, setObPieces] = useState<Record<string, number[]>>({});
@@ -81,7 +82,7 @@ export function Consolidation() {
         try { const d = await api('/api/consolidation'); setCons(d.consolidations); setFromBranches(d.branches || []); } catch (e) { toast(false, (e as Error).message); }
     }
     async function loadStatuses() {
-        try { const st = await api('/api/status'); setStatuses(st.statuses); setAgents([...(st.agents || []).map((x: any) => x.name), 'SMSA', 'Aramex', 'DHL', 'FedEx', 'UPS']); }
+        try { const st = await api('/api/status'); setStatuses(st.statuses); setAgents(st.agents || []); }
         catch { setStatuses([]); }
     }
     useEffect(() => { loadTransfers(''); loadCons(); loadStatuses(); /* eslint-disable-next-line */ }, []);
@@ -436,7 +437,7 @@ export function Consolidation() {
                         </div>
                         <div className="sm:col-span-2"><label className="ui-label" htmlFor="bStatus">New status</label><select id="bStatus" className="field" value={bStatus || statuses[0]?.code || ''} onChange={e => setBStatus(e.target.value)}>
                             {statuses.map(s => <option key={s.code} value={s.code}>{(s.is_exception ? '⚠ ' : '') + s.label}</option>)}</select></div>
-                        <div data-need="agent_docket" className={st.requires.includes('agent_docket') ? '' : 'hidden'}><label className="ui-label" htmlFor="bAgent">Forwarding agent</label><input id="bAgent" className="field" list="cAgentList" autoComplete="off" value={bf.agent} onChange={e => setBf({ ...bf, agent: e.target.value })} /></div>
+                        <div data-need="agent_docket" className={st.requires.includes('agent_docket') ? '' : 'hidden'}><label className="ui-label" htmlFor="bAgent">Forwarding agent</label><PartyPick id="bAgent" title="Forwarding agent" placeholder="Choose or type" allowCustom value={bf.agent} onChange={v => setBf(x => ({ ...x, agent: v }))} options={courierOptions(agents, ['SMSA', 'Aramex', 'DHL', 'FedEx', 'UPS'])} /></div>
                         <div data-need="agent_docket" className={st.requires.includes('agent_docket') ? '' : 'hidden'}><label className="ui-label" htmlFor="bDocket">Agent docket no.</label>
                             <ScanInput mode="fill" inputProps={{ id: 'bDocket', className: 'field', 'aria-label': 'agent docket number', autoComplete: 'off', placeholder: 'Scan or type', value: bf.docket, onChange: e => setBf({ ...bf, docket: e.target.value }) }} /></div>
                         <div className="sm:col-span-2"><label className="ui-label" htmlFor="bAt">Date &amp; time</label><input id="bAt" type="datetime-local" className="field" value={bf.at} max={new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16)} onChange={e => setBf({ ...bf, at: e.target.value })} /><p className="text-[10px] text-gray-400 mt-1">Leave empty for now.</p></div>
@@ -451,8 +452,7 @@ export function Consolidation() {
                     {detail && canCost && (detail.branch_shares || []).length > 1 && <p id="branchShares" className="text-[11px] text-gray-500">{'Shipments from several branches — each bill here is shared: '}{detail.branch_shares.map((s: any, i: number) => <span key={s.branch}>{i ? ' · ' : ''}<b>{s.name}</b>{` ${Math.round(s.share * 1000) / 10}%`}</span>)}{'. Each branch carries its share as its own cost.'}</p>}
                     <form id="costForm" className={`${costOpen ? '' : 'hidden '}grid grid-cols-1 sm:grid-cols-3 gap-3 bg-[#F8F8FA] rounded-2xl p-3`} onSubmit={saveCost}>
                         <div><label className="ui-label" htmlFor="kType">Cost</label><select id="kType" className="field" value={kf.type} onChange={setK('type')}><option value="freight">Freight (airline / shipping line)</option><option value="customs">Customs &amp; clearance</option><option value="trucking">Trucking / transport</option><option value="handling">Handling / terminal</option><option value="other">Other</option></select></div>
-                        <div><label className="ui-label" htmlFor="kParty">Agent</label><select id="kParty" className="field" value={kf.party} onChange={setK('party')}>
-                            {parties && <><option value="">— none —</option>{parties.filter(p => p.kind !== 'supplier').map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</>}</select></div>
+                        <div><label className="ui-label" htmlFor="kParty">Agent</label><PartyPick id="kParty" none="No agent" value={kf.party} onChange={v => setKf(x => ({ ...x, party: v }))} options={partyOptions((parties || []).filter(p => p.kind !== 'supplier'))} /></div>
                         <div><label className="ui-label" htmlFor="kAmt">Amount</label><input id="kAmt" ref={kAmt} type="number" min="0" step="0.001" className="field" required value={kf.amt} onChange={setK('amt')} /></div>
                         {c?.main_office
                             ? <div><p className="ui-label">Paid by</p><p className="field flex items-center text-gray-500 !text-xs">Main Office, on credit</p></div>
@@ -485,7 +485,7 @@ export function Consolidation() {
                 <button id="dClose" type="button" className="btn btn-dark" onClick={closeToggle}>{c && (c.closed ? <><Icon name="refresh" />Reopen</> : <><Icon name="check" />{`Close ${(KIND_NAME[c.kind] || 'MAWB').toLowerCase()}`}</>)}</button>
             </div>
         </Modal>
-        {agents && <datalist id="cAgentList">{agents.map((n, i) => <option key={i} value={n}></option>)}</datalist>}
+        
         {isHO && <LoadPlanner open={planOpen} onClose={() => setPlanOpen(false)} onCreated={async (id) => { await loadCons(); openDetail(id); }} />}
         {/* last, so it opens above the consolidation window */}
         {exp && <ManifestExport open onClose={() => setExp(null)} title={exp.title} fileName={exp.fileName} meta={exp.meta} rows={exp.rows} />}

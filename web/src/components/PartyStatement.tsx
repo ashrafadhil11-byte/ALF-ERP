@@ -13,7 +13,8 @@ type Line = { date: string; kind: 'bill' | 'purchase' | 'payment' | 'opening'; r
 type Cur = { currency: string; opening: number; billed: number; paid: number; closing: number; oldest_unpaid?: string | null; lines: Line[] };
 type Statement = { party: { id: number; name: string; kind?: string; phone?: string; email?: string; address?: string; city?: string; country?: string; tax_no?: string }; branch: string | null; from: string; to: string; currencies: Cur[] };
 
-const n3 = (v: number) => (+v || 0).toFixed(3);
+const n3 = (v: number) => (+v || 0).toFixed(3);   // the CSV: plain numbers
+const num = (v: number) => (+v || 0).toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 const dmy = (d: string) => (d ? d.split('-').reverse().join('-') : '');
 const KIND: Record<string, string> = { bill: 'Bill', purchase: 'Purchase', payment: 'Payment', opening: 'Opening' };
@@ -24,6 +25,9 @@ const daysSince = (d?: string | null) => (d ? Math.max(0, Math.floor((Date.now()
 const dLong = (d: string) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '');
 const pctPaid = (c: Cur) => (c.billed > 0 ? Math.min(100, Math.round((c.paid / c.billed) * 100)) : c.paid > 0 ? 100 : 0);
 const balanceTitle = (c: Cur) => (owes(c.closing) ? 'Balance · we owe them' : c.closing < -0.0005 ? 'Balance · paid in advance' : 'Balance · settled');
+
+const Kind = ({ k }: { k: string }) => <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md whitespace-nowrap ${k === 'payment' ? 'bg-emerald-50 text-emerald-700' : k === 'opening' ? 'bg-gray-100 text-gray-600' : 'bg-amber-50 text-amber-700'}`}>{KIND[k] || k}</span>;
+const refs = (l: Line) => [l.ref, l.their_ref && `their ref. ${l.their_ref}`, l.branch].filter(Boolean).join(' · ');
 
 export function PartyStatement({ party, branch, from: from0, to: to0, onClose }: { party: { id: number; name: string } | null; branch?: string; from?: string; to?: string; onClose: () => void }) {
     const today = new Date().toISOString().slice(0, 10);
@@ -76,15 +80,15 @@ export function PartyStatement({ party, branch, from: from0, to: to0, onClose }:
             ${contact.map(c => `<div class="muted">${esc(c)}</div>`).join('')}</div>
             <div style="text-align:right"><b>Al-Farha Cargo</b><div class="muted">${esc(scopeText(d))}</div><div class="muted">Printed ${esc(new Date().toLocaleString('en-GB'))}</div></div></div>
             ${d.currencies.length ? d.currencies.map(c => `<h2>${esc(c.currency)}</h2>
-                <div class="bal${owes(c.closing) ? '' : ' ok'}"><div><div class="sm">${esc(balanceTitle(c))} · on ${esc(dLong(d.to))}</div><div class="big">${esc(c.currency)} ${n3(Math.abs(c.closing))}</div>
+                <div class="bal${owes(c.closing) ? '' : ' ok'}"><div><div class="sm">${esc(balanceTitle(c))} · on ${esc(dLong(d.to))}</div><div class="big">${esc(c.currency)} ${num(Math.abs(c.closing))}</div>
                 ${owes(c.closing) && daysSince(c.oldest_unpaid) != null ? `<div class="sm">oldest unpaid bill ${daysSince(c.oldest_unpaid)} days</div>` : ''}</div>
-                <div class="sm" style="text-align:right">Paid ${n3(c.paid)} of ${n3(c.billed)} billed<br>${pctPaid(c)}% of this period's bills paid</div></div>
-                <div class="sums"><div>Opening balance<b>${n3(c.opening)}</b></div><div>Billed<b>${n3(c.billed)}</b></div><div>Paid<b>${n3(c.paid)}</b></div><div>Closing balance<b>${n3(c.closing)}</b></div></div>
+                <div class="sm" style="text-align:right">Paid ${num(c.paid)} of ${num(c.billed)} billed<br>${pctPaid(c)}% of this period's bills paid</div></div>
+                <div class="sums"><div>Opening balance<b>${num(c.opening)}</b></div><div>Billed<b>${num(c.billed)}</b></div><div>Paid<b>${num(c.paid)}</b></div><div>Closing balance<b>${num(c.closing)}</b></div></div>
                 <table><thead><tr><th>Date</th><th>Type</th><th>Our ref.</th><th>Their ref.</th><th>Branch</th><th>Details</th><th class="n">Billed</th><th class="n">Paid</th><th class="n">Balance</th></tr></thead><tbody>
-                <tr><td>${esc(dmy(d.from))}</td><td></td><td></td><td></td><td></td><td>Opening balance</td><td></td><td></td><td class="n">${n3(c.opening)}</td></tr>
-                ${c.lines.map(l => `<tr><td>${esc(dmy(l.date))}</td><td>${esc(KIND[l.kind] || l.kind)}</td><td>${esc(l.ref)}</td><td>${esc(l.their_ref)}</td><td>${esc(l.branch)}</td><td>${esc(l.what)}</td><td class="n">${l.billed ? n3(l.billed) : ''}</td><td class="n">${l.paid ? n3(l.paid) : ''}</td><td class="n">${n3(l.balance)}</td></tr>`).join('')}
-                <tr class="sum"><td colspan="6">Total</td><td class="n">${n3(c.billed)}</td><td class="n">${n3(c.paid)}</td><td class="n">${n3(c.closing)}</td></tr></tbody></table>
-                <div class="close">Closing balance ${esc(c.currency)} ${n3(c.closing)} (${owe(c.closing)})</div>`).join('') : '<p class="muted">Nothing billed or paid in this period.</p>'}
+                <tr><td>${esc(dmy(d.from))}</td><td></td><td></td><td></td><td></td><td>Opening balance</td><td></td><td></td><td class="n">${num(c.opening)}</td></tr>
+                ${c.lines.map(l => `<tr><td>${esc(dmy(l.date))}</td><td>${esc(KIND[l.kind] || l.kind)}</td><td>${esc(l.ref)}</td><td>${esc(l.their_ref)}</td><td>${esc(l.branch)}</td><td>${esc(l.what)}</td><td class="n">${l.billed ? num(l.billed) : ''}</td><td class="n">${l.paid ? num(l.paid) : ''}</td><td class="n">${num(l.balance)}</td></tr>`).join('')}
+                <tr class="sum"><td colspan="6">Total</td><td class="n">${num(c.billed)}</td><td class="n">${num(c.paid)}</td><td class="n">${num(c.closing)}</td></tr></tbody></table>
+                <div class="close">Closing balance ${esc(c.currency)} ${num(c.closing)} (${owe(c.closing)})</div>`).join('') : '<p class="muted">Nothing billed or paid in this period.</p>'}
             </body></html>`);
         w.document.close();
         w.onload = () => setTimeout(() => w.print(), 300);
@@ -102,11 +106,13 @@ export function PartyStatement({ party, branch, from: from0, to: to0, onClose }:
             </div>
             <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
         </div>
-        <div className="flex flex-wrap items-end gap-2 py-3">
-            <div><label className="ui-label" htmlFor="stFrom">From</label><input id="stFrom" type="date" className="field" value={from} max={to} onChange={e => setFrom(e.target.value)} /></div>
-            <div><label className="ui-label" htmlFor="stTo">To</label><input id="stTo" type="date" className="field" value={to} min={from} onChange={e => setTo(e.target.value)} /></div>
-            <button type="button" id="stShow" className="btn btn-dark" disabled={busy} onClick={() => load()}><Icon name="refresh" />{busy ? 'Loading…' : 'Show'}</button>
-            <span className="flex-1"></span>
+        {/* one scrolling area for everything under the name: the popup would otherwise squeeze each part by itself */}
+        <div className="pt-4" data-statement-body="">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-end gap-2 pb-4">
+            <div className="min-w-0"><label className="ui-label" htmlFor="stFrom">From</label><input id="stFrom" type="date" className="field min-w-0" value={from} max={to} onChange={e => setFrom(e.target.value)} /></div>
+            <div className="min-w-0"><label className="ui-label" htmlFor="stTo">To</label><input id="stTo" type="date" className="field min-w-0" value={to} min={from} onChange={e => setTo(e.target.value)} /></div>
+            <button type="button" id="stShow" className="btn btn-dark col-span-2" disabled={busy} onClick={() => load()}><Icon name="refresh" />{busy ? 'Loading…' : 'Show'}</button>
+            <span className="flex-1 max-sm:hidden"></span>
             <button type="button" id="stCsv" className="btn btn-light" disabled={!d || busy} onClick={exportCsv}><Icon name="download" />Excel (CSV)</button>
             <button type="button" id="stPrint" className="btn btn-light" disabled={!d || busy} onClick={print}><Icon name="receipt" />Print / PDF</button>
         </div>
@@ -120,37 +126,49 @@ export function PartyStatement({ party, branch, from: from0, to: to0, onClose }:
                 <div data-balance className={`rounded-2xl border px-5 py-4 flex flex-wrap items-center justify-between gap-4 ${due ? 'bg-[#FDF0ED] border-[#F5C9BF]' : 'bg-emerald-50 border-emerald-100'}`}>
                     <div className={tone}>
                         <p className="text-xs font-bold">{balanceTitle(c)}</p>
-                        <p className="text-3xl font-extrabold money leading-tight mt-0.5">{`${c.currency} ${n3(Math.abs(c.closing))}`}</p>
+                        <p className="text-2xl sm:text-3xl font-extrabold money leading-tight mt-0.5">{`${c.currency} ${num(Math.abs(c.closing))}`}</p>
                         <p className="text-xs mt-0.5">{`on ${dLong(d.to)}${days != null ? ` · oldest unpaid bill ${days} day${days === 1 ? '' : 's'}` : ''}`}</p>
                     </div>
-                    <div className={`flex-1 min-w-[12rem] max-w-xs ${tone}`}>
-                        <div className="flex justify-between text-[11px] mb-1"><span>{`Paid ${n3(c.paid)}`}</span><span>{`of ${n3(c.billed)} billed`}</span></div>
+                    <div className={`flex-1 min-w-[12rem] sm:max-w-xs ${tone}`}>
+                        <div className="flex justify-between text-[11px] mb-1"><span>{`Paid ${num(c.paid)}`}</span><span>{`of ${num(c.billed)} billed`}</span></div>
                         <div className="h-2 rounded-full bg-white overflow-hidden"><div className="h-full rounded-full bg-emerald-500" style={{ width: `${pct}%` }} /></div>
                         <p className="text-[11px] text-right mt-1">{`${pct}% of this period's bills paid`}</p>
                     </div>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 my-3">
-                    {([['Opening balance', n3(c.opening), ''], ['Billed', `+ ${n3(c.billed)}`, ''], ['Paid', `− ${n3(c.paid)}`, 'text-emerald-600'], ['Closing balance', n3(c.closing), due ? 'text-[#D55C48]' : 'text-emerald-600']] as const).map(([k, v, cls]) =>
+                    {([['Opening balance', num(c.opening), ''], ['Billed', `+ ${num(c.billed)}`, ''], ['Paid', `− ${num(c.paid)}`, 'text-emerald-600'], ['Closing balance', num(c.closing), due ? 'text-[#D55C48]' : 'text-emerald-600']] as const).map(([k, v, cls]) =>
                         <div key={k} className="bg-[#F8F8FA] rounded-xl px-3 py-2.5"><p className="text-[11px] text-gray-400">{k}</p><p className={`text-base font-extrabold money ${cls}`}>{v}</p></div>)}
                 </div>
-                <div className="table-wrap overflow-x-auto rounded-2xl border border-gray-100">
+                {/* phone: one row per entry, with the amount and the balance always in view */}
+                <ul className="sm:hidden overflow-hidden rounded-2xl border border-gray-100 divide-y divide-gray-100 text-xs" data-statement-rows="">
+                    <li className="flex justify-between gap-3 px-3.5 py-3 bg-[#FCFCFD] text-gray-600"><span>Opening balance</span><b className="money">{num(c.opening)}</b></li>
+                    {c.lines.map((l, i) => <li key={i} className="px-3.5 py-3">
+                        <div className="flex items-center justify-between gap-3"><span className="flex items-center gap-2 text-gray-600">{dmy(l.date)}<Kind k={l.kind} /></span>
+                            <b className={`text-sm money whitespace-nowrap ${l.paid ? 'text-emerald-700' : ''}`}>{l.paid ? `− ${num(l.paid)}` : `+ ${num(l.billed)}`}</b></div>
+                        <p className="mt-1.5 font-bold break-words">{l.what}</p>
+                        <div className="flex items-end justify-between gap-3 mt-0.5 text-[11px] text-gray-500"><span className="min-w-0 break-words">{refs(l)}</span>
+                            <span className="whitespace-nowrap">Balance <b className="money text-gray-900">{num(l.balance)}</b></span></div></li>)}
+                    <li className="flex justify-between gap-3 px-3.5 py-3 font-extrabold"><span>Closing balance</span><span className={`money ${due ? 'text-[#B4442F]' : 'text-emerald-700'}`}>{num(c.closing)}</span></li>
+                </ul>
+                <div className="max-sm:hidden table-wrap overflow-x-auto rounded-2xl border border-gray-100">
                     <table className="w-full text-xs">
                         <thead className="bg-[#F8F8FA] text-[10px] uppercase text-gray-400"><tr><th className="p-2 pl-3 text-left">Date</th><th className="p-2 text-left">Type</th><th className="p-2 text-left">Details</th><th className="p-2 text-right">Billed</th><th className="p-2 text-right">Paid</th><th className="p-2 pr-3 text-right">Balance</th></tr></thead>
                         <tbody className="divide-y divide-gray-100">
-                            <tr className="bg-[#FCFCFD] text-gray-500"><td className="p-2 pl-3 whitespace-nowrap" data-label="Date">{dmy(d.from)}</td><td className="p-2" colSpan={2} data-label="">Opening balance</td><td className="p-2"></td><td className="p-2"></td><td className="p-2 pr-3 text-right font-bold money" data-label="Balance">{n3(c.opening)}</td></tr>
+                            <tr className="bg-[#FCFCFD] text-gray-500"><td className="p-2 pl-3 whitespace-nowrap" data-label="Date">{dmy(d.from)}</td><td className="p-2" colSpan={2} data-label="">Opening balance</td><td className="p-2"></td><td className="p-2"></td><td className="p-2 pr-3 text-right font-bold money" data-label="Balance">{num(c.opening)}</td></tr>
                             {c.lines.map((l, i) => <tr key={i}>
                                 <td className="p-2 pl-3 whitespace-nowrap" data-label="Date">{dmy(l.date)}</td>
-                                <td className="p-2" data-label="Type"><span className={`text-[10px] font-bold px-2 py-0.5 rounded-md whitespace-nowrap ${l.kind === 'payment' ? 'bg-emerald-50 text-emerald-700' : l.kind === 'opening' ? 'bg-gray-100 text-gray-600' : 'bg-amber-50 text-amber-700'}`}>{KIND[l.kind] || l.kind}</span></td>
-                                <td className="p-2" data-label="Details">{l.what}<span className="block text-[10px] text-gray-400">{[l.ref, l.their_ref && `their ref. ${l.their_ref}`, l.branch].filter(Boolean).join(' · ')}</span></td>
-                                <td className="p-2 text-right money" data-label="Billed">{l.billed ? n3(l.billed) : ''}</td>
-                                <td className="p-2 text-right money text-emerald-600" data-label="Paid">{l.paid ? n3(l.paid) : ''}</td>
-                                <td className={`p-2 pr-3 text-right font-bold money ${l.billed ? 'text-[#D55C48]' : ''}`} data-label="Balance">{n3(l.balance)}</td></tr>)}
-                            <tr className="font-extrabold"><td className="p-2 pl-3" colSpan={3} data-label="">Total for the period</td><td className="p-2 text-right money" data-label="Billed">{n3(c.billed)}</td><td className="p-2 text-right money text-emerald-600" data-label="Paid">{n3(c.paid)}</td>
-                                <td className="p-2 pr-3 text-right" data-label="Balance"><span className={`money px-2 py-1 rounded-md ${due ? 'bg-[#FDF0ED] text-[#D55C48]' : 'bg-emerald-50 text-emerald-700'}`}>{n3(c.closing)}</span></td></tr>
+                                <td className="p-2" data-label="Type"><Kind k={l.kind} /></td>
+                                <td className="p-2" data-label="Details">{l.what}<span className="block text-[10px] text-gray-400">{refs(l)}</span></td>
+                                <td className="p-2 text-right money" data-label="Billed">{l.billed ? num(l.billed) : ''}</td>
+                                <td className="p-2 text-right money text-emerald-600" data-label="Paid">{l.paid ? num(l.paid) : ''}</td>
+                                <td className={`p-2 pr-3 text-right font-bold money ${l.billed ? 'text-[#D55C48]' : ''}`} data-label="Balance">{num(l.balance)}</td></tr>)}
+                            <tr className="font-extrabold"><td className="p-2 pl-3" colSpan={3} data-label="">Total for the period</td><td className="p-2 text-right money" data-label="Billed">{num(c.billed)}</td><td className="p-2 text-right money text-emerald-600" data-label="Paid">{num(c.paid)}</td>
+                                <td className="p-2 pr-3 text-right" data-label="Balance"><span className={`money px-2 py-1 rounded-md ${due ? 'bg-[#FDF0ED] text-[#D55C48]' : 'bg-emerald-50 text-emerald-700'}`}>{num(c.closing)}</span></td></tr>
                         </tbody>
                     </table>
                 </div>
             </section>;
         })}
+        </div>
     </Modal>;
 }

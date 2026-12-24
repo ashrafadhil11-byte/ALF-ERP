@@ -6,6 +6,7 @@ import { PinInput } from '../components/fields/PinInput';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Modal, useDismiss } from '../components/Modal';
 import { Icon } from '../components/Icon';
+import { PartyPick, partyOptions } from '../components/fields/PartyPick';
 import { SafeNumber } from '../components/fields/SafeNumber';
 import { api, ApiError } from '../lib/api';
 import { toast } from '../lib/toast';
@@ -426,9 +427,7 @@ export function Warehouse() {
             </div>
             <form id="buyForm" className="my-5 space-y-3 overflow-y-auto custom-scrollbar" onSubmit={saveBuy}>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div><label className="ui-label" htmlFor="bSupplier">Supplier</label><select id="bSupplier" className="field" value={buy.supplier} onChange={e => setBuy({ ...buy, supplier: e.target.value })}>
-                        {buyOpen && <><option value="">— Cash purchase (no supplier) —</option>{(data.current.purchases?.suppliers || []).map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}</>}
-                    </select></div>
+                    <div><label className="ui-label" htmlFor="bSupplier">Supplier</label><PartyPick id="bSupplier" title="Supplier" none="Cash purchase (no supplier)" value={buy.supplier} onChange={v => setBuy({ ...buy, supplier: v })} options={partyOptions((data.current.purchases?.suppliers || []).map((s: any) => ({ ...s, kind: 'supplier' })))} /></div>
                     <div><label className="ui-label" htmlFor="bPay">Paid by</label><select id="bPay" className="field" value={buy.pay} onChange={e => setBuy({ ...buy, pay: e.target.value })}><option value="cash">Cash</option><option value="card">Card</option><option value="bank">Bank</option><option value="credit">On credit (pay later)</option></select></div>
                     <div><label className="ui-label" htmlFor="bRef">Supplier bill no.</label><input id="bRef" className="field" value={buy.ref} onChange={e => setBuy({ ...buy, ref: e.target.value })} /></div>
                 </div>

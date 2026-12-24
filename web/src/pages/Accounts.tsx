@@ -10,6 +10,7 @@ import { AppFrame } from '../components/frame/AppFrame';
 import { Modal, useDismiss } from '../components/Modal';
 import { Empty, EmptyRow } from '../components/Empty';
 import { Icon } from '../components/Icon';
+import { PartyPick, partyOptions } from '../components/fields/PartyPick';
 import type { IconName } from '../lib/icons';
 import { PhoneField, type PhoneHandle } from '../components/fields/PhoneField';
 import { CityField, CountryField } from '../components/fields/PlaceFields';
@@ -299,7 +300,7 @@ function CostBody({ d, branchSel }: { d: any; branchSel: ReactNode }) {
         {field('cFor', 'For', <select id="cFor" className="field" value={forC} onChange={e => setForC(e.target.value)}><option value="">{'One shipment (enter AWB) …'}</option>{d.consolidations.map((c: any) => <option key={c.id} value={c.id}>{`${c.kind.toUpperCase()} ${c.mawb}${c.closed ? ' (closed)' : ''}`}</option>)}</select>)}
         <div id="cAwbWrap" className={forC ? 'hidden' : ''}>{field('cAwb', 'Shipment AWB', <input id="cAwb" className="field font-mono uppercase" />)}</div>
         {field('cType', 'Cost', <select id="cType" className="field"><option value="freight">Freight (airline / shipping line)</option><option value="customs">{'Customs & clearance'}</option><option value="trucking">Trucking / transport</option><option value="handling">Handling / terminal</option><option value="other">Other</option></select>)}
-        {field('cParty', 'Agent', <select id="cParty" className="field"><option value="">— none —</option>{d.parties.filter((p: any) => p.kind !== 'supplier').map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>)}
+        {field('cParty', 'Agent', <PartyPick id="cParty" none="No agent" options={partyOptions(d.parties.filter((p: any) => p.kind !== 'supplier'))} />)}
         {field('cAmt', req('Amount'), <input id="cAmt" type="number" min="0" step="0.001" className="field" required />)}
         {field('cPay', 'Paid by', <select id="cPay" className="field"><option value="credit">On credit (pay later)</option><option value="bank">Bank</option><option value="cash">Cash</option><option value="card">Card</option></select>)}
         {field('cRef', 'Their bill no.', <input id="cRef" className="field" />)}{field('cDate2', 'Date', <input id="cDate2" type="date" className="field" defaultValue={iso(new Date())} />)}
@@ -709,7 +710,7 @@ function AccountsPage({ only }: { only?: string }) {
         const d = await ensureMaterials();
         form('New purchase', `Into ${curBranch()} · ${d.currency}. Counted items go to stock; consumables and other items are expensed.`, <>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {field('puSup', 'Supplier', <select id="puSup" className="field"><option value="">— Cash purchase / no supplier —</option>{d.suppliers.filter((s: any) => s.active && s.kind !== 'agent').map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>)}
+                {field('puSup', 'Supplier', <PartyPick id="puSup" title="Supplier" none="Cash purchase (no supplier)" options={partyOptions(d.suppliers.filter((s: any) => s.active && s.kind !== 'agent'))} />)}
                 {field('puPay', 'Paid by', <select id="puPay" className="field"><option value="cash">Cash</option><option value="card">Card</option><option value="bank">Bank</option><option value="credit">Supplier credit (pay later)</option></select>)}
                 {field('puBill', 'Supplier bill no.', <input id="puBill" className="field" />)}{field('puDate', 'Date', <input id="puDate" type="date" className="field" defaultValue={iso(new Date())} />)}</div>
             <p className="sd-label mt-5 mb-2">Items</p><PurchaseLines d={d} /></>,
@@ -1273,7 +1274,8 @@ function AccountsPage({ only }: { only?: string }) {
         if (k === 'branch' && v && pendingJob.current) { const j = pendingJob.current; pendingJob.current = null; document.getElementById('fBranch')?.classList.remove('ring-4', 'ring-coral-500/30'); runJob(j); }
     };
 
-    const popups = (
+    const popups = (<>
+        <PartyStatement party={stParty} branch={curBranch() || undefined} onClose={() => setStParty(null)} />
         <Modal id="formModal" open={formOpen} onClose={() => setFormOpen(false)} panelClassName="max-w-2xl" form={{ id: 'form', onSubmit: submitForm }}>
             <div className="flex justify-between items-start pb-4 border-b border-gray-100 gap-4">
                 <div><h3 id="formTitle" className="text-lg font-extrabold">{spec.title}</h3><p id="formSub" className="text-xs text-gray-400 mt-0.5">{spec.sub}</p></div>
@@ -1285,7 +1287,7 @@ function AccountsPage({ only }: { only?: string }) {
                 <div className="flex gap-2"><FormClose text="Close" /><button id="formOk" className={`${okClass}${spec.hasSave ? '' : ' hidden'}`} disabled={saving}>{spec.okText}</button></div>
             </div>
         </Modal>
-    );
+    </>);
 
     return (
         <AppFrame after={popups}>
@@ -1333,7 +1335,6 @@ function AccountsPage({ only }: { only?: string }) {
                 </div>
             </div>
             {cashReportOpen && <CashReportDialog r={cashReportOpen} onClose={() => setCashReportOpen(null)} />}
-            <PartyStatement party={stParty} branch={curBranch() || undefined} onClose={() => setStParty(null)} />
         </AppFrame>
     );
 }

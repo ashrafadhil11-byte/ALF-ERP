@@ -6,7 +6,7 @@ import { AppFrame } from '../components/frame/AppFrame';
 import { Modal, useDismiss } from '../components/Modal';
 import { Empty, EmptyRow } from '../components/Empty';
 import { Icon } from '../components/Icon';
-import { Combobox, type ComboboxHandle } from '../components/fields/Combobox';
+import { PartyPick, courierOptions } from '../components/fields/PartyPick';
 import { ScanInput } from '../components/fields/Scan';
 import { api } from '../lib/api';
 import { useLive } from '../lib/live';
@@ -87,11 +87,14 @@ export function Delivery() {
     const [driver, setDriver] = useState('');
     const [ref, setRef] = useState('');
     const [dBusy, setDBusy] = useState(false);
-    const agent = useRef<ComboboxHandle>(null);
-    const openDispatch = () => { setMode(data.drivers.length ? 'driver' : 'agent'); setDOpen(true); };
+    const [agent, setAgent] = useState('');
+    const [saved, setSaved] = useState<any[]>([]);   // agents saved in Suppliers & agents
+    const openDispatch = () => { setMode(data.drivers.length ? 'driver' : 'agent'); setDOpen(true);
+        if (!saved.length) api<{ agents?: any[] }>('/api/status').then(r => setSaved(r.agents || [])).catch(() => { /* the usual couriers and typing still work */ });
+    };
     const dispatch = async (e: React.FormEvent) => {
         e.preventDefault();
-        const body = { action: 'dispatch', awbs: [...sel], mode, driver_id: driver, agent_name: (agent.current?.text || '').trim(), agent_ref: ref.trim() };
+        const body = { action: 'dispatch', awbs: [...sel], mode, driver_id: driver, agent_name: agent.trim(), agent_ref: ref.trim() };
         if (mode === 'driver' && !body.driver_id) return toast(false, 'Choose the driver.');
         if (mode === 'agent' && !body.agent_name) return toast(false, 'Enter the delivery agent.');
         setDBusy(true);
@@ -223,7 +226,7 @@ export function Delivery() {
                     </select>
                     <p className="text-[10px] text-gray-400 mt-1">Drivers are staff with “Driver” ticked in Staff &amp; Users.</p></div>
                 <div data-for="agent" className={`${mode === 'agent' ? '' : 'hidden '}grid grid-cols-1 sm:grid-cols-2 gap-4`}>
-                    <div><label className="ui-label" htmlFor="dAgent">Agent <span className="req">*</span></label><Combobox ref={agent} load={() => AGENTS.map(a => ({ value: a, label: a }))} allowCustom inputProps={{ id: 'dAgent', className: 'field', placeholder: 'Select or type' }} /></div>
+                    <div><label className="ui-label" htmlFor="dAgent">Agent <span className="req">*</span></label><PartyPick id="dAgent" title="Delivery agent" placeholder="Choose or type" allowCustom value={agent} onChange={setAgent} options={courierOptions(saved, AGENTS)} /></div>
                     <div><label className="ui-label" htmlFor="dRef">Their tracking / docket no.</label><input id="dRef" className="field" placeholder="Optional" value={ref} onChange={e => setRef(e.target.value)} /></div>
                 </div>
             </div>
