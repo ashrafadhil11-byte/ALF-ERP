@@ -5,7 +5,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Icon } from './Icon';
 import { Modal, useDismiss } from './Modal';
 import { api } from '../lib/api';
-import { INVOICE_COPIES, labelStyle, printInvoice, printLabels, printReceipt, type Booking, type Branch, type Invoice, type InvoiceCopy, type LabelStyle } from '../lib/printDocs';
+import { INVOICE_COPIES, labelStyle, printInvoice, printInvoiceSet, printLabels, printReceipt, type Booking, type Branch, type Invoice, type InvoiceCopy, type LabelStyle } from '../lib/printDocs';
 import { fromSaved, type SavedPrint } from '../lib/printDocs/saved';
 import { toast } from '../lib/toast';
 
@@ -22,11 +22,13 @@ export function PrintButtons({ booking, invoice, branch, bookedBy = '', children
         </div>
         <div data-label-style className="flex items-center justify-center gap-1.5 mt-3 text-[11px] font-bold text-gray-500">
             <span>Label</span>
-            {(['tag', 'stub'] as LabelStyle[]).map(s => <button key={s} type="button" aria-pressed={style === s} onClick={() => setStyle(s)}
-                className={`px-2.5 py-1 rounded-full border ${style === s ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200'}`}>{s === 'tag' ? 'Tag' : 'Stub'}</button>)}
+            {(['tag', 'stub', 'mini'] as LabelStyle[]).map(s => <button key={s} type="button" aria-pressed={style === s} onClick={() => setStyle(s)}
+                className={`px-2.5 py-1 rounded-full border ${style === s ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200'}`}>{s === 'tag' ? 'Tag' : s === 'stub' ? 'Stub' : 'Small 50×25'}</button>)}
         </div>
         <div data-print-invoice className="mt-4 pt-4 border-t border-gray-100 text-left">
             <p className="sd-label mb-2">Booking cum invoice</p>
+            <button type="button" data-print-set className="btn btn-dark w-full mb-2" onClick={() => booking && print(() => printInvoiceSet(booking, invoice || { lines: [] }, branch, bookedBy))}>
+                <Icon name="clipboard" />Print invoice<span className="font-semibold opacity-70">· customer + office copy</span></button>
             <div className="grid grid-cols-3 gap-2">{(Object.keys(INVOICE_COPIES) as InvoiceCopy[]).map(k =>
                 <button key={k} type="button" className="btn btn-light !text-[11px] !px-2" onClick={() => booking && print(() => printInvoice(booking, invoice || { lines: [] }, branch, k, bookedBy))}>
                     {k === 'pdf' ? 'Customer · PDF' : k === 'sheet' ? 'Customer · sheet' : 'Office copy'}</button>)}</div>

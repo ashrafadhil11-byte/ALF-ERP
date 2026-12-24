@@ -28,3 +28,24 @@ describe('online signature on the invoice', () => {
         expect(h).not.toContain('javascript:');
     });
 });
+
+describe('main print button', () => {
+    it('puts a customer copy and an office copy in one job', () => {
+        const h = invoiceHtml(b, inv, {}, 'sheet') + invoiceHtml(b, inv, {}, 'office');
+        expect(h.match(/class="page"/g)?.length).toBe(2);
+        expect(h).toContain('CUSTOMER COPY');
+        expect(h).toContain('OFFICE COPY');
+    });
+});
+
+describe('small 50 x 25 mm label', () => {
+    it('prints one per box with the barcode, box number and weight', async () => {
+        const { labelHtml } = await import('./docs');
+        const h = labelHtml({ ...b, boxes: [{ weight: 21.94 }, { weight: 8.5 }] }, {}, 'mini');
+        expect(h.match(/class="lab mini"/g)?.length).toBe(2);
+        expect(h).toContain('3121048-02');
+        expect(h).toContain('<b>02</b>/2');
+        expect(h).toContain('21.9<small>kg');
+        expect(h).toContain('AIR <i>→</i> IND');
+    });
+});
