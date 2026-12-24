@@ -34,6 +34,8 @@
 //   fetchEvents({ call }, awb)  CARRIERS ONLY: return the tracking events (any order):
 //                  [{ at: ISO time, description, location, remark, code: <our status code or null> }]
 //                  The carrier sync job uses this to update shipment statuses automatically.
+//   booking        COURIERS WE CAN BOOK WITH: { name, agent, supplier, testUrl, hasKey, services, awbFormat, order(o), read(reply), found(reply) }
+//                  plus the endpoints book, label and find (by our reference). Used by api/_routes/courier.js.
 //
 // =====================================================================
 
@@ -41,6 +43,7 @@ import { searchOman } from '../oman-places.js';
 
 const enc = encodeURIComponent;
 const clean = (v) => String(v ?? '').trim();
+const smsaBookingKey = ({ secrets, params }) => ({ apikey: params.test ? secrets.test_key : secrets.booking_key || secrets.api_key });
 const properCase = (s) => clean(s).toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
 const first = (...vals) => vals.find(v => v !== undefined && v !== null && clean(v) !== '' && clean(v) !== '0');
 const num = (v) => {
@@ -335,13 +338,49 @@ export default {
     //  SMSA Express — tracking (endpoint from alfwebapp Database.gs)
     // -----------------------------------------------------------------
     smsa: {
-        label: 'SMSA Express (tracking)',
+        label: 'SMSA Express (tracking and booking)',
         kinds: ['carrier'],
         baseUrl: 'https://ecomapis.smsaexpress.com',
-        secrets: { api_key: 'SMSA_API_KEY' },
+        // booking_key: only if SMSA gives a separate key for booking · test_key: their test system's own key
+        secrets: { api_key: 'SMSA_API_KEY', booking_key: 'SMSA_BOOKING_KEY', test_key: 'SMSA_TEST_KEY' },
+        requiredSecrets: ['api_key'],
+        config: { booking: '' },          // '' (off) | test | live
         headers: ({ secrets }) => ({ apikey: secrets.api_key }),
         endpoints: {
-            track: { method: 'GET', path: ({ params }) => `/api/track/single/${enc(clean(params.awb))}` }
+            track: { method: 'GET', path: ({ params }) => `/api/track/single/${enc(clean(params.awb))}` },
+            book: { method: 'POST', path: '/api/shipment/b2c/new', headers: smsaBookingKey, body: ({ params }) => params.order, timeoutMs: 30000 },
+            label: { method: 'GET', path: ({ params }) => `/api/shipment/b2c/query/${enc(clean(params.awb))}`, headers: smsaBookingKey, timeoutMs: 20000 },
+            find: { method: 'GET', path: ({ params }) => `/api/track/reference/${enc(clean(params.reference))}`, headers: smsaBookingKey, timeoutMs: 20000 }
+        },
+        // Booking (api/_routes/courier.js), from SMSA's guide: portal.smsaexpress.com/docs/api (needs the SMSA login).
+        // The guide has no cancel for these shipments (only for pickup returns): a manager cancels with SMSA directly.
+        booking: {
+            name: 'SMSA Express', agent: 'SMSA', supplier: /smsa/i,
+            testUrl: 'https://ecomapis-sandbox.azurewebsites.net',
+            services: [
+                { code: 'EIDL', name: 'International Delivery Lite', abroad: true }, { code: 'EIED', name: 'International Economy', abroad: true },
+                { code: 'EDDL', name: 'Domestic Delivery Lite', abroad: false }, { code: 'EDDH', name: 'Domestic Delivery Heavy', abroad: false }
+            ],
+            awbFormat: /^\d{12}$/,
+            hasKey: (secrets, test) => Boolean(test ? secrets.test_key : secrets.booking_key || secrets.api_key),
+            order(o) {
+                const address = (p) => ({
+                    ContactName: clean(p.name).slice(0, 150), ContactPhoneNumber: clean(p.phone), Country: p.country_code, City: clean(p.city).slice(0, 50),
+                    AddressLine1: clean(p.address).slice(0, 100), AddressLine2: clean(p.address).slice(100, 200), District: clean(p.district), PostalCode: clean(p.postal_code)
+                });
+                return {
+                    ConsigneeAddress: { ...address(o.receiver), ConsigneeID: '' }, ShipperAddress: address(o.sender),
+                    OrderNumber: o.reference, DeclaredValue: +(+o.value).toFixed(2), CODAmount: 0, Parcels: o.pieces, ShipDate: o.ship_date,
+                    ShipmentCurrency: o.currency, Weight: +o.weight, WeightUnit: 'KG', ContentDescription: o.contents, WaybillType: 'PDF', VatPaid: true, DutyPaid: false,
+                    ServiceCode: o.service
+                };
+            },
+            // { awb, pieces, labels }; awb is empty when the reply has no shipment number
+            read(d) {
+                const list = Array.isArray(d?.waybills) ? d.waybills : [];
+                return { awb: clean(d?.sawb), pieces: list.map(w => clean(w.awb)).filter(Boolean), labels: list.filter(w => w.awbFile).map(w => ({ awb: clean(w.awb), pdf: w.awbFile })) };
+            },
+            found: (d) => clean(d?.AWB ?? d?.awb)
         },
         // SMSA scan type codes from the old system; anything else goes through the text rules.
         scanCodes: { AF: 'ARRIVED_DEST_HUB', CC: 'READY_FOR_COLLECTION', CR: 'IMPORT_CLEARED', DE: 'DELIVERY_FAILED', IC: 'IMPORT_CUSTOMS', ST77: 'IN_TRANSIT', HIP: null, PU: null },

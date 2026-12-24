@@ -38,6 +38,28 @@ http.createServer((req, res) => {
     if (u.searchParams.get('download')) return send({ url: '#' });
     return send({ keep: 14, backups: ['19-02-00', '18-02-00', '17-02-00'].map((t, i) => ({ name: `alf-erp-2026-11-${t}.json.gz`, size: 180000 - i * 4000 })) });
   }
+  if (u.pathname === '/api/courier') {        // sample courier booking (kept while the server runs) · ?next=refuse|silent on the first book via /__courier
+    const C = globalThis.__courier ||= { next: 'ok', cur: null };
+    const fail = (code, o) => { res.statusCode = code; send(o); };
+    if (u.searchParams.get('labels')) return send({ labels: [1, 2].map(n => ({ awb: '23105678901' + n, pdf: Buffer.from('%PDF-1.4 sample ' + n).toString('base64') })) });
+    if (req.method === 'GET') return send({
+      shipment: { awb: u.searchParams.get('awb'), dest_city: 'Riyadh', dest_country: 'Saudi Arabia', weight: 25.8, pieces: 2, currency: 'OMR', charged: 42, blocked: null },
+      form: { name: 'Sample Receiver', phone: '+966500000000', city: 'Riyadh', postal_code: '', address: 'King Fahd Road, Olaya District', contents: 'Clothes x 12, Dates x 4', value: 85 },
+      couriers: [{ id: 'smsa', name: 'SMSA Express', state: C.live ? 'live' : 'test', note: C.live ? 'Ready' : 'Test system: nothing is really sent', services: [{ code: 'EIDL', name: 'International Delivery Lite' }, { code: 'EIED', name: 'International Economy' }] }, { id: 'dhl', name: 'DHL Express', state: 'soon', note: 'Not connected yet' }, { id: 'aramex', name: 'Aramex', state: 'soon', note: 'Not connected yet' }], current: C.cur });
+    let b = ''; req.on('data', c => b += c); req.on('end', () => { const j = JSON.parse(b || '{}'); C.last = j;
+      const row = (o) => ({ id: 1, courier: 'smsa', name: 'SMSA Express', test: !C.live, currency: 'OMR', cost: null, pieces: [], at: new Date().toISOString(), by: 'Test User', ...o });
+      if (j.action === 'book' && !/^\d{5}$/.test(j.receiver.postal_code)) return fail(400, { error: 'Enter the 5-digit postal code. Saudi addresses need it.' });
+      if (j.action === 'book' && !j.service) return fail(400, { error: 'Choose the courier\'s service.' });
+      if (j.action === 'find') return send({ courier_awb: C.next === 'silent' ? '231056789010' : null });
+      if (j.action === 'book' && C.next === 'refuse') return fail(422, { error: 'SMSA Express refused the booking: ConsigneeAddress.City: City is not valid' });
+      if (j.action === 'book' && C.next === 'silent') { C.cur = row({ status: 'unknown', error: 'Timed out after 30s' }); return fail(202, { unknown: true, error: 'SMSA Express did not confirm (Timed out after 30s). Do not book again: check with SMSA Express first.' }); }
+      if (j.action === 'book') { C.cur = row({ status: 'booked', courier_awb: '231056789010', pieces: ['231056789011', '231056789012'], cost: C.live && j.cost ? +j.cost : null }); return send({ success: true, courier_awb: '231056789010', test: !C.live, warnings: [] }); }
+      if (j.action === 'resolve') { C.cur = j.booked ? row({ status: 'booked', courier_awb: j.courier_awb }) : null; return send({ success: true, warnings: [] }); }
+      if (j.action === 'cost') { C.cur.cost = +j.cost; return send({ success: true }); }
+      if (j.action === 'cancel' && !j.with_courier && C.live) return fail(409, { error: 'Cancel it with SMSA Express first, then confirm it here.' });
+      C.cur = null; send({ success: true, bill_kept: null }); }); return;
+  }
+  if (u.pathname === '/__courier') { globalThis.__courier = { next: u.searchParams.get('next') || 'ok', live: u.searchParams.has('live'), cur: null }; return res.end('ok'); }
   if (u.pathname === '/api/packing') {        // sample packing list (kept while the server runs)
     const P = globalThis.__packing ||= { next: 3, items: [{ id: 1, piece_no: 1, item: 'Clothes', qty: 6 }, { id: 2, piece_no: 1, item: 'Shoes', qty: 2 }] };
     if (req.method === 'POST') { let b = ''; req.on('data', c => b += c); req.on('end', () => { const j = JSON.parse(b || '{}');

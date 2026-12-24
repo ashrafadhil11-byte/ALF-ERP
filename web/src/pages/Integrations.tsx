@@ -133,7 +133,12 @@ export function Integrations() {
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 mt-1">{EMAIL_UPDATES.map(([code, l]) => <label key={code} className="flex items-center gap-2 text-xs font-semibold text-gray-700">
                                         <input type="checkbox" className="w-4 h-4" data-send-on={code} checked={on.includes(code)} onChange={() => flip(code)} />{l}</label>)}</div>
                                     <p className="text-[11px] text-gray-400 mt-2">Each one is emailed once per shipment, to the sender's email.</p></fieldset>;
-                            })() : (
+                            })() : k === 'booking' ? (
+                                <label key={k} className="block"><span className="text-xs font-bold text-gray-600">Booking shipments with this courier</span>
+                                    <select data-config={k} className="field mt-1" value={form.config[k] || ''} onChange={e => setForm({ ...form, config: { ...form.config, [k]: e.target.value } })}>
+                                        <option value="">Off</option><option value="test">Test system (nothing is really sent)</option><option value="live">Live (real bookings)</option>
+                                    </select></label>
+                            ) : (
                                 <label key={k} className="block"><span className="text-xs font-bold text-gray-600">{label(k)}</span>
                                     <input data-config={k} className="field mt-1" value={form.config[k] || ''} onChange={e => setForm({ ...form, config: { ...form.config, [k]: e.target.value } })} /></label>
                             ))}

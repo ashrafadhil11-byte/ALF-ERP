@@ -27,6 +27,21 @@ function resolveSecrets(conn, row) {
     return out;
 }
 
+/** What booking with a courier needs to know (never the keys themselves). null when it cannot be booked with from here. */
+export async function bookingSetup(connectorId) {
+    const conn = CONNECTORS[connectorId];
+    if (!conn?.booking) return null;
+    const row = await loadIntegration(connectorId);
+    const config = { ...(conn.config || {}), ...(row?.config || {}) };
+    const mode = row?.active && ['test', 'live'].includes(config.booking) ? config.booking : 'off';
+    const test = mode === 'test';
+    return {
+        booking: conn.booking, config, mode, test, hasKey: conn.booking.hasKey(resolveSecrets(conn, row), test),
+        // the test system is another address: a test can never reach the real one
+        call: (endpoint, params, asTest = test) => callApi(connectorId, endpoint, { ...params, test: asTest }, asTest ? { ...row, base_url: conn.booking.testUrl } : row)
+    };
+}
+
 /** Settings of an ACTIVE integration for code that receives instead of calling (webhooks); null when it is off. */
 export async function activeSettings(connectorId) {
     const conn = CONNECTORS[connectorId], row = await loadIntegration(connectorId);
