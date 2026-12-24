@@ -10,19 +10,21 @@ const SHIP = { id: 'b1', awb: '311000123', branch_code: 'ALFSLL', consignee: 'Sa
 const BOOK = { action: 'book', awb: '311000123', courier: 'smsa', service: 'EIDL', receiver: { name: 'Sample Receiver', phone: '+966500000000', address: 'King Fahd Road, Olaya', city: 'Riyadh', postal_code: '12211' }, contents: 'Clothes x 12', value: 85, cost: '18.5' };
 const GOOD = { sawb: '231056789010', waybills: [{ awb: '231056789011', awbFile: 'JVBERi0=' }, { awb: '231056789012', awbFile: 'JVBERi0=' }] };
 
-function fake({ employee = MANAGER, mode = 'live', ship = SHIP, smsa = () => [200, GOOD], claim = 201, row, rpcFail, older } = {}) {
+function fake({ employee = MANAGER, mode = 'live', ship = SHIP, smsa = () => [200, GOOD], claim = 201, row, rpcFail, older, dhl } = {}) {
     const calls = [];
     globalThis.fetch = async (u, opts = {}) => {
         const url = decodeURIComponent(String(u)), method = opts.method || 'GET', body = typeof opts.body === 'string' ? JSON.parse(opts.body) : undefined;
         calls.push({ url, method, body, headers: opts.headers });
         const json = (b, status = 200) => ({ ok: status < 400, status, json: async () => b, text: async () => typeof b === 'string' ? b : JSON.stringify(b) });
         if (/smsaexpress\.com|ecomapis-sandbox/.test(url)) { const out = smsa(url, method, body); if (out instanceof Error) throw out; return json(out[1], out[0]); }
+        if (url.includes('express.api.dhl.com')) { const out = dhl(url, method, body); if (out instanceof Error) throw out; return json(out[1], out[0]); }
+        if (url.includes('/integrations?adapter=eq.dhl')) return json(dhl ? [{ adapter: 'dhl', active: true, base_url: 'https://api-eu.dhl.com', config: { booking: mode, account_number: '123456789' }, secret: { api_key: 'TRACK', booking_user: 'user', booking_password: 'pass' } }] : []);
         if (url.includes('/auth/v1/user')) return json({ id: employee.id, email: 'a@b.c' });
         if (url.includes('/rest/v1/employees')) return json([employee]);
         if (url.includes('/integrations?adapter=eq.smsa')) return json([{ adapter: 'smsa', active: true, config: { booking: mode }, secret: { api_key: 'LIVE', test_key: 'TEST' } }]);
         if (url.includes('/bookings?awb=eq.')) return json(ship ? [ship] : []);
         if (url.includes('/branches?')) return json([{ country: 'Oman', location: 'Salalah', address: 'Main Street, Salalah', phone_number: '+96890000000', postal_code: '211', currency: 'OMR' }]);
-        if (url.includes('/suppliers?')) return json([{ id: 7, name: 'SMSA Express' }]);
+        if (url.includes('/suppliers?')) return json([{ id: 7, name: 'SMSA Express' }, { id: 8, name: 'DHL Express' }]);
         if (url.includes('/courier_bookings') && method === 'POST') return json(claim === 201 ? [{ id: 5, created_at: new Date().toISOString() }] : { code: '23505' }, claim);
         if (url.includes('/courier_bookings?id=eq.') && method === 'GET') return json(row ? [{ id: 5, courier: 'smsa', test: false, courier_awb: '231056789010', pieces: [], created_at: new Date().toISOString(), bookings: { awb: SHIP.awb, branch_code: 'ALFSLL', current_stage: 1, current_sort: 110 }, ...row }] : []);
         if (older && url.includes('&courier_awb=eq.')) return json([{ id: 4 }]);
@@ -32,7 +34,8 @@ function fake({ employee = MANAGER, mode = 'live', ship = SHIP, smsa = () => [20
     const toSmsa = () => calls.filter(c => /smsaexpress\.com|ecomapis-sandbox/.test(c.url));
     const rpcs = () => calls.filter(c => c.url.includes('/rpc/')).map(c => c.url.split('/rpc/')[1]);
     const saved = () => calls.filter(c => c.method === 'PATCH' && c.url.includes('courier_bookings')).map(c => c.body.status).filter(Boolean);
-    return { calls, toSmsa, rpcs, saved };
+    const toDhl = () => calls.filter(c => c.url.includes('express.api.dhl.com'));
+    return { calls, toSmsa, toDhl, rpcs, saved };
 }
 const call = async (method, body, query = {}) => { const r = res(); await courier({ method, query, body, headers: { authorization: 'Bearer t' } }, r); return r; };
 
@@ -88,13 +91,13 @@ test('courier: a test booking goes to the test system only, with the test key, a
     assert.equal(f.calls.find(c => c.method === 'POST' && c.url.includes('/courier_bookings')).body.test, true);
 });
 
-test('courier: booking is off until the super admin switches it on; DHL and Aramex are not connected yet', async () => {
+test('courier: booking is off until the super admin switches it on; Aramex is not connected yet', async () => {
     const f = fake({ mode: '' });
     assert.equal((await call('POST', BOOK)).code, 400);
     assert.equal((await call('POST', { ...BOOK, courier: 'dhl' })).code, 400);
     assert.equal((await call('POST', { ...BOOK, courier: '__proto__' })).code, 400);
     const g = await call('GET', undefined, { awb: '311000123' });
-    assert.deepEqual(g.body.couriers.map(c => c.state), ['off', 'soon', 'soon']);
+    assert.deepEqual(g.body.couriers.map(c => c.state), ['off', 'off', 'soon']);
     assert.equal(f.toSmsa().length, 0);
 });
 
@@ -208,4 +211,105 @@ test('courier: small helpers', () => {
     assert.equal(countryCode('Atlantis'), null);
     assert.equal(courierSaid({ body: '<html>x</html>', message: 'HTTP 502' }), 'HTTP 502');
     assert.equal(surelyNotBooked({ status: 400 }), true); assert.equal(surelyNotBooked({ status: 408 }), false); assert.equal(surelyNotBooked({}), false);
+});
+
+// ---- DHL: its own prices first, box sizes and customs answers from the manager, never guessed ----
+const DHL = { ...BOOK, courier: 'dhl', service: 'P', sizes: [[40, 30, 20], [50, 40, 30]], origin: 'OM', reason: 'gift' };
+const DHL_GOOD = { shipmentTrackingNumber: '1234567890', packages: [{ trackingNumber: 'JD01' }, { trackingNumber: 'JD02' }], documents: [{ imageFormat: 'PDF', typeCode: 'label', content: 'JVBERi0=' }, { imageFormat: 'PDF', typeCode: 'invoice', content: 'JVBERi0=' }] };
+
+test('dhl: prices come from our own account, cheapest first, and nothing is booked by asking', async () => {
+    const f = fake({ dhl: () => [200, { products: [
+        { productName: 'EXPRESS 12:00', productCode: 'Y', totalPrice: [{ currencyType: 'BILLC', priceCurrency: 'OMR', price: 38.9 }], deliveryCapabilities: { estimatedDeliveryDateAndTime: '2026-12-28T12:00:00' } },
+        { productName: 'EXPRESS WORLDWIDE', productCode: 'P', totalPrice: [{ currencyType: 'PULCL', priceCurrency: 'OMR', price: 99 }, { currencyType: 'BILLC', priceCurrency: 'OMR', price: 31.25 }] },
+        { productName: 'MEDICAL', productCode: 'Q', totalPrice: [{ currencyType: 'PULCL', priceCurrency: 'OMR', price: 5 }] }] }] });
+    const r = await call('POST', { action: 'quote', awb: DHL.awb, courier: 'dhl', receiver: { city: 'Riyadh', postal_code: '12211' }, value: 85, sizes: DHL.sizes });
+    assert.equal(r.code, 200, r.body.error);
+    assert.deepEqual(r.body.quotes.map(q => [q.code, q.price]), [['P', 31.25], ['Y', 38.9], ['Q', null]]);     // the public price is never shown as ours
+    assert.equal(r.body.quotes[1].arrives, '2026-12-28');
+    const c = f.toDhl()[0];
+    assert.equal(c.url, 'https://express.api.dhl.com/mydhlapi/rates');
+    assert.equal(c.headers.Authorization, `Basic ${Buffer.from('user:pass').toString('base64')}`);
+    assert.equal(c.headers['DHL-API-Key'], undefined);
+    assert.deepEqual(c.body.packages, [{ weight: 14.2, dimensions: { length: 40, width: 30, height: 20 } }, { weight: 11.6, dimensions: { length: 50, width: 40, height: 30 } }]);
+    assert.equal(f.calls.some(x => x.method === 'POST' && x.url.includes('/courier_bookings')), false);
+    assert.deepEqual(f.rpcs(), []);
+});
+
+test('dhl: a live booking sends real weights, sizes and customs answers, and keeps the papers', async () => {
+    const f = fake({ dhl: () => [201, DHL_GOOD] });
+    const r = await call('POST', { ...DHL, cost: '31.25' });
+    assert.equal(r.code, 200, r.body.error);
+    assert.equal(r.body.courier_awb, '1234567890');
+    const { url, body } = f.toDhl()[0];
+    assert.equal(url, 'https://express.api.dhl.com/mydhlapi/shipments');
+    assert.equal(body.productCode, 'P');
+    assert.deepEqual(body.accounts, [{ typeCode: 'shipper', number: '123456789' }]);
+    assert.deepEqual(body.customerReferences, [{ value: '311000123', typeCode: 'CU' }]);
+    assert.match(body.plannedShippingDateAndTime, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d GMT\+04:00$/);
+    const local = +new Date(body.plannedShippingDateAndTime.replace(' GMT', ''));
+    assert.ok(local > Date.now() && local < Date.now() + 2 * 36e5);
+    const x = body.content.exportDeclarations[0], item = x.lineItems[0];
+    assert.equal(body.content.isCustomsDeclarable, true);
+    assert.equal(item.price * item.quantity.value, body.content.declaredValue);
+    assert.deepEqual([item.manufacturerCountry, item.exportReasonType, item.weight.grossValue], ['OM', 'gift', 25.8]);
+    const done = f.calls.find(c => c.url.includes('/rpc/courier_booking_done')).body;
+    assert.deepEqual([done.p_awb, done.p_agent, done.p_pieces, done.p_labels.map(l => l.name)], ['1234567890', 'DHL', ['JD01', 'JD02'], ['Labels', 'Customs invoice']]);
+    assert.equal(f.calls.find(c => c.url.includes('/rpc/courier_booking_cost')).body.p_supplier_id, 8);
+});
+
+test('dhl: a test booking goes to the test address and changes nothing', async () => {
+    const f = fake({ mode: 'test', dhl: () => [201, DHL_GOOD] });
+    assert.equal((await call('POST', { ...DHL, cost: '31.25' })).code, 200);
+    assert.equal(f.toDhl()[0].url, 'https://express.api.dhl.com/mydhlapi/test/shipments');
+    assert.deepEqual(f.rpcs(), ['courier_booking_done']);
+});
+
+test('dhl: missing sizes, customs answers or box weights stop it before DHL is asked', async () => {
+    for (const bad of [{ sizes: undefined }, { sizes: [[40, 30, 20]] }, { sizes: [[40, 30, 20], [50, 0, 30]] }, { service: '' }, { service: 'p; x' }, { origin: '' }, { origin: 'oman' }, { origin: 'ZZ' }, { reason: '' }, { reason: 'constructor' }, { contents: '\u0645\u0644\u0627\u0628\u0633' }, { receiver: { ...DHL.receiver, address: 'A long street name '.repeat(10) } }]) {
+        const f = fake({ dhl: () => [201, DHL_GOOD] });
+        assert.equal((await call('POST', { ...DHL, ...bad })).code, 400, JSON.stringify(bad));
+        assert.equal(f.toDhl().length, 0);
+    }
+    const f = fake({ dhl: () => [201, DHL_GOOD], ship: { ...SHIP, booking_pieces: [{ piece_no: 1, weight: 14.2 }, { piece_no: 2, weight: null }] } });
+    assert.equal((await call('POST', DHL)).code, 400);
+    assert.equal(f.toDhl().length, 0);
+});
+
+test('dhl: documents need no customs papers', async () => {
+    const f = fake({ dhl: () => [201, DHL_GOOD], ship: { ...SHIP, package_type: 'Document' } });
+    assert.equal((await call('POST', { ...DHL, origin: '', reason: '' })).code, 200);
+    const c = f.toDhl()[0].body;
+    assert.equal(c.content.isCustomsDeclarable, false);
+    assert.equal(c.content.exportDeclarations, undefined);
+});
+
+test('dhl: a refusal shows DHL\'s own reason; no answer is never booked again', async () => {
+    let f = fake({ dhl: () => [422, { title: 'Unprocessable Entity', message: 'Unprocessable Entity', detail: 'Multiple problems found', additionalDetails: ['#/content: postalCode is wrong'] }] });
+    let r = await call('POST', DHL);
+    assert.equal(r.code, 422);
+    assert.match(r.body.error, /postalCode is wrong/);
+    assert.deepEqual(f.saved(), ['failed']);
+    f = fake({ dhl: () => new Error('socket closed') });
+    r = await call('POST', DHL);
+    assert.equal(r.code, 202);
+    assert.deepEqual(f.saved(), ['unknown']);
+    assert.equal(f.toDhl().length, 1);
+});
+
+test('dhl: looks up our reference, wants 10 digits, and says it cannot print a label again', async () => {
+    let f = fake({ row: { courier: 'dhl', status: 'unknown', booking_id: 'b1' }, dhl: () => [200, { shipments: [{ shipmentTrackingNumber: '1111111111', shipmentTimestamp: '2026-12-20T10:00:00' }, { shipmentTrackingNumber: '2222222222', shipmentTimestamp: '2026-12-24T10:00:00' }] }] });
+    assert.equal((await call('POST', { action: 'find', id: 5 })).body.courier_awb, '2222222222');
+    assert.match(f.toDhl()[0].url, /shipmentReference=311000123.*shipperAccountNumber=123456789/);
+    assert.equal((await call('POST', { action: 'resolve', id: 5, booked: true, courier_awb: '231056789010' })).code, 400);
+    f = fake({ row: { courier: 'dhl', status: 'booked' }, dhl: () => [200, {}] });
+    assert.equal((await call('GET', undefined, { labels: '5' })).code, 409);
+    assert.equal(f.toDhl().length, 0);
+});
+
+test('dhl: needs its login and account number', async () => {
+    const real = fake({ dhl: () => [201, DHL_GOOD] });
+    const inner = globalThis.fetch;
+    globalThis.fetch = async (u, o) => String(u).includes('adapter=eq.dhl') ? { ok: true, status: 200, json: async () => [{ adapter: 'dhl', active: true, config: { booking: 'live' }, secret: { api_key: 'TRACK', booking_user: 'user', booking_password: 'pass' } }] } : inner(u, o);
+    assert.equal((await call('POST', DHL)).code, 400);
+    assert.equal(real.toDhl().length, 0);
 });

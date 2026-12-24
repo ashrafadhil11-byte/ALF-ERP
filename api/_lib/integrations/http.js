@@ -36,9 +36,9 @@ export async function bookingSetup(connectorId) {
     const mode = row?.active && ['test', 'live'].includes(config.booking) ? config.booking : 'off';
     const test = mode === 'test';
     return {
-        booking: conn.booking, config, mode, test, hasKey: conn.booking.hasKey(resolveSecrets(conn, row), test),
+        booking: conn.booking, config, mode, test, hasKey: conn.booking.hasKey(resolveSecrets(conn, row), test, config), canReprint: Boolean(conn.endpoints.label),
         // the test system is another address: a test can never reach the real one
-        call: (endpoint, params, asTest = test) => callApi(connectorId, endpoint, { ...params, test: asTest }, asTest ? { ...row, base_url: conn.booking.testUrl } : row)
+        call: (endpoint, params, asTest = test) => callApi(connectorId, endpoint, { ...params, test: asTest }, asTest ? { ...row, base_url: conn.booking.testUrl } : conn.booking.liveUrl ? { ...row, base_url: conn.booking.liveUrl } : row)
     };
 }
 

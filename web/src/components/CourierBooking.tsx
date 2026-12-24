@@ -1,4 +1,4 @@
-// "Book with courier" for a shipment — SMSA first; DHL and Aramex show as not connected yet. Managers and head office only
+// "Book with courier" for a shipment — SMSA and DHL (with DHL's own prices); Aramex shows as not connected yet. Managers and head office only
 // (the server checks it too). Open it from anywhere with openCourier(awb); <CourierHost /> sits in AppFrame. Data: /api/courier
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Modal } from './Modal';
@@ -7,13 +7,26 @@ import { api } from '../lib/api';
 import { session } from '../lib/session';
 import { toast } from '../lib/toast';
 
-type Courier = { id: string; name: string; state: 'live' | 'test' | 'off' | 'soon'; note: string; services?: { code: string; name: string }[] };
+type Courier = { id: string; name: string; state: 'live' | 'test' | 'off' | 'soon'; note: string; services?: { code: string; name: string }[]; quotes?: boolean; reasons?: { code: string; name: string }[] };
+type Quote = { code: string; name: string; price: number | null; currency: string | null; arrives: string | null };
+type Label = { awb: string; name?: string; pdf: string };
 type Row = { id: number; name: string; test: boolean; status: 'pending' | 'unknown' | 'booked'; courier_awb?: string | null; pieces: string[]; currency?: string; cost?: number | null; error?: string | null; at: string; by?: string };
 type Form = { name: string; phone: string; address: string; city: string; postal_code: string; contents: string; value: number | string };
-type Data = { shipment: { awb: string; dest_city?: string; dest_country?: string; weight: number; pieces: number; currency: string; charged: number | null; blocked: string | null }; form: Form; couriers: Courier[]; current: Row | null };
+type Data = { shipment: { awb: string; dest_city?: string; dest_country?: string; weight: number; pieces: number; currency: string; charged: number | null; blocked: string | null; declare?: boolean; sizes?: (number | string)[][] }; form: Form; couriers: Courier[]; current: Row | null };
 
 export const canBookCourier = () => ['super_admin', 'head_office', 'branch_manager'].includes(String(session.role()));
 export const openCourier = (awb: string) => window.dispatchEvent(new CustomEvent('alf:courier', { detail: awb }));
+
+const day = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short' });
+/** every country, by its English name (the browser knows them) */
+let countryList: [string, string][] | null = null;
+function countries() {
+    if (countryList) return countryList;
+    const names = new Intl.DisplayNames(['en'], { type: 'region', fallback: 'none' }), AZ = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', out: [string, string][] = [];
+    const notCountries = ['EU', 'EZ', 'UN', 'ZZ', 'XA', 'XB', 'QO'];
+    for (const a of AZ) for (const b of AZ) { const n = names.of(a + b); if (n && !notCountries.includes(a + b) && !out.some(x => x[1] === n)) out.push([a + b, n]); }
+    return (countryList = out.sort((x, y) => x[1].localeCompare(y[1])));
+}
 
 export function CourierHost() {
     const [awb, setAwb] = useState<string | null>(null);
@@ -41,12 +54,17 @@ export function CourierBooking({ awb, onClose }: { awb: string; onClose: () => v
     const [pick, setPick] = useState('');
     const [cost, setCost] = useState('');
     const [service, setService] = useState('');
+    const [sizes, setSizes] = useState<(number | string)[][]>([]);
+    const [quotes, setQuotes] = useState<Quote[] | null>(null);
+    const [origin, setOrigin] = useState('');
+    const [reason, setReason] = useState('');
+    const [asking, setAsking] = useState(false);
     const [busy, setBusy] = useState(false);
 
     const load = useCallback(async () => {
         try {
             const r = await api<Data>(`/api/courier?awb=${encodeURIComponent(awb)}`);
-            setD(r); setF(x => x || r.form); setPick(p => p || r.couriers.find(c => c.state === 'live' || c.state === 'test')?.id || '');
+            setD(r); setF(x => x || r.form); setSizes(x => x.length ? x : r.shipment.sizes || []); setPick(p => p || r.couriers.find(c => c.state === 'live' || c.state === 'test')?.id || '');
         } catch (e) { setLoadErr((e as Error).message); }
     }, [awb]);
     useEffect(() => { load(); }, [load]);
@@ -58,13 +76,24 @@ export function CourierBooking({ awb, onClose }: { awb: string; onClose: () => v
     const live = chosen?.state === 'live';
     const profit = s?.charged != null && +cost > 0 ? s.charged - +cost : null;
 
+    // a price belongs to one address, value and set of sizes: when any of them changes, ask again
+    const forget = () => { setQuotes(null); if (chosen?.quotes) { setService(''); setCost(''); } };
+    async function askPrices() {
+        if (asking || !f || !chosen) return;
+        setAsking(true); setErr(''); forget();
+        try { setQuotes((await post({ action: 'quote', awb, courier: chosen.id, receiver: { city: f.city, postal_code: f.postal_code }, value: f.value, sizes })).quotes); }
+        catch (e) { setErr((e as Error).message); }
+        finally { setAsking(false); }
+    }
+    const take = (q: Quote) => { setService(q.code); setCost(q.price != null && q.currency === s?.currency ? String(q.price) : ''); setErr(''); };
+
     async function book(e: FormEvent) {
         e.preventDefault();
         if (busy || !f || !chosen) return;
         setBusy(true); setErr('');
         try {
             const { contents, value, ...receiver } = f;
-            const r = await post({ action: 'book', awb, courier: chosen.id, service, receiver, contents, value, cost: live ? cost : '' });
+            const r = await post({ action: 'book', awb, courier: chosen.id, service, receiver, contents, value, cost: live ? cost : '', ...(chosen.quotes ? { sizes, origin, reason } : {}) });
             if (r.unknown) setErr(r.error);
             else { toast(true, `${r.test ? 'Test booking made' : 'Booked'} with ${chosen.name}: ${r.courier_awb}`); (r.warnings || []).forEach((w: string) => toast(false, w)); }
             await load();
@@ -74,7 +103,7 @@ export function CourierBooking({ awb, onClose }: { awb: string; onClose: () => v
 
     const field = (k: keyof Form, label: string, props: Record<string, unknown> = {}) => <div className={k === 'address' || k === 'contents' ? 'sm:col-span-2' : ''}>
         <label className="ui-label" htmlFor={`cb_${k}`}>{label} <span className="req">*</span></label>
-        <input id={`cb_${k}`} className="field" value={f?.[k] ?? ''} onChange={e => { setF(x => x && ({ ...x, [k]: e.target.value })); setErr(''); }} {...props} /></div>;
+        <input id={`cb_${k}`} className="field" value={f?.[k] ?? ''} onChange={e => { setF(x => x && ({ ...x, [k]: e.target.value })); setErr(''); if (k === 'city' || k === 'value') forget(); }} {...props} /></div>;
 
     const head = <div className="flex justify-between items-start pb-3 border-b border-gray-100 gap-4">
         <div className="min-w-0"><h3 id="cbTitle" className="text-lg font-extrabold">Book with courier</h3>
@@ -91,13 +120,13 @@ export function CourierBooking({ awb, onClose }: { awb: string; onClose: () => v
         <div><span className="ui-label">Courier</span>
             <div role="radiogroup" aria-label="Courier" className="space-y-2">{d.couriers.map(c => {
                 const ready = c.state === 'live' || c.state === 'test';
-                return <button key={c.id} type="button" role="radio" aria-checked={pick === c.id} disabled={!ready} data-courier={c.id} onClick={() => { setPick(c.id); setService(''); }}
+                return <button key={c.id} type="button" role="radio" aria-checked={pick === c.id} disabled={!ready} data-courier={c.id} onClick={() => { if (c.id === pick) return; setPick(c.id); setService(''); setCost(''); setQuotes(null); setErr(''); }}
                     className={`w-full flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left min-h-[56px] ${pick === c.id ? 'border-[#E86D58] ring-1 ring-inset ring-[#E86D58]' : 'border-gray-200'} ${ready ? '' : 'bg-[#F8F8FA] cursor-not-allowed'}`}>
                     <span className={`text-sm font-extrabold ${ready ? '' : 'text-gray-500'}`}>{c.name}</span>
                     <span className={`text-xs font-bold text-right ${c.state === 'live' ? 'text-emerald-700' : 'text-gray-500'}`}>{c.note}</span></button>;
             })}</div>
             {!chosen && <p className="text-xs text-gray-500 mt-2">No courier is switched on for booking. The super admin does this in Integrations.</p>}</div>
-        {chosen && <div><label className="ui-label" htmlFor="cb_service">Service <span className="req">*</span></label>
+        {chosen && !chosen.quotes && <div><label className="ui-label" htmlFor="cb_service">Service <span className="req">*</span></label>
             <select id="cb_service" className="field" value={service} onChange={e => { setService(e.target.value); setErr(''); }}>
                 <option value="">Choose the service</option>{services.map(x => <option key={x.code} value={x.code}>{x.name}</option>)}</select></div>}
         <div><p className="ui-label">Receiver</p>
@@ -106,7 +135,7 @@ export function CourierBooking({ awb, onClose }: { awb: string; onClose: () => v
                 {field('address', 'Address', { maxLength: 200 })}
                 {field('city', 'City', { maxLength: 50 })}
                 <div><label className="ui-label" htmlFor="cb_postal_code">Postal code</label>
-                    <input id="cb_postal_code" className="field" inputMode="numeric" maxLength={12} value={f.postal_code} onChange={e => { setF({ ...f, postal_code: e.target.value }); setErr(''); }} /></div>
+                    <input id="cb_postal_code" className="field" autoCapitalize="characters" maxLength={12} value={f.postal_code} onChange={e => { setF({ ...f, postal_code: e.target.value }); setErr(''); forget(); }} /></div>
             </div></div>
         <div className="grid grid-cols-2 gap-2.5" id="cbWeight">
             <div className="rounded-2xl bg-[#F8F8FA] p-3"><p className="text-xs font-bold text-gray-500">Real weight</p><p className="font-extrabold tabular-nums">{`${s.weight} kg`}</p></div>
@@ -114,6 +143,25 @@ export function CourierBooking({ awb, onClose }: { awb: string; onClose: () => v
         </div>
         <div><p className="ui-label">Customs</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{field('contents', 'What is inside', { maxLength: 200 })}{field('value', `Value of the goods (${s.currency})`, { type: 'number', min: 0, step: '0.001', inputMode: 'decimal' })}</div></div>
+        {chosen?.quotes && s.declare && <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><label className="ui-label" htmlFor="cb_origin">Goods were made in <span className="req">*</span></label>
+                <select id="cb_origin" className="field" value={origin} onChange={e => { setOrigin(e.target.value); setErr(''); }}><option value="">Choose the country</option>{countries().map(([c, n]) => <option key={c} value={c}>{n}</option>)}</select></div>
+            <div><label className="ui-label" htmlFor="cb_reason">Why is it being sent <span className="req">*</span></label>
+                <select id="cb_reason" className="field" value={reason} onChange={e => { setReason(e.target.value); setErr(''); }}><option value="">Choose the reason</option>{(chosen.reasons || []).map(x => <option key={x.code} value={x.code}>{x.name}</option>)}</select></div>
+        </div>}
+        {chosen?.quotes && <fieldset id="cbSizes"><legend className="ui-label">Size of each box (cm) <span className="req">*</span></legend>
+            <div className="space-y-2">{sizes.map((x, i) => <div key={i} className="grid grid-cols-[3.5rem_1fr_1fr_1fr] items-center gap-2">
+                <span className="text-xs font-bold text-gray-500">{`Box ${i + 1}`}</span>
+                {['Length', 'Width', 'Height'].map((n, k) => <input key={n} className="field" type="number" min="1" max="300" step="0.1" inputMode="decimal" placeholder={n} aria-label={`Box ${i + 1} ${n.toLowerCase()} in cm`} data-size={`${i}-${k}`} value={x[k] ?? ''}
+                    onChange={e => { const v = e.target.value; setSizes(all => all.map((y, j) => j === i ? y.map((z, m) => m === k ? v : z) : y)); setErr(''); forget(); }} />)}</div>)}</div>
+            <p className="text-xs text-gray-500 mt-1">{`${chosen.name} charges a large, light box by its size.`}</p></fieldset>}
+        {chosen?.quotes && <div id="cbQuotes"><p className="ui-label">Service <span className="req">*</span></p>
+            {quotes && <div role="radiogroup" aria-label="Service" className="space-y-2 mb-2">{quotes.map(q => <button key={q.code} type="button" role="radio" aria-checked={service === q.code} data-quote={q.code} onClick={() => take(q)}
+                className={`w-full flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left min-h-[56px] ${service === q.code ? 'border-[#E86D58] ring-1 ring-inset ring-[#E86D58]' : 'border-gray-200'}`}>
+                <span className="min-w-0"><span className="block text-sm font-extrabold">{q.name}</span>{q.arrives && <span className="block text-xs text-gray-500">{`Arrives about ${day(q.arrives)}`}</span>}</span>
+                <span className="text-sm font-extrabold tabular-nums text-right whitespace-nowrap">{q.price != null ? `${q.currency} ${q.price.toFixed(3)}` : 'No price given'}</span></button>)}</div>}
+            <button type="button" id="cbPrices" className="btn btn-light" disabled={asking || Boolean(s.blocked)} onClick={askPrices}><Icon name="search" />{asking ? 'Asking…' : `${quotes ? 'Ask again for' : 'See'} ${chosen.name} prices`}</button>
+            {quotes && <p className="text-xs text-gray-500 mt-1">{`${chosen.name}'s estimate for your account. Their final bill can differ.`}</p>}</div>}
         {live && <div><label className="ui-label" htmlFor="cb_cost">{`What the courier charges you (${s.currency})`}</label>
             <input id="cb_cost" className="field" type="number" min="0" step="0.001" inputMode="decimal" value={cost} onChange={e => { setCost(e.target.value); setErr(''); }} aria-describedby="cbCostNote" />
             <p id="cbCostNote" className="text-xs text-gray-500 mt-1">{profit != null ? `Customer's bill ${s.currency} ${s.charged!.toFixed(3)} · ${profit >= 0 ? 'profit' : 'loss'} ${s.currency} ${Math.abs(profit).toFixed(3)}` : 'Saved as a bill you owe the courier. You can also add it later.'}</p></div>}
@@ -129,7 +177,7 @@ export function CourierBooking({ awb, onClose }: { awb: string; onClose: () => v
 
 /** the shipment's courier booking: confirmed (labels, cost, cancel), in progress, or not answered (check first) */
 function Current({ row, message, post, reload }: { row: Row; message: string; post: (b: Record<string, unknown>) => Promise<any>; reload: () => Promise<void> }) {
-    const [labels, setLabels] = useState<{ awb: string; pdf: string }[] | null>(null);
+    const [labels, setLabels] = useState<Label[] | null>(null);
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState('');
     const [number, setNumber] = useState('');
@@ -155,7 +203,7 @@ function Current({ row, message, post, reload }: { row: Row; message: string; po
         run(async () => {
             try {
                 if (!w) throw new Error('Allow pop-ups to print.');
-                const l = labels || (await api<{ labels: { awb: string; pdf: string }[] }>(`/api/courier?labels=${row.id}`)).labels;
+                const l = labels || (await api<{ labels: Label[] }>(`/api/courier?labels=${row.id}`)).labels;
                 setLabels(l);
                 openPdf(w, l[0].pdf);
             } catch (e) { w?.close(); throw e; }
@@ -196,8 +244,8 @@ function Current({ row, message, post, reload }: { row: Row; message: string; po
             <div className="flex gap-2"><input id="cbCostLater" className="field flex-1" type="number" min="0" step="0.001" inputMode="decimal" value={cost} onChange={e => setCost(e.target.value)} />
                 <button type="button" className="btn btn-light" disabled={busy || !(+cost > 0)} onClick={() => save({ action: 'cost', cost }, 'Courier cost saved.')}>Save cost</button></div></div>}
         <div className="flex flex-wrap gap-2">
-            <button type="button" id="cbPrint" className="btn btn-coral" disabled={busy} onClick={print}><Icon name="clipboard" />{labels && labels.length > 1 ? 'Label 1' : 'Print labels'}</button>
-            {labels?.slice(1).map((l, i) => <button key={l.awb} type="button" className="btn btn-light" onClick={() => { const w = window.open('', '_blank'); if (w) openPdf(w, l.pdf); else toast(false, 'Allow pop-ups to print.'); }}>{`Label ${i + 2}`}</button>)}
+            <button type="button" id="cbPrint" className="btn btn-coral" disabled={busy} onClick={print}><Icon name="clipboard" />{labels && labels.length > 1 ? labels[0].name || 'Label 1' : 'Print labels'}</button>
+            {labels?.slice(1).map((l, i) => <button key={i} type="button" className="btn btn-light" onClick={() => { const w = window.open('', '_blank'); if (w) openPdf(w, l.pdf); else toast(false, 'Allow pop-ups to print.'); }}>{l.name || `Label ${i + 2}`}</button>)}
             {!cancelling && <button type="button" id="cbCancel" className="btn btn-light" onClick={() => setCancelling(true)}>Cancel courier booking</button>}
         </div>
         {cancelling && <div className="rounded-2xl border border-gray-200 p-4 space-y-3">

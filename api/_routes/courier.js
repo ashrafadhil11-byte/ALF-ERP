@@ -1,7 +1,9 @@
-// File: api/_routes/courier.js — book a shipment with a courier (SMSA first). Managers and head office only.
+// File: api/_routes/courier.js — book a shipment with a courier (SMSA, DHL). Managers and head office only.
 //   GET  ?awb=X          { shipment, form, couriers:[{ id, name, state:'live'|'test'|'off'|'soon', note }], current, last }
 //   GET  ?labels=ID      { labels:[{ awb, pdf }] }   (base64 PDF; asked from the courier again when we have none)
-//   POST { action:'book', awb, courier, service, receiver:{ name, phone, address, city, postal_code }, contents, value, cost? }
+//   POST { action:'quote', awb, courier, receiver:{ city, postal_code }, value, sizes }   → { quotes:[{ code, name, price, currency, arrives }] }   (DHL)
+//   POST { action:'book', awb, courier, service, receiver:{ name, phone, address, city, postal_code }, contents, value, cost?, sizes?, origin?, reason? }
+//        sizes: [[l, w, h] in cm of each box], origin: country the goods were made in, reason: for customs (DHL)
 //   POST { action:'resolve', id, booked:true, courier_awb } | { action:'resolve', id, booked:false }   the courier did not answer
 //   POST { action:'cost', id, cost }
 //   POST { action:'find', id }   → { courier_awb|null }   does the courier know our reference? (null does not prove it was not made)
@@ -39,7 +41,8 @@ const nameOf = (id) => COURIERS.find(c => c[0] === id)?.[1] || id;
 export function courierSaid(e) {
     const d = e?.body;
     const fields = d && typeof d === 'object' && d.errors && typeof d.errors === 'object' ? Object.entries(d.errors).map(([k, v]) => `${k}: ${[].concat(v).join(' ')}`) : [];
-    const text = fields.length ? fields.join(' · ') : typeof d === 'string' && d.trim() && !d.trim().startsWith('<') ? d : d?.message || d?.Message || d?.title || e?.message || 'no reason given';
+    const more = d && typeof d === 'object' && d.detail ? [d.detail, ...[].concat(d.additionalDetails || [])].join(' · ') : '';     // DHL
+    const text = more ? more : fields.length ? fields.join(' · ') : typeof d === 'string' && d.trim() && !d.trim().startsWith('<') ? d : d?.message || d?.Message || d?.title || e?.message || 'no reason given';
     return String(text).replace(/\s+/g, ' ').slice(0, 300);
 }
 /** Only a clear "no" means nothing was booked. No answer, a server error or a reply we cannot read means we do not know. */
@@ -70,7 +73,7 @@ export default async function handler(req, res) {
     const shipment = async (awbIn) => {
         const awb = cleanOrderNo(awbIn);
         if (!awb) throw new UserError('Which shipment (AWB)?');
-        const b = (await get(`bookings?awb=eq.${enc(awb)}&select=id,awb,branch_code,archived,consignee,consignee_phone,consignee_address,receiver_parts,receiver_district,dest_city,dest_country,dest_country_code,weight,pieces,contents,package_type,declared_value,current_status,current_status_code,current_stage,current_sort,fwd_agent,fwd_docket,booking_pieces(piece_no,weight)&limit=1`))[0];
+        const b = (await get(`bookings?awb=eq.${enc(awb)}&select=id,awb,branch_code,archived,consignee,consignee_phone,consignee_address,receiver_parts,receiver_district,dest_city,dest_country,dest_country_code,weight,pieces,contents,package_type,declared_value,current_status,current_status_code,current_stage,current_sort,fwd_agent,fwd_docket,booking_pieces(piece_no,weight,l,w,h)&limit=1`))[0];
         if (!mayUse(b)) throw new UserError(`Shipment ${awb} not found.`, 404);
         return b;
     };
@@ -111,6 +114,19 @@ export default async function handler(req, res) {
         return rpc('courier_booking_cost', { p_id: c.id, p_supplier_id: s.id, p_amount: +cost, p_user_name: me });
     };
     // the courier's services from this branch to that country
+    // what the courier must know of each box: its real weight, and the size the manager measured
+    const boxesOf = (b, sizes) => {
+        const n = +b.pieces || 1, own = [...(b.booking_pieces || [])].sort((x, y) => x.piece_no - y.piece_no);
+        const weights = own.length === n && own.every(x => +x.weight > 0) ? own.map(x => +x.weight) : n === 1 && realWeight(b) > 0 ? [realWeight(b)] : null;
+        if (!weights) throw new UserError('Add the weight of every box of this shipment first.');
+        return weights.map((weight, i) => {
+            const [l, w, h] = (Array.isArray(sizes?.[i]) ? sizes[i] : []).map(Number);
+            if (![l, w, h].every(x => x >= 1 && x <= 300)) throw new UserError(`Enter the length, width and height of ${n > 1 ? `box ${i + 1}` : 'the box'} in cm.`);
+            return { weight: +weight.toFixed(3), l: +l.toFixed(1), w: +w.toFixed(1), h: +h.toFixed(1) };
+        });
+    };
+    // customs papers: for everything that leaves the country, except documents
+    const declares = (b, from, to) => from !== to && !/document/i.test(b.package_type || '');
     const servicesFor = (s, from, to) => (s?.booking.services || []).filter(x => x.abroad === (from !== to));
     const costOf = (v) => {
         if (v == null || v === '') return null;
@@ -125,6 +141,7 @@ export default async function handler(req, res) {
             let labels = (await get(`courier_bookings?id=eq.${c.id}&select=labels`))[0]?.labels || [];
             if (!labels.length) {
                 const s = await bookingSetup(c.courier);
+                if (!s.canReprint) throw new UserError(`${nameOf(c.courier)} gives its labels only once, when the booking is made. Print it from the ${nameOf(c.courier)} website.`, 409);
                 try { labels = s.booking.read(await s.call('label', { awb: c.courier_awb }, c.test)).labels; }
                 catch (e) { throw new UserError(`${nameOf(c.courier)} did not give the label: ${courierSaid(e)}`, 502); }
                 if (!labels.length) throw new UserError(`${nameOf(c.courier)} has no label for ${c.courier_awb} yet. Try again in a few minutes.`, 502);
@@ -148,7 +165,8 @@ export default async function handler(req, res) {
             const from = countryCode(branch[0]?.country), to = b.dest_country_code || countryCode(b.dest_country);
             const open = rows.find(r => ['pending', 'unknown', 'booked'].includes(r.status));
             return res.status(200).json({
-                shipment: { awb: b.awb, dest_city: b.dest_city, dest_country: b.dest_country, weight: realWeight(b), pieces: +b.pieces || 1, currency: branch[0]?.currency || 'OMR', charged: inv[0] ? +inv[0].total : null, blocked: open ? null : blocked(b) },
+                shipment: { awb: b.awb, dest_city: b.dest_city, dest_country: b.dest_country, weight: realWeight(b), pieces: +b.pieces || 1, currency: branch[0]?.currency || 'OMR', charged: inv[0] ? +inv[0].total : null, declare: declares(b, from, to),
+                    sizes: Array.from({ length: +b.pieces || 1 }, (_, i) => { const x = (b.booking_pieces || []).find(q => q.piece_no === i + 1); return [x?.l, x?.w, x?.h].map(v => +v || ''); }), blocked: open ? null : blocked(b) },
                 form: {
                     name: b.consignee || '', phone: b.consignee_phone || '', city: parts.city || b.dest_city || '', postal_code: parts.pin || '',
                     address: b.consignee_address || [parts.house, parts.street, parts.landmark, parts.district].filter(Boolean).join(', '),
@@ -157,7 +175,7 @@ export default async function handler(req, res) {
                 couriers: COURIERS.map(([id, name], i) => {
                     const s = setups[i];
                     const state = !s ? 'soon' : s.mode !== 'off' && s.hasKey ? s.mode : 'off';
-                    return { id, name, state, services: servicesFor(s, from, to).map(x => ({ code: x.code, name: x.name })), note: !s ? 'Not connected yet' : s.mode === 'off' ? 'Booking is off' : !s.hasKey ? 'The booking key is missing' : s.test ? 'Test system: nothing is really sent' : 'Ready' };
+                    return { id, name, state, services: servicesFor(s, from, to).map(x => ({ code: x.code, name: x.name })), quotes: Boolean(s?.booking.quotes), reasons: s?.booking.reasons || [], note: !s ? 'Not connected yet' : s.mode === 'off' ? 'Booking is off' : !s.hasKey ? 'The booking login is missing' : s.test ? 'Test system: nothing is really sent' : 'Ready' };
                 }),
                 current: shown(open) || null
             });
@@ -165,7 +183,8 @@ export default async function handler(req, res) {
         if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
         const p = req.body || {};
 
-        if (p.action === 'book') {
+        if (p.action === 'book' || p.action === 'quote') {
+            const quoting = p.action === 'quote';
             const b = await shipment(p.awb);
             const s = COURIERS.some(c => c[0] === p.courier) ? await bookingSetup(p.courier) : null;
             if (!s || s.mode === 'off' || !s.hasKey) throw new UserError(`Booking with ${nameOf(p.courier || 'this courier')} is not switched on. The super admin sets it in Integrations.`);
@@ -175,11 +194,13 @@ export default async function handler(req, res) {
             const r = p.receiver || {};
             const receiver = { name: str(r.name, 150), phone: str(r.phone, 30), address: str(r.address, 200), city: str(r.city, 50), postal_code: str(r.postal_code, 12), district: str(b.receiver_district, 100) };
             const contents = str(p.contents, 200), value = +p.value;
-            if (receiver.name.length < 5) throw new UserError('Enter the receiver\'s full name (at least 5 letters).');
-            if (receiver.phone.replace(/\D/g, '').length < 8) throw new UserError('Enter the receiver\'s phone number with the country code.');
-            if (receiver.address.length < 10) throw new UserError('Enter the receiver\'s full address (at least 10 letters).');
+            if (!quoting) {
+                if (receiver.name.length < 5) throw new UserError('Enter the receiver\'s full name (at least 5 letters).');
+                if (receiver.phone.replace(/\D/g, '').length < 8) throw new UserError('Enter the receiver\'s phone number with the country code.');
+                if (receiver.address.length < 10) throw new UserError('Enter the receiver\'s full address (at least 10 letters).');
+                if (contents.length < 3) throw new UserError('Say what is inside, for customs.');
+            }
             if (receiver.city.length < 3) throw new UserError('Enter the receiver\'s city.');
-            if (contents.length < 3) throw new UserError('Say what is inside, for customs.');
             if (!(value > 0)) throw new UserError('Enter the value of the goods, for customs.');
             const br = (await get(`branches?branch_code=eq.${enc(b.branch_code)}&select=country,location,address,phone_number,postal_code,currency&limit=1`))[0] || {};
             receiver.country_code = b.dest_country_code || countryCode(b.dest_country);
@@ -188,10 +209,39 @@ export default async function handler(req, res) {
             const home = countryCode(br.country);
             if (!home || !br.phone_number || str(br.address, 200).length < 10) throw new UserError(`Complete the address and phone of branch ${b.branch_code} first (Branches).`);
 
-            const service = servicesFor(s, home, receiver.country_code).find(x => x.code === p.service);
-            if (!service) throw new UserError('Choose the courier\'s service.');
+            const priced = Boolean(s.booking.quotes);
+            if (quoting && !priced) throw new UserError(`${nameOf(p.courier)} gives no prices here.`);
+            // a courier with prices names its services itself; the others have a fixed list
+            const service = priced ? { code: /^[A-Z0-9]{1,6}$/.test(p.service || '') ? p.service : '' } : servicesFor(s, home, receiver.country_code).find(x => x.code === p.service);
+            const declare = declares(b, home, receiver.country_code);
+            const extra = { declare };
+            if (priced) extra.boxes = boxesOf(b, p.sizes);
+            if (!quoting) {
+                if (!service?.code) throw new UserError(priced ? `See the ${nameOf(p.courier)} prices and choose a service.` : 'Choose the courier\'s service.');
+                if (declare && s.booking.reasons) {
+                    const made = /^[A-Z]{2}$/.test(p.origin || '') ? p.origin : '';
+                    extra.origin = made && made !== 'ZZ' && REGION.of(made) ? made : '';
+                    extra.reason = s.booking.reasons.find(x => x.code === p.reason)?.code;
+                    if (!extra.origin) throw new UserError('Choose the country where the goods were made, for customs.');
+                    if (!extra.reason) throw new UserError('Choose why it is being sent, for customs.');
+                }
+            }
+            const order = {
+                reference: b.awb, service: service?.code, receiver, contents, value: +value.toFixed(3), currency: br.currency || 'OMR', weight: realWeight(b), pieces: +b.pieces || 1, ...extra,
+                sender: { name: `Al-Farha Cargo ${br.location || ''}`.trim(), phone: br.phone_number, address: str(br.address, 200), city: br.location || '', postal_code: br.postal_code || '', country_code: home },
+                ship_date: new Date(Date.now() + 4 * 36e5).toISOString().slice(0, 19)      // Oman time
+            };
+            if (quoting) {
+                let quotes;
+                try { quotes = s.booking.quotes(await s.call('rates', { order: s.booking.quote(order, s.config) })); }
+                catch (e) { throw new UserError(`${nameOf(p.courier)} gave no prices: ${courierSaid(e)}`, 502); }
+                if (!quotes.length) throw new UserError(`${nameOf(p.courier)} has no service to this address.`, 404);
+                return res.status(200).json({ quotes });
+            }
+            const wrong = s.booking.check?.(order);
+            if (wrong) throw new UserError(wrong);
 
-            const details = { service: service.code, receiver, contents, value, weight: realWeight(b), pieces: +b.pieces || 1 };
+            const details = { service: service.code, receiver, contents, value, weight: order.weight, pieces: order.pieces, ...extra };
             // 1. claim the shipment (the unique index refuses a second open attempt)
             const ins = await fetch(`${rest}/courier_bookings?select=id,created_at`, {
                 method: 'POST', headers: { ...serviceHeaders(), Prefer: 'return=representation' },
@@ -201,14 +251,9 @@ export default async function handler(req, res) {
             if (!ins.ok) throw new Error(`claim ${ins.status}`);
             const row = (await ins.json())[0];
             // 2. ask the courier, once
-            const order = {
-                reference: b.awb, service: service.code, receiver, contents, value, currency: br.currency || 'OMR', weight: details.weight, pieces: details.pieces,
-                sender: { name: `Al-Farha Cargo ${br.location || ''}`.trim(), phone: br.phone_number, address: str(br.address, 200), city: br.location || '', postal_code: br.postal_code || '', country_code: home },
-                ship_date: new Date(Date.now() + 4 * 36e5).toISOString().slice(0, 19)      // Oman time
-            };
             let got;
             try {
-                got = s.booking.read(await s.call('book', { order: s.booking.order(order) }));
+                got = s.booking.read(await s.call('book', { order: s.booking.order(order, s.config) }));
                 if (!got.awb) throw new Error('the reply has no AWB number');
             } catch (e) {
                 const said = courierSaid(e);
@@ -238,7 +283,7 @@ export default async function handler(req, res) {
             }
             const awb = str(p.courier_awb, 40).replace(/\s/g, '');
             const known = (await bookingSetup(c.courier))?.booking;
-            if (!(known?.awbFormat || /^[A-Za-z0-9-]{6,40}$/).test(awb)) throw new UserError(`Enter the AWB number ${nameOf(c.courier)} gave${c.courier === 'smsa' ? ' (12 digits)' : ''}.`);
+            if (known?.awbDigits ? !new RegExp(`^\\d{${known.awbDigits}}$`).test(awb) : !/^[A-Za-z0-9-]{6,40}$/.test(awb)) throw new UserError(`Enter the AWB number ${nameOf(c.courier)} gave${known?.awbDigits ? ` (${known.awbDigits} digits)` : ''}.`);
             await rpc('courier_booking_done', { p_id: c.id, p_awb: awb, p_pieces: [], p_labels: [], p_agent: known?.agent || nameOf(c.courier), p_user_name: me });
             return res.status(200).json({ success: true, courier_awb: awb, warnings: await afterBooked(c, awb, null) });
         }

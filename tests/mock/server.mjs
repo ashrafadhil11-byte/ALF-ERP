@@ -41,14 +41,19 @@ http.createServer((req, res) => {
   if (u.pathname === '/api/courier') {        // sample courier booking (kept while the server runs) · ?next=refuse|silent on the first book via /__courier
     const C = globalThis.__courier ||= { next: 'ok', cur: null };
     const fail = (code, o) => { res.statusCode = code; send(o); };
-    if (u.searchParams.get('labels')) return send({ labels: [1, 2].map(n => ({ awb: '23105678901' + n, pdf: Buffer.from('%PDF-1.4 sample ' + n).toString('base64') })) });
+    if (u.searchParams.get('labels')) return send({ labels: C.cur?.courier === 'dhl' ? ['Labels', 'Waybill', 'Customs invoice'].map(name => ({ awb: '1234567890', name, pdf: Buffer.from('%PDF-1.4 ' + name).toString('base64') })) : [1, 2].map(n => ({ awb: '23105678901' + n, pdf: Buffer.from('%PDF-1.4 sample ' + n).toString('base64') })) });
     if (req.method === 'GET') return send({
-      shipment: { awb: u.searchParams.get('awb'), dest_city: 'Riyadh', dest_country: 'Saudi Arabia', weight: 25.8, pieces: 2, currency: 'OMR', charged: 42, blocked: null },
+      shipment: { awb: u.searchParams.get('awb'), dest_city: 'Riyadh', dest_country: 'Saudi Arabia', weight: 25.8, pieces: 2, currency: 'OMR', charged: 42, blocked: null, declare: true, sizes: [['', '', ''], ['', '', '']] },
       form: { name: 'Sample Receiver', phone: '+966500000000', city: 'Riyadh', postal_code: '', address: 'King Fahd Road, Olaya District', contents: 'Clothes x 12, Dates x 4', value: 85 },
-      couriers: [{ id: 'smsa', name: 'SMSA Express', state: C.live ? 'live' : 'test', note: C.live ? 'Ready' : 'Test system: nothing is really sent', services: [{ code: 'EIDL', name: 'International Delivery Lite' }, { code: 'EIED', name: 'International Economy' }] }, { id: 'dhl', name: 'DHL Express', state: 'soon', note: 'Not connected yet' }, { id: 'aramex', name: 'Aramex', state: 'soon', note: 'Not connected yet' }], current: C.cur });
+      couriers: [{ id: 'smsa', name: 'SMSA Express', state: C.live ? 'live' : 'test', note: C.live ? 'Ready' : 'Test system: nothing is really sent', services: [{ code: 'EIDL', name: 'International Delivery Lite' }, { code: 'EIED', name: 'International Economy' }] }, { id: 'dhl', name: 'DHL Express', state: C.live ? 'live' : 'test', note: C.live ? 'Ready' : 'Test system: nothing is really sent', services: [], quotes: true, reasons: [{ code: 'personal_belongings_or_personal_use', name: 'Personal use' }, { code: 'gift', name: 'Gift' }, { code: 'commercial_purpose_or_sale', name: 'Sale' }] }, { id: 'aramex', name: 'Aramex', state: 'soon', note: 'Not connected yet' }], current: C.cur });
     let b = ''; req.on('data', c => b += c); req.on('end', () => { const j = JSON.parse(b || '{}'); C.last = j;
       const row = (o) => ({ id: 1, courier: 'smsa', name: 'SMSA Express', test: !C.live, currency: 'OMR', cost: null, pieces: [], at: new Date().toISOString(), by: 'Test User', ...o });
       if (j.action === 'book' && !/^\d{5}$/.test(j.receiver.postal_code)) return fail(400, { error: 'Enter the 5-digit postal code. Saudi addresses need it.' });
+      if (j.courier === 'dhl' && (j.sizes || []).flat().some(v => !(+v >= 1))) return fail(400, { error: 'Enter the length, width and height of box 1 in cm.' });
+      if (j.action === 'quote') return send({ quotes: [{ code: 'P', name: 'Express Worldwide', price: 31.25, currency: 'OMR', arrives: '2026-12-29' }, { code: 'Y', name: 'Express 12:00', price: 38.9, currency: 'OMR', arrives: '2026-12-28' }] });
+      if (j.action === 'book' && j.courier === 'dhl' && j.service && !j.origin) return fail(400, { error: 'Choose the country where the goods were made, for customs.' });
+      if (j.action === 'book' && j.courier === 'dhl' && j.service && !j.reason) return fail(400, { error: 'Choose why it is being sent, for customs.' });
+      if (j.action === 'book' && j.courier === 'dhl' && j.service) { C.cur = row({ courier: 'dhl', name: 'DHL Express', status: 'booked', courier_awb: '1234567890', pieces: ['JD014600000000000001', 'JD014600000000000002'], cost: C.live && j.cost ? +j.cost : null }); return send({ success: true, courier_awb: '1234567890', test: !C.live, warnings: [] }); }
       if (j.action === 'book' && !j.service) return fail(400, { error: 'Choose the courier\'s service.' });
       if (j.action === 'find') return send({ courier_awb: C.next === 'silent' ? '231056789010' : null });
       if (j.action === 'book' && C.next === 'refuse') return fail(422, { error: 'SMSA Express refused the booking: ConsigneeAddress.City: City is not valid' });
