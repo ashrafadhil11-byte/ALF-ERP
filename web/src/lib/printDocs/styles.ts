@@ -3,12 +3,12 @@
 export const INVOICE_CSS = `/* ================= the printed form: one ruled frame, fixed rows ================= */
 .inv{--ink:#111827;--head:#3B1F5E;--num:#EE7E05;--mut:#5B6170;--armut:#6E6878;--rule:#111827;--hair:#C9C6D0;
   --destBg:#EE7E05;--destFg:#fff;--totBg:#3B1F5E;--totFg:#fff;--hotFg:#C2610C;--hotBg:#fff;--fw:.35mm;
-  position:absolute;left:0;top:0;width:210mm;height:240mm;padding:7mm 9mm 4mm;
-  display:grid;grid-template-rows:20mm 25mm 42mm 74mm 15mm 1fr 3.5mm;
+  position:absolute;left:0;top:0;width:210mm;height:240mm;padding:7mm 9mm .35mm;
+  display:grid;grid-template-rows:20mm 25mm 42mm 74mm 15mm 1fr 3mm;
   font-family:"Plus Jakarta Sans","Jakarta Local","Segoe UI",sans-serif;font-size:8.2pt;color:var(--ink);-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .inv{--stubBg:#3B1F5E;--stubFg:#fff}
 .inv.bw{--stubBg:#fff;--stubFg:#000;--ink:#000;--head:#000;--num:#000;--mut:#333;--armut:#333;--rule:#000;--hair:#9A9A9A;
-  --destBg:#000;--destFg:#fff;--totBg:#000;--totFg:#fff;--hotFg:#fff;--hotBg:#000}
+  --destBg:#fff;--destFg:#000;--totBg:#fff;--totFg:#000;--hotFg:#000;--hotBg:#fff}
 .inv > *{min-height:0;overflow:hidden}
 .inv .ar{font-family:"Cairo","Segoe UI",Tahoma,sans-serif;direction:rtl;font-weight:600}
 .inv .num{font-family:"JetBrains Mono",Consolas,monospace}
@@ -19,7 +19,7 @@ export const INVOICE_CSS = `/* ================= the printed form: one ruled fra
 
 /* header (outside the frame) */
 .inv .hd{display:grid;grid-template-columns:auto 1fr auto;gap:6mm;align-items:center;padding-bottom:3mm}
-.inv .logo{height:12.5mm;display:block}
+.inv .logo{height:15.5mm;display:block}
 .inv.bw .logo{filter:grayscale(1) contrast(1.25)}
 .inv .br{font-size:6.9pt;color:var(--mut);line-height:1.5}
 .inv .br b{color:var(--ink);font-size:7.6pt}
@@ -82,7 +82,7 @@ export const INVOICE_CSS = `/* ================= the printed form: one ruled fra
 .inv.stub .pr{grid-template-columns:62mm 1fr}
 .inv.stub .fl .ph{font-size:7.5pt}
 .inv.stub .bottom{gap:5mm}
-.inv.stub .hd{gap:4mm}.inv.stub .logo{height:11mm}.inv.stub .br{font-size:6.5pt}.inv.stub .ttl .en{font-size:12.5pt}
+.inv.stub .hd{gap:4mm}.inv.stub .logo{height:13.5mm}.inv.stub .br{font-size:6.5pt}.inv.stub .ttl .en{font-size:12.5pt}
 
 /* mode of cargo stacked over the booking ID */
 .inv .idc .mrow{display:flex;align-items:baseline;gap:2mm}
@@ -151,10 +151,15 @@ export const INVOICE_CSS = `/* ================= the printed form: one ruled fra
 .inv .sm .goods{font-size:7.8pt;font-weight:600;margin-top:.4mm;line-height:1.3}
 .inv .sm .hot{background:var(--hotBg)}
 .inv .sm .hot .big,.inv .sm .hot .big small{color:var(--hotFg)}
-.inv.bw .sm .hot .k,.inv.bw .sm .hot .k .ar{color:#fff}
+/* black & white: no solid fills (less ink); the key figures stand out by weight and rules */
+.inv.bw .sm .hot .big{font-weight:900;font-size:14pt}
+.inv.bw .tot .gt td{border-top:.6mm solid #000;font-weight:900;font-size:13pt}.inv.bw .tot .gt .ar{font-weight:800}
+.inv.bw .dest{outline:.8mm solid #000;outline-offset:-.8mm;position:relative;padding-top:5.2mm}
+.inv.bw .dest .k{background:#000;position:absolute;left:0;right:0;top:0;padding:.9mm 3.4mm .7mm}.inv.bw .dest .k,.inv.bw .dest .k .ar{color:#fff}
+.inv.bw .dest .code,.inv.bw .dest .full,.inv.bw .dest .big,.inv.bw .dest .cty .en,.inv.bw .dest .cty .ar{font-weight:900}
 
 /* bottom: signature lines + QR */
-.inv .bottom{display:grid;grid-template-columns:1fr 1fr 1fr 29mm;grid-template-rows:auto 1fr;column-gap:7mm;row-gap:3mm;align-items:end;padding:3mm 0 1mm}
+.inv .bottom{display:grid;grid-template-columns:1fr 1fr 1fr 29mm;grid-template-rows:auto 1fr;column-gap:7mm;row-gap:3mm;align-items:end;padding:3mm 0 0}
 .inv .bottom.off{grid-template-columns:1fr 1fr 1fr}
 .inv .qrb{grid-column:4;grid-row:1/3}
 .inv .sg{display:flex;flex-direction:column;justify-content:flex-end;height:100%}
@@ -165,7 +170,7 @@ export const INVOICE_CSS = `/* ================= the printed form: one ruled fra
 .inv .qrb{display:flex;flex-direction:column;align-items:center;align-self:end}
 .inv .qrb svg{display:block;width:24mm;height:24mm}
 .inv .qrb .cap{display:flex;gap:1.6mm;font-size:6.3pt;font-weight:800;margin-top:.8mm;white-space:nowrap}
-.inv .foot{display:flex;justify-content:space-between;font-size:6.3pt;color:var(--mut);align-items:end;border-top:.15mm solid var(--hair);padding-top:.6mm}
+.inv .foot{display:flex;justify-content:space-between;font-size:6.3pt;color:var(--mut);align-items:end;border-top:.15mm solid var(--hair);padding-top:.3mm;line-height:1.2}
 
 /* office copy on plain A4: the declaration is printed by us */
 .decl.st{left:24mm}
@@ -193,7 +198,7 @@ export const INVOICE_CSS = `/* ================= the printed form: one ruled fra
 .inv.bw .sg .esig .st{border-color:#000;color:#000}
 
 /* page 2: box list */
-.inv.p2{grid-template-rows:20mm 1fr 15mm 3.5mm}
+.inv.p2{grid-template-rows:20mm 1fr 15mm 3mm}
 .inv .p2h{display:grid;grid-template-columns:auto 1fr 58mm;gap:6mm;align-items:center;padding-bottom:3mm}
 .inv .p2h .t{font-size:13pt;font-weight:800;color:var(--head)}.inv .p2h .t .ar{font-size:10.5pt;margin-right:2mm}
 .inv .p2h .s{font-size:7pt;color:var(--mut);margin-top:.6mm}
@@ -232,6 +237,14 @@ export const LABEL_CSS = `.ar{font-family:"Cairo","Segoe UI",Tahoma,sans-serif;d
 .lab .idb .bx{border-left:.35mm solid #000;text-align:center;display:flex;flex-direction:column;justify-content:center}
 .lab .idb .bx .n{font-size:24pt;font-weight:800;line-height:1}
 .lab .idb .bx .of{font-size:8pt;font-weight:800;margin-top:.4mm}
+.lab.mini{width:50mm;height:25mm;padding:1.3mm 2mm 1mm;display:flex;flex-direction:column;font-family:"Plus Jakarta Sans","Jakarta Local","Segoe UI",sans-serif}
+.lab.mini .mh{display:flex;justify-content:space-between;align-items:baseline;font-size:5.4pt;font-weight:800;letter-spacing:.06em;line-height:1.1;white-space:nowrap}
+.lab.mini .mh .mt{font-size:7.4pt;font-weight:900;letter-spacing:.03em}.lab.mini .mh i{font-style:normal;font-weight:700}
+.lab.mini svg{display:block;width:100%;height:9.2mm;margin-top:.9mm}
+.lab.mini .mc{font-size:6.4pt;font-weight:700;letter-spacing:.3em;text-align:center;line-height:1.1;margin-top:.4mm}
+.lab.mini .mf{display:flex;justify-content:space-between;align-items:baseline;margin-top:auto;border-top:.3mm solid #000;padding-top:.4mm;line-height:1}
+.lab.mini .mb{font-size:7pt;font-weight:700}.lab.mini .mb b{font-size:9pt;font-weight:900}
+.lab.mini .mw{font-size:11.5pt;font-weight:900}.lab.mini .mw small{font-size:6pt;font-weight:700;margin-left:.4mm}
 .lab .bcd{padding:1.6mm 4mm 1mm;display:flex;flex-direction:column;justify-content:center}
 .lab .bcd svg{display:block;width:100%;height:15mm}
 .lab .bcd .t{font-size:7pt;letter-spacing:.35em;text-align:center;margin-top:.6mm;font-weight:700}

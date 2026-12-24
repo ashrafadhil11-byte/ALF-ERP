@@ -22,7 +22,7 @@ export type InvoiceLine = { description: string; qty: number | string; rate: num
 export type Invoice = { invoice_no?: string; issued_at?: string; currency?: string; lines: InvoiceLine[]; subtotal?: number | string; tax?: number | string; tax_rate?: number | string; total?: number | string; created_by_name?: string };
 export type Branch = { branch_name?: string; address?: string; phone_number?: string; currency?: string; location?: string; country?: string };
 export type InvoiceCopy = 'pdf' | 'sheet' | 'office';
-export type LabelStyle = 'tag' | 'stub';
+export type LabelStyle = 'tag' | 'stub' | 'mini';   // mini: 50 x 25 mm price-label roll
 
 export const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 const n = (v: unknown) => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
@@ -217,6 +217,9 @@ export function labelHtml(b: Booking, br: Branch, style: LabelStyle): string {
     const head = `<div class="hd"><img src="${LOGO()}" alt="Al-Farha Cargo"><div class="ph">${esc(br.branch_name || '')}${br.location ? ', ' + esc(br.location) : ''}<br>Tel. <b>${esc(br.phone_number || '')}</b></div></div>`;
     return rows.map((x, i) => {
         const no = i + 1, code = `${b.awb}-${p2(no)}`;   // the barcode stays the plain booking ID, so every scanner still reads it
+        if (style === 'mini') return `<div class="page"><div class="lab mini"><div class="mh"><span>AL-FARHA CARGO</span><span class="mt">${esc(mode.en)} <i>→</i> ${esc(to.code)}</span></div>
+            ${code128Svg(b.awb)}<div class="mc num">${esc(code)}</div>
+            <div class="mf"><span class="mb">BOX <b>${p2(no)}</b>/${total}</span><span class="mw num">${x.w ? f1(x.w) : '—'}<small>kg</small></span></div></div></div>`;
         const idb = `<div class="idb"><div><div class="mrow"><span class="mv">${esc(mode.en)}</span><span class="ar ma">${mode.ar}</span></div><div class="bid">${esc(b.awb)}</div></div>
             <div class="bx"><div class="k" style="justify-content:center"><span>Box</span></div><div class="n">${p2(no)}</div><div class="of">of ${total}</div></div></div>`;
         const bcd = `<div class="bcd">${code128Svg(b.awb)}<div class="t">${esc(code)}</div></div>`;

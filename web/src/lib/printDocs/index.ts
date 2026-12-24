@@ -36,13 +36,21 @@ Promise.race([Promise.all([document.fonts.ready].concat(imgs)), wait(4000)]).the
 
 const BASE = `*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff}body{font-family:"Plus Jakarta Sans","Segoe UI",sans-serif;color:#111827;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .page{position:relative;overflow:hidden;break-after:page;page-break-after:always}.page:last-child{break-after:auto;page-break-after:auto}
-.bc{display:block}`;
+.bc{display:block}
+.pbar{position:fixed;top:0;left:0;right:0;z-index:9;display:flex;gap:8px;justify-content:space-between;align-items:center;padding:10px 12px;background:#111827;color:#fff;font:600 14px/1.2 "Plus Jakarta Sans","Segoe UI",sans-serif}
+.pbar button{font:inherit;font-weight:800;border:0;border-radius:10px;padding:10px 16px;background:#fff;color:#111827;cursor:pointer}
+.pbar .pr{background:#E86D58;color:#fff}
+@media screen{body{padding-top:58px}}@media print{.pbar{display:none!important}}`;
+
+/** on screen only (phones open the print as a new tab): go back to the app, or print again */
+const BAR = (back: string) => `<div class="pbar"><button type="button" onclick="(function(){try{window.close()}catch(e){}setTimeout(function(){if(history.length>1)history.back();else location.href=${esc(JSON.stringify(back))}},300)})()">&larr; Back</button><button type="button" class="pr" onclick="window.print()">Print</button></div>`;
+const backUrl = () => (typeof location === 'undefined' ? '/app/' : location.href);
 
 /** the whole print document as one HTML string */
 export const printDocument = (title: string, page: string, css: string, body: string, noPrint = false) =>
-    `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${esc(title)}</title>
+    `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="${FONTS}">
-<style>@page{size:${page};margin:0}${BASE}${css}</style></head><body>${body}<script>window.NOPRINT=${noPrint ? 'true' : 'false'};${FIT_AND_PRINT}<\/script></body></html>`;
+<style>@page{size:${page};margin:0}${BASE}${css}</style></head><body>${BAR(backUrl())}${body}<script>window.NOPRINT=${noPrint ? 'true' : 'false'};${FIT_AND_PRINT}<\/script></body></html>`;
 
 /** writes the document into a new window, which prints itself once fonts are in; null when pop-ups are blocked.
  *  The window opens at once (pop-up blockers allow it only during the click); a body still loading is written when it arrives. */
@@ -52,7 +60,7 @@ export function openPrint(title: string, page: string, css: string, body: string
     const write = (html: string) => { w.document.open(); w.document.write(printDocument(title, page, css, html, opts.noPrint)); w.document.close(); };
     if (typeof body === 'string') write(body);
     else {
-        w.document.write('<p style="font:14px sans-serif;padding:24px">Preparing…</p>');
+        w.document.write('<p style="font:14px sans-serif;padding:24px">Preparing…</p><p style="padding:0 24px"><button onclick="window.close()" style="font:700 14px sans-serif;padding:10px 16px">&larr; Back</button></p>');
         body.then(write, (e: Error) => { w.document.body.textContent = `Could not prepare the print: ${e.message}`; });
     }
     return w;
@@ -69,6 +77,7 @@ export const INVOICE_COPIES: Record<InvoiceCopy, string> = {
 
 export const INVOICE_PAGE_CSS = INVOICE_CSS + A4;
 export const LABEL_PAGE_CSS = LABEL_CSS + '.page{width:100mm;height:150mm}.lab{box-shadow:none}';
+export const MINI_LABEL_PAGE_CSS = LABEL_CSS + '.page{width:50mm;height:25mm}.lab{box-shadow:none}';
 export const RECEIPT_PAGE_CSS = RECEIPT_CSS + '.page{width:80mm;overflow:visible}.rc{box-shadow:none}';
 
 /** the shipper's online signature, as the invoice prints it; only a signature that still matches the booking */
@@ -77,24 +86,33 @@ export function esignForPrint(e: Esign | null | undefined): Booking['esign'] {
     return { line: e.print_line, image: e.signature, at: e.signed_at, phone: e.signed_phone };
 }
 
+const withEsign = (b: Booking) => api<{ esign: Esign }>('/api/bookings?esign=' + encodeURIComponent(b.awb))
+    .then(o => esignForPrint(o.esign), () => b.esign ?? null)   // no answer: print with the signature lines to sign by hand
+    .then(esign => ({ ...b, esign }));
+
 /** prints one copy; the booking's online signature is looked up first */
 export function printInvoice(b: Booking, inv: Invoice, br: Branch, copy: InvoiceCopy, bookedBy = '') {
     const name = copy === 'office' ? 'office copy' : 'customer copy';
-    const body = api<{ esign: Esign }>('/api/bookings?esign=' + encodeURIComponent(b.awb))
-        .then(o => esignForPrint(o.esign), () => b.esign ?? null)   // no answer: print with the signature lines to sign by hand
-        .then(esign => invoiceHtml({ ...b, esign }, inv, br, copy, bookedBy));
-    return openPrint(`Booking ${b.awb} ${name}`, 'A4', INVOICE_PAGE_CSS, body);
+    return openPrint(`Booking ${b.awb} ${name}`, 'A4', INVOICE_PAGE_CSS, withEsign(b).then(x => invoiceHtml(x, inv, br, copy, bookedBy)));
+}
+
+/** the main Print button: one customer copy, then one office copy, in one print job */
+export const INVOICE_SET_CUSTOMER: Exclude<InvoiceCopy, 'office'> = 'sheet';
+export function printInvoiceSet(b: Booking, inv: Invoice, br: Branch, bookedBy = '') {
+    return openPrint(`Booking ${b.awb} customer + office copy`, 'A4', INVOICE_PAGE_CSS,
+        withEsign(b).then(x => invoiceHtml(x, inv, br, INVOICE_SET_CUSTOMER, bookedBy) + invoiceHtml(x, inv, br, 'office', bookedBy)));
 }
 
 const LABEL_KEY = 'alf_label_style';
 /** Tag or Stub: the last choice on this computer */
-export const labelStyle = (): LabelStyle => (localStorage.getItem(LABEL_KEY) === 'stub' ? 'stub' : 'tag');
+export const labelStyle = (): LabelStyle => { const v = localStorage.getItem(LABEL_KEY); return v === 'stub' || v === 'mini' ? v : 'tag'; };
 export const setLabelStyle = (s: LabelStyle) => localStorage.setItem(LABEL_KEY, s);
 
 /** one 100 x 150 mm label per box ("Box 02 of 3") */
 export function printLabels(b: Booking, br: Branch, style: LabelStyle = labelStyle()) {
     setLabelStyle(style);
-    return openPrint(`Labels ${b.awb}`, '100mm 150mm', LABEL_PAGE_CSS, labelHtml(b, br, style));
+    const mini = style === 'mini';
+    return openPrint(`Labels ${b.awb}`, mini ? '50mm 25mm' : '100mm 150mm', mini ? MINI_LABEL_PAGE_CSS : LABEL_PAGE_CSS, labelHtml(b, br, style));
 }
 
 export function printReceipt(b: Booking, inv: Invoice | null, br: Branch) {
