@@ -224,7 +224,34 @@ function PayChips({ id }: { id: string }) {
     </>;
 }
 
-function RateBody({ r, d, id, full, branches, onMethod }: { r: any; d: any; id: any; full: boolean; branches: any[]; onMethod: (m: string) => void }) {
+/** The branches a rate card, package rate or extra charge applies to (one rate, several branches). */
+const rateCodes = (r: any): string[] => (r.branch_codes?.length ? r.branch_codes : [r.branch_code].filter(Boolean));
+const pickedRateBranches = () => [...document.querySelectorAll<HTMLInputElement>('[data-rate-branch]:checked')].map(x => x.value);
+
+function RateBranches({ branches, selected }: { branches: any[]; selected: string[] }) {
+    const [on, setOn] = useState<string[]>(selected);
+    const curOf = (code: string) => branches.find(b => b.branch_code === code)?.currency || 'OMR';
+    const currency = on.length ? curOf(on[0]) : null;   // one price is in one currency
+    const all = (c: string) => branches.filter(b => (b.currency || 'OMR') === c).map(b => b.branch_code);
+    const currencies = [...new Set(branches.map(b => (b.currency || 'OMR') as string))].filter(c => all(c).length > 1);
+    return <fieldset className="sm:col-span-2" data-rate-branches>
+        <legend className="ui-label">Applicable branches</legend>
+        <div className="flex flex-wrap gap-2">
+            {branches.map(b => {
+                const code = b.branch_code, checked = on.includes(code), other = !!currency && (b.currency || 'OMR') !== currency;
+                return <label key={code} className={`inline-flex items-center gap-2 rounded-full px-4 min-h-[40px] text-xs font-bold border transition-colors ${checked ? 'bg-[#111827] text-white border-[#111827]' : other ? 'bg-[#F8F8FA] text-gray-400 border-gray-100' : 'bg-white text-gray-700 border-gray-200 cursor-pointer hover:bg-gray-50'}`}>
+                    <input type="checkbox" className="w-4 h-4" data-rate-branch value={code} checked={checked} disabled={other} onChange={() => setOn(x => (x.includes(code) ? x.filter(y => y !== code) : [...x, code]))} />
+                    {b.branch_name || code}{other && <span className="font-medium">{b.currency}</span>}</label>;
+            })}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 mt-2">
+            {currencies.map(c => { const whole = on.length > 0 && all(c).every(x => on.includes(x)); return <button key={c} type="button" className="btn btn-light btn-sm" data-all-branches={c} onClick={() => setOn(whole ? [] : all(c))}>{whole ? 'Clear' : `All ${c} branches`}</button>; })}
+            <span className="text-[11px] text-gray-400">Branches with the same currency can share one rate.</span>
+        </div>
+    </fieldset>;
+}
+
+function RateBody({ r, d, full, branches, onMethod }: { r: any; d: any; full: boolean; branches: any[]; onMethod: (m: string) => void }) {
     const [method, setMethodS] = useState(r.method);
     const bands = useRows<any>(r.bands.length ? r.bands : [{}]);
     const sizes = useRows<any>(r.sizes?.length ? r.sizes : [{}]);
@@ -236,7 +263,7 @@ function RateBody({ r, d, id, full, branches, onMethod }: { r: any; d: any; id: 
     useEffect(() => { onMethod(r.method); /* eslint-disable-next-line */ }, []);
     const countries = (window.ALF_COUNTRIES || []).filter((c: any) => !d.destinations.some((x: any) => x.country_code === c.c));
     return <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {full && field('xBranch', 'Branch', <select id="xBranch" className="field" disabled={!!id} defaultValue={r.branch_code}>{branches.map(b => <option key={b.branch_code} value={b.branch_code}>{`${b.branch_name} · ${b.currency || ''}`}</option>)}</select>)}
+        {full && <RateBranches branches={branches} selected={rateCodes(r)} />}
         {field('rDest', 'Destination', <select id="rDest" className="field" defaultValue={r.dest_country_code}><option value="*">Any destination</option>{d.destinations.map((x: any) => <option key={x.country_code} value={x.country_code}>{`${x.country_name} (${x.country_code})`}</option>)}{countries.map((c: any) => <option key={c.c} value={c.c}>{`${c.n} (${c.c})`}</option>)}</select>)}
         {field('rCargo', 'Cargo type', <select id="rCargo" className="field" defaultValue={r.cargo_type_code}><option value="*">Any cargo</option>{d.cargo_types.map((c: any) => <option key={c.code} value={c.code}>{`${c.code} · ${c.name}`}</option>)}</select>)}
         {field('rCom', 'Contents', <select id="rCom" className="field" defaultValue={r.commodity}><option value="*">General (any contents)</option>{d.commodities.filter((c: any) => c.code !== 'GEN').map((c: any) => <option key={c.code} value={c.code}>{c.name}</option>)}</select>)}
@@ -471,8 +498,6 @@ function AccountsPage({ only }: { only?: string }) {
     };
     const branchSelect = () => ctxRef.current.full ? field('xBranch', req('Branch'), <select id="xBranch" className="field" defaultValue={curBranch()}>{ctxRef.current.branches.map((b: any) => <option key={b.branch_code} value={b.branch_code}>{`${b.branch_name} · ${b.currency || ''}`}</option>)}</select>) : null;
     const xb = () => ctxRef.current.full ? val('xBranch') : ctxRef.current.my_branch;
-    const branchPick = (id: string, sel: string | undefined, disabled: boolean) => ctxRef.current.full ? field(id, 'Branch', <select id={id} className="field" disabled={disabled} defaultValue={sel || curBranch()}>{ctxRef.current.branches.map((b: any) => <option key={b.branch_code} value={b.branch_code}>{`${b.branch_name} · ${b.currency || ''}`}</option>)}</select>) : null;
-    const pickedBranch = (id: string) => ctxRef.current.full ? val(id) : ctxRef.current.my_branch;
     const destOptions = (d: any) => <><option value="*">Any destination</option>{d.destinations.map((x: any) => <option key={x.country_code} value={x.country_code}>{`${x.country_name} (${x.country_code})`}</option>)}
         {(window.ALF_COUNTRIES || []).filter((c: any) => !d.destinations.some((x: any) => x.country_code === c.c)).map((c: any) => <option key={c.c} value={c.c}>{`${c.n} (${c.c})`}</option>)}</>;
     const post = (body: any) => api('/api/accounts', { method: 'POST', body });
@@ -600,13 +625,26 @@ function AccountsPage({ only }: { only?: string }) {
         w.document.close(); w.onload = () => setTimeout(() => w.print(), 300);
     };
 
+    // which branches the rate in the open form is for; a branch manager's own branch is set by the server
+    const rateFor = () => {
+        if (!ctxRef.current.full) return { branch_code: ctxRef.current.my_branch };
+        const branch_codes = pickedRateBranches();
+        if (!branch_codes.length) throw new Error('Choose at least one branch.');
+        return { branch_codes };
+    };
+    const sharedRate = (r: any) => {
+        const shared = !ctxRef.current.full && rateCodes(r).length > 1;
+        if (shared) toast(false, 'This rate is shared with other branches. Ask an admin to change it.');
+        return shared;
+    };
     const editRate = (id?: any) => {
         const d = cache.current.rates, r = (id && d.cards.find((x: any) => String(x.id) === String(id))) || { method: 'per_kg', dest_country_code: '*', cargo_type_code: '*', commodity: '*', bands: [], sizes: [], slab: {}, active: true, branch_code: curBranch() };
+        if (sharedRate(r)) return;
         form(id ? 'Edit rate card' : 'New rate card', 'Prices are in the branch currency.',
-            <RateBody r={r} d={d} id={id} full={ctxRef.current.full} branches={ctxRef.current.branches} onMethod={m => { cache.current.rateMethod = m; }} />,
+            <RateBody r={r} d={d} full={ctxRef.current.full} branches={ctxRef.current.branches} onMethod={m => { cache.current.rateMethod = m; }} />,
             async () => {
                 const bands = rowsOf('#rBands [data-band]'), sizes = rowsOf('#rSizes [data-size]');
-                await post({ action: 'rate_save', id: id || null, branch_code: ctxRef.current.full ? val('xBranch') : ctxRef.current.my_branch, dest_country_code: val('rDest'), cargo_type_code: val('rCargo'), commodity: val('rCom'), sizes, slab: { base_kg: val('sBaseKg'), base_price: val('sBase'), step_kg: val('sStepKg'), step_price: val('sStep') }, method: cache.current.rateMethod, rate: val('rRate'), min_charge: val('rMin'), bands, extra_per_kg: val('rExtra'), note: val('rNote'), active: $('rActive').checked });
+                await post({ action: 'rate_save', id: id || null, ...rateFor(), dest_country_code: val('rDest'), cargo_type_code: val('rCargo'), commodity: val('rCom'), sizes, slab: { base_kg: val('sBaseKg'), base_price: val('sBase'), step_kg: val('sStepKg'), step_price: val('sStep') }, method: cache.current.rateMethod, rate: val('rRate'), min_charge: val('rMin'), bands, extra_per_kg: val('rExtra'), note: val('rNote'), active: $('rActive').checked });
                 toast(true, 'Rate card saved.');
             }, 'Save', id ? <button type="button" className="btn btn-danger" onClick={() => deleteRate(id)}>Delete</button> : null);
     };
@@ -642,21 +680,23 @@ function AccountsPage({ only }: { only?: string }) {
         try { await post({ action, id }); setFormOpen(false); toast(true, 'Deleted.'); show(); } catch (e) { toast(false, (e as Error).message); }
     };
     const editPackage = (id?: any) => {
-        const d = cache.current.rates, p = (id && d.packages.find((x: any) => String(x.id) === String(id))) || { dest_country_code: '*', active: true };
+        const d = cache.current.rates, p = (id && d.packages.find((x: any) => String(x.id) === String(id))) || { dest_country_code: '*', active: true, branch_code: curBranch() };
+        if (sharedRate(p)) return;
         form(id ? 'Edit package rate' : 'New package rate', 'An all-in price for one item.',
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">{branchPick('pkBranch', p.branch_code, !!id)}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">{ctxRef.current.full && <RateBranches branches={ctxRef.current.branches} selected={rateCodes(p)} />}
                 {field('pkDest', 'Destination', <select id="pkDest" className="field" defaultValue={p.dest_country_code}>{destOptions(d)}</select>)}
                 <div className="sm:col-span-2">{field('pkName', req('Item / package'), <input id="pkName" className="field" required defaultValue={p.name || ''} placeholder='e.g. TV up to 55"' />)}</div>
                 {field('pkPrice', req('Price'), <input id="pkPrice" type="number" min="0" step="0.001" className="field" required defaultValue={p.price ?? ''} />)}
                 {field('pkInc', 'Includes', <input id="pkInc" className="field" defaultValue={p.includes || ''} placeholder="Wooden box, customs duty, freight" />)}
                 <label className="flex items-center gap-2 text-xs font-bold"><input id="pkActive" type="checkbox" className="w-4 h-4" defaultChecked={p.active} />Active</label></div>,
-            async () => { await post({ action: 'package_save', id: id || null, branch_code: pickedBranch('pkBranch') || p.branch_code, dest_country_code: val('pkDest'), name: val('pkName'), price: val('pkPrice'), includes: val('pkInc'), active: $('pkActive').checked }); toast(true, 'Package rate saved.'); },
+            async () => { await post({ action: 'package_save', id: id || null, ...rateFor(), dest_country_code: val('pkDest'), name: val('pkName'), price: val('pkPrice'), includes: val('pkInc'), active: $('pkActive').checked }); toast(true, 'Package rate saved.'); },
             'Save', id ? delBtn('package_delete', id) : null);
     };
     const editCharge = (id?: any) => {
-        const d = cache.current.rates, c = (id && d.charges.find((x: any) => String(x.id) === String(id))) || { basis: 'per_shipment', active: true, cargo_type_code: '*', dest_country_code: '*' };
+        const d = cache.current.rates, c = (id && d.charges.find((x: any) => String(x.id) === String(id))) || { basis: 'per_shipment', active: true, cargo_type_code: '*', dest_country_code: '*', branch_code: curBranch() };
+        if (sharedRate(c)) return;
         form(id ? 'Edit extra charge' : 'New extra charge', 'Offered in the booking form.',
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">{branchPick('chBranch', c.branch_code, !!id)}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">{ctxRef.current.full && <RateBranches branches={ctxRef.current.branches} selected={rateCodes(c)} />}
                 {field('chName', req('Name'), <input id="chName" className="field" required defaultValue={c.name || ''} placeholder="Handling, Packing…" />)}
                 {field('chBasis', 'Counted', <select id="chBasis" className="field" defaultValue={c.basis}>{[['per_shipment', 'Per shipment'], ['per_box', 'Per box'], ['per_kg', 'Per kg (chargeable)']].map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>)}
                 {field('chPrice', req('Price'), <input id="chPrice" type="number" min="0" step="0.001" className="field" required defaultValue={c.price ?? ''} />)}
@@ -664,7 +704,7 @@ function AccountsPage({ only }: { only?: string }) {
                 {field('chDest', 'Destination', <select id="chDest" className="field" defaultValue={c.dest_country_code || '*'}>{destOptions(d)}</select>)}
                 <label className="sm:col-span-2 flex items-center gap-3 bg-[#F8F8FA] rounded-2xl px-4 py-3 border border-gray-100 cursor-pointer"><input id="chAuto" type="checkbox" className="w-4 h-4" defaultChecked={!!c.auto_add} /><span className="text-xs font-bold">Add automatically</span><span className="text-[11px] text-gray-400">— to every booking with this cargo type / destination (staff can still remove it)</span></label>
                 <label className="flex items-center gap-2 text-xs font-bold"><input id="chActive" type="checkbox" className="w-4 h-4" defaultChecked={c.active} />Active</label></div>,
-            async () => { await post({ action: 'charge_save', id: id || null, branch_code: pickedBranch('chBranch') || c.branch_code, name: val('chName'), basis: val('chBasis'), price: val('chPrice'), cargo_type_code: val('chCargo'), dest_country_code: val('chDest'), auto_add: $('chAuto').checked, active: $('chActive').checked }); toast(true, 'Charge saved.'); },
+            async () => { await post({ action: 'charge_save', id: id || null, ...rateFor(), name: val('chName'), basis: val('chBasis'), price: val('chPrice'), cargo_type_code: val('chCargo'), dest_country_code: val('chDest'), auto_add: $('chAuto').checked, active: $('chActive').checked }); toast(true, 'Charge saved.'); },
             'Save', id ? delBtn('charge_delete', id) : null);
     };
     const editCommodity = (code?: string) => {
@@ -1080,9 +1120,9 @@ function AccountsPage({ only }: { only?: string }) {
             const note = (t: string) => <p className="text-xs text-gray-500">{t}</p>;
             let body: ReactNode;
             if (sub === 'freight') body = <>{toolbar(note('Most specific card wins: destination + cargo + contents, then wider. Each contents type in a shipment is priced on its own card.'), addBtn('New rate card', () => editRate()))}
-                {table([['Branch'], ['Destination'], ['Cargo'], ['Contents'], ['Method'], ['Price'], ['Minimum', 'right']], d.cards.map((r: any) => (
+                {table([['Branches'], ['Destination'], ['Cargo'], ['Contents'], ['Method'], ['Price'], ['Minimum', 'right']], d.cards.map((r: any) => (
                     <tr key={r.id} className={`${r.active ? '' : 'opacity-50'} hover:bg-[#F8F8FA] cursor-pointer`} data-rate={r.id} onClick={() => editRate(String(r.id))}>
-                        <td className="p-3 pl-4 font-extrabold" data-label="Branch">{r.branch_code}</td>
+                        <td className="p-3 pl-4 font-extrabold" data-label="Branches">{rateCodes(r).join(', ')}</td>
                         <td className="p-3" data-label="Destination">{destName(r.dest_country_code)}</td>
                         <td className="p-3" data-label="Cargo">{cargoName(r.cargo_type_code)}</td>
                         <td className="p-3" data-label="Contents"><span className={`pill-tag ${r.commodity && r.commodity !== '*' ? 'pill-amber' : 'pill-gray'}`}>{comName(r.commodity)}</span></td>
@@ -1090,17 +1130,17 @@ function AccountsPage({ only }: { only?: string }) {
                         <td className="p-3" data-label="Price">{price(r)}</td>
                         <td className="p-3 pr-4 text-right money" data-label="Minimum">{+r.min_charge ? money(r.currency, r.min_charge) : '—'}</td></tr>)), 'No rate cards yet — freight is typed by hand until you add one.')}</>;
             else if (sub === 'packages') body = <>{toolbar(note('All-in prices per item, e.g. a TV including wooden box, customs duty and freight. Picked in the booking form.'), addBtn('New package rate', () => editPackage()))}
-                {table([['Branch'], ['Package'], ['Destination'], ['Includes'], ['Price', 'right']], d.packages.map((p: any) => (
+                {table([['Branches'], ['Package'], ['Destination'], ['Includes'], ['Price', 'right']], d.packages.map((p: any) => (
                     <tr key={p.id} className={`${p.active ? '' : 'opacity-50'} hover:bg-[#F8F8FA] cursor-pointer`} data-pkg={p.id} onClick={() => editPackage(String(p.id))}>
-                        <td className="p-3 pl-4 font-extrabold" data-label="Branch">{p.branch_code}</td><td className="p-3 font-bold" data-label="Package">{p.name}</td>
+                        <td className="p-3 pl-4 font-extrabold" data-label="Branches">{rateCodes(p).join(', ')}</td><td className="p-3 font-bold" data-label="Package">{p.name}</td>
                         <td className="p-3" data-label="Destination">{destName(p.dest_country_code)}</td><td className="p-3 text-gray-500" data-label="Includes">{p.includes || '—'}</td>
                         <td className="p-3 pr-4 text-right money font-extrabold" data-label="Price">{fmt(bcur(p.branch_code), p.price)}</td></tr>)), 'No package rates yet.')}</>;
             else if (sub === 'charges') {
                 const BL: Record<string, string> = { per_shipment: 'Per shipment', per_box: 'Per box', per_kg: 'Per kg' };
                 body = <>{toolbar(note('Handling, packing, documentation… Use the same name with a different cargo type for different prices (e.g. Handling Air 2.000 / Sea 2.500 per box). “Auto” charges are added to every matching booking.'), addBtn('New charge', () => editCharge()))}
-                    {table([['Branch'], ['Charge'], ['Applies to'], ['Counted'], ['Price', 'right']], d.charges.map((c: any) => (
+                    {table([['Branches'], ['Charge'], ['Applies to'], ['Counted'], ['Price', 'right']], d.charges.map((c: any) => (
                         <tr key={c.id} className={`${c.active ? '' : 'opacity-50'} hover:bg-[#F8F8FA] cursor-pointer`} data-chg={c.id} onClick={() => editCharge(String(c.id))}>
-                            <td className="p-3 pl-4 font-extrabold" data-label="Branch">{c.branch_code}</td><td className="p-3 font-bold" data-label="Charge">{c.auto_add ? <>{`${c.name} `}<span className="pill-tag pill-dark">Auto</span></> : c.name}</td>
+                            <td className="p-3 pl-4 font-extrabold" data-label="Branches">{rateCodes(c).join(', ')}</td><td className="p-3 font-bold" data-label="Charge">{c.auto_add ? <>{`${c.name} `}<span className="pill-tag pill-dark">Auto</span></> : c.name}</td>
                             <td className="p-3" data-label="Applies to">{`${cargoName(c.cargo_type_code || '*')} · ${destName(c.dest_country_code || '*')}`}</td>
                             <td className="p-3" data-label="Counted"><span className="pill-tag pill-gray">{BL[c.basis]}</span></td>
                             <td className="p-3 pr-4 text-right money font-extrabold" data-label="Price">{fmt(bcur(c.branch_code), c.price)}</td></tr>)), 'No extra charges yet.')}</>;

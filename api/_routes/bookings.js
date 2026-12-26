@@ -203,7 +203,15 @@ export default async function handler(req, res) {
             const filters = ['archived=is.false'];
             const ors = [];   // PostgREST takes one or=(…) per query: two of them go inside and=(…)
             if (branch) ors.push(`branch_code.eq.${enc(branch)},booked_branch.eq.${enc(branch)}`);   // held here, or booked here
-            if (q.status) filters.push(`current_status_code=eq.${enc(q.status)}`);
+            // All Shipments by category: how many shipments have each status
+            if (q.view === 'counts') {
+                const r = await fetch(`${rest}/rpc/shipment_status_counts`, { method: 'POST', headers: serviceHeaders(), body: JSON.stringify({ p_branch: branch || null }) });
+                if (!r.ok) throw new UserError('Could not count the shipments. Try again.', 500);
+                return res.status(200).json({ counts: Object.fromEntries((await r.json()).filter(x => x.code).map(x => [x.code, Number(x.count)])) });
+            }
+            // one status, or several with commas (a category)
+            const wanted = String(q.status || '').split(',').map(x => x.trim()).filter(x => /^\w+$/.test(x));
+            if (wanted.length) filters.push(wanted.length === 1 ? `current_status_code=eq.${enc(wanted[0])}` : `current_status_code=in.(${wanted.map(enc).join(',')})`);
             if (q.q) {
                 const term = String(q.q).replace(/[(),*%]/g, ' ').trim(); // keep PostgREST or-syntax intact
                 if (term) {

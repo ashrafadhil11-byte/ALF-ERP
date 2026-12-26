@@ -82,17 +82,17 @@ export function priceFor(card, { kg = 0, pieces = 1, boxes = 1, dims = [], actua
 /**
  * Freight for a whole shipment: boxes are grouped by commodity (General, Electronics …) and each group
  * is priced with its own card. boxes: [{ weight, l, w, h, commodity }]
- * → { amount, currency, lines:[{ commodity, description, amount }], missing:[commodities with no card], unmatched }
+ * → { amount, currency, lines:[{ commodity, description, amount }], missing:[commodities with no card], missing_codes, unmatched }
  */
 export function quoteShipment(cards, { dest, cargo, boxes = [], commodityNames = {} }) {
     const groups = {};
     boxes.forEach(b => { const c = String(b.commodity || 'GEN').toUpperCase(); (groups[c] ||= []).push(b); });
-    const lines = [], missing = [];
+    const lines = [], missing = [], missing_codes = [];
     let currency = null, unmatched = 0;
     for (const [com, list] of Object.entries(groups)) {
         const card = pickCard(cards, { dest, cargo, commodity: com });
         const name = commodityNames[com] || (com === 'GEN' ? 'General' : com);
-        if (!card) { missing.push(name); continue; }
+        if (!card) { missing.push(name); missing_codes.push(com); continue; }
         const actual = list.reduce((s, b) => s + (+b.weight || 0), 0);
         const vol = list.reduce((s, b) => s + ((+b.l || 0) * (+b.w || 0) * (+b.h || 0)) / VOL_DIVISOR, 0);
         const kg = Math.round(Math.max(actual, vol) * 100) / 100;
@@ -101,7 +101,7 @@ export function quoteShipment(cards, { dest, cargo, boxes = [], commodityNames =
         unmatched += p.unmatched || 0;
         lines.push({ commodity: com, description: `Freight${Object.keys(groups).length > 1 || com !== 'GEN' ? ' · ' + name : ''} (${p.detail})`, amount: p.amount });
     }
-    return { amount: r3(lines.reduce((s, l) => s + l.amount, 0)), currency, lines, missing, unmatched };
+    return { amount: r3(lines.reduce((s, l) => s + l.amount, 0)), currency, lines, missing, missing_codes, unmatched };
 }
 
 /**

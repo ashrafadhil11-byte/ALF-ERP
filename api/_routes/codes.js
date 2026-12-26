@@ -1,6 +1,7 @@
-// File: api/_routes/codes.js — destination codes + cargo types used in booking references.
-//   GET                                   { destinations, cargo_types }  (any signed-in user)
+// File: api/_routes/codes.js — destination codes + cargo types used in booking references, and the package types.
+//   GET                                   { destinations, cargo_types, package_types }  (any signed-in user)
 //   POST   { type:'destination'|'cargo', ... }   create / update (super_admin, head_office)
+//   POST   { type:'package', id?, name, active }  add / rename / hide a package type (branch managers too)
 //   DELETE ?type=destination&key=IN              remove a destination code (country then uses its alpha-2 code)
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 
@@ -8,21 +9,36 @@ const enc = encodeURIComponent;
 class UserError extends Error {}
 
 export default async function handler(req, res) {
-    const session = await requireSession(req, res, req.method === 'GET' ? undefined : ADMIN_ROLES);
+    const session = await requireSession(req, res, req.method === 'GET' ? undefined : req.method === 'POST' && req.body?.type === 'package' ? [...ADMIN_ROLES, 'branch_manager'] : ADMIN_ROLES);
     if (!session) return;
     const rest = `${process.env.SUPABASE_URL}/rest/v1`;
 
     try {
         if (req.method === 'GET') {
-            const [d, c] = await Promise.all([
+            const [d, c, p] = await Promise.all([
                 fetch(`${rest}/destination_codes?select=*&order=code`, { headers: serviceHeaders() }),
-                fetch(`${rest}/cargo_types?select=*&order=sort,code`, { headers: serviceHeaders() })
+                fetch(`${rest}/cargo_types?select=*&order=sort,code`, { headers: serviceHeaders() }),
+                fetch(`${rest}/package_types?select=id,name,active&order=sort,id`, { headers: serviceHeaders() })
             ]);
-            return res.status(200).json({ destinations: d.ok ? await d.json() : [], cargo_types: c.ok ? await c.json() : [] });
+            return res.status(200).json({ destinations: d.ok ? await d.json() : [], cargo_types: c.ok ? await c.json() : [], package_types: p.ok ? await p.json() : [] });
         }
 
         if (req.method === 'POST') {
             const b = req.body || {};
+            if (b.type === 'package') {
+                const name = String(b.name || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+                if (!name) throw new UserError('Enter the package type.');
+                const row = { name, active: b.active !== false, updated_at: new Date().toISOString(), updated_by_name: session.employee?.full_name || session.user.email };
+                if (b.id && !Number.isInteger(+b.id)) throw new UserError('Not found.');
+                const r = await fetch(`${rest}/package_types${b.id ? `?id=eq.${+b.id}` : ''}`, {
+                    method: b.id ? 'PATCH' : 'POST', headers: { ...serviceHeaders(), Prefer: 'return=representation' },
+                    body: JSON.stringify(b.id ? row : { ...row, sort: 100 })
+                });
+                const out = await r.json().catch(() => ({}));
+                if (!r.ok) throw new UserError(/duplicate|unique/i.test(out.message || '') ? `“${name}” is already in the list (it may be hidden).` : 'Could not save.');
+                if (!out[0]) throw new UserError('Not found.');
+                return res.status(200).json({ success: true, item: { id: out[0].id, name: out[0].name, active: out[0].active } });
+            }
             let table, row, conflict;
             if (b.type === 'destination') {
                 const country_code = String(b.country_code || '').trim().toUpperCase();

@@ -1,6 +1,7 @@
 // The dashboard widgets — same content, sizes and roles as admin/widgets/*.js. Order = the old script order.
 // Texts that mix values and words are built as one string so they render exactly like the old pages.
 import { useEffect, useState, type ReactNode } from 'react';
+import { Icon } from '../../components/Icon';
 import { PageLink } from '../../components/PageLink';
 import { openShipment } from '../../components/ShipmentDrawer';
 import { api } from '../../lib/api';
@@ -10,6 +11,14 @@ import { Card, Empty, ui, type Dash } from './ui';
 export type WidgetDef = {
     id: string; title: string; category: string; description: string; defaultSize: string; allowedSizes: string[]; roles?: string[];
     render: (d: Dash, size: string, ctx: { query: string; setQuery: (q: string) => void }) => ReactNode;
+};
+
+// shipments with a problem status (On Hold, Customs Hold…), each opening All Shipments with only those
+const attention = (d: Dash, max: number) => {
+    const list = d.exceptions || [], more = list.slice(max).reduce((n, x) => n + x.count, 0);
+    const cls = 'inline-flex items-center gap-1.5 rounded-full bg-amber-50 text-amber-800 hover:bg-amber-100 px-3 py-1.5 text-[11px] font-bold transition-colors';
+    return list.length > 0 && <>{list.slice(0, max).map(x => <PageLink key={x.code} page="shipments.html" search={`?status=${x.code}`} className={cls} data-attention={x.code}><Icon name="alert" cls="w-3.5 h-3.5" />{`${x.label} · ${ui.num(x.count)}`}</PageLink>)}
+        {more > 0 && <PageLink page="shipments.html" search="?category=issues" className={cls} data-attention="more">{`${ui.num(more)} more`}</PageLink>}</>;
 };
 
 const Shipments: WidgetDef['render'] = (d, size) => {
@@ -37,6 +46,7 @@ const Shipments: WidgetDef['render'] = (d, size) => {
                     <div className="bg-[#F8F8FA] rounded-2xl px-4 py-2.5 border border-gray-100"><span className="text-[9px] text-gray-400 uppercase block">Active</span><span className="text-base font-extrabold">{ui.num(k.active)}</span></div>
                 </div>
             </div>
+            {!!d.exceptions?.length && <div className="flex flex-wrap gap-1.5">{attention(d, 1)}</div>}
         </Card>
     );
     const todayTrend = dod.cls === 'text-coral-500' ? 'text-coral-400' : 'text-emerald-400';
@@ -61,6 +71,7 @@ const Shipments: WidgetDef['render'] = (d, size) => {
                     <p className="text-[10px] text-gray-400 mt-1.5">{ui.kg(k.month_kg)}</p>
                 </div>
             </div>
+            {!!d.exceptions?.length && <div className="my-1"><p className="text-[10px] font-extrabold text-gray-400 uppercase tracking-wider mb-1.5">Needs attention</p><div className="flex flex-wrap gap-1.5">{attention(d, size === '2x3' ? 5 : 2)}</div></div>}
             {size === '2x3' && d.branches.length > 1 && (
                 <div className="bg-[#F8F8FA] rounded-2xl p-4 border border-gray-100 space-y-2">
                     <p className="text-[10px] font-extrabold text-gray-400 uppercase">Branch split today</p>
@@ -72,7 +83,6 @@ const Shipments: WidgetDef['render'] = (d, size) => {
                     <p className="text-[11px] text-gray-400 font-medium">Daily average (this month)</p>
                     <p className="text-base font-extrabold text-gray-900">{ui.num(k.month_count / days, 1) + ' '}<span className="text-xs font-semibold text-gray-400">/ day</span></p>
                 </div>
-                <span className="text-coral-500 text-[11px] font-bold">{`${ui.num(k.exceptions)} exceptions`}</span>
             </div>
         </Card>
     );

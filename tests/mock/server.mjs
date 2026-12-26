@@ -305,7 +305,7 @@ http.createServer((req, res) => {
   if (u.pathname === '/api/status' && req.method === 'GET') {
     if (u.searchParams.get('boxes')) { const a = u.searchParams.get('boxes').toUpperCase(); const n = a.endsWith('1') ? 1 : 3;
       return send({ booking: { awb: a, consignee: 'Fathima S.', branch_code: 'ALFSLL' }, boxes: Array.from({ length: n }, (_, i) => ({ piece_no: i + 1, weight: [10, 6, 4][i], l: [50, 40, 30][i], w: 40, h: 30, status: 'Received at Branch' })) }); }
-    return send({ statuses: [{ code:'CONSOLIDATED', label:'Consolidated (MAWB)', stage:3, requires:[] }, { code:'DEPARTED_ORIGIN', label:'Departed Origin', stage:4, requires:[] }, { code:'ASSIGNED_TO_AGENT', label:'Assigned Forwarding Agent', stage:3, requires:['agent_docket'] }, { code:'HANDED_TO_AGENT', label:'Handed to Forwarding Agent', stage:4, requires:[] }, { code:'ON_HOLD', label:'On Hold', is_exception:true, requires:['remark'] }], agents: [{ id: 1, name: 'Gulf Express Logistics' }, { id: 2, name: 'SMSA' }] });
+    return send({ statuses: [{ code:'CONSOLIDATED', label:'Consolidated (MAWB)', stage:3, requires:[] }, { code:'DEPARTED_ORIGIN', label:'Departed Origin', stage:4, requires:[] }, { code:'ASSIGNED_TO_AGENT', label:'Assigned Forwarding Agent', stage:3, requires:['agent_docket'] }, { code:'HANDED_TO_AGENT', label:'Handed to Forwarding Agent', stage:4, requires:[] }, { code:'BOOKED', label:'Shipment Booked', stage:1, requires:[] }, { code:'RECEIVED_BRANCH', label:'Received at Branch', stage:2, requires:[] }, { code:'SORTING', label:'Sorting in Progress', stage:3, requires:[] }, { code:'EXPORT_CUSTOMS', label:'Awaiting Export Customs', stage:4, requires:[] }, { code:'IN_TRANSIT', label:'In Transit', stage:5, requires:[] }, { code:'IMPORT_CUSTOMS', label:'Awaiting Import Customs', stage:6, requires:[] }, { code:'OUT_FOR_DELIVERY', label:'Out for Delivery', stage:7, requires:[] }, { code:'DELIVERED', label:'Delivered', stage:8, requires:[] }, { code:'CUSTOMS_HOLD', label:'Customs Hold', is_exception:true, requires:['remark'] }, { code:'ON_HOLD', label:'On Hold', is_exception:true, requires:['remark'] }], agents: [{ id: 1, name: 'Gulf Express Logistics' }, { id: 2, name: 'SMSA' }] });
   }
   if (u.pathname === '/api/consolidation' && req.method === 'GET' && u.searchParams.get('id')) {
     const box = (n, st) => ({ piece_no: n, weight: [10, 6, 4][n - 1], l: [50, 40, 30][n - 1], w: 40, h: 30, status: st });
@@ -439,6 +439,7 @@ http.createServer((req, res) => {
   if (u.pathname === '/api/accounts' && req.method === 'GET' && ['quote','booking_options','pricing','materials','purchases'].includes(u.searchParams.get('view'))) {
     const v = u.searchParams.get('view');
     if (v === 'quote') {
+      if (u.searchParams.get('dest') !== 'IN') return send({ quote: null, missing: ['General'], message: 'No rate set for this destination. Type the freight price.' });
       let boxes = []; try { boxes = JSON.parse(u.searchParams.get('boxes') || '[]'); } catch (e) {}
       const g = {}; boxes.forEach(b => { (g[b.commodity || 'GEN'] ||= []).push(b); });
       const lines = Object.entries(g).map(([c, l]) => { const kg = Math.max(l.reduce((s,b)=>s+(+b.weight||0),0), l.reduce((s,b)=>s+(+b.l||0)*(+b.w||0)*(+b.h||0)/5000,0)); const rate = c === 'ELEC' ? 2.5 : 1.8; return { commodity: c, description: `Freight${c==='ELEC'?' · Electronics':''} (${Math.round(kg*100)/100} kg × ${rate})`, amount: Math.round(Math.max(5, kg*rate)*1000)/1000 }; });
@@ -579,7 +580,13 @@ http.createServer((req, res) => {
   if (u.pathname === '/api/dashboard') return send(dash(role));
   if (u.pathname === '/api/dashboard-layout') return send({ config: null });
   if (u.pathname === '/api/integrations') return send(ints);
-  if (u.pathname === '/api/codes') return send(req.method==='GET' ? { destinations: [['AE','United Arab Emirates','2'],['IN','India','3'],['SA','Saudi Arabia','4'],['PK','Pakistan','5'],['BD','Bangladesh','6'],['LK','Sri Lanka','7'],['PH','Philippines','8'],['EG','Egypt','9']].map(([country_code,country_name,code])=>({country_code,country_name,code,active:true})), cargo_types: [['1','Air'],['2','Sea'],['3','Road']].map(([code,name],i)=>({code,name,active:true,sort:(i+1)*10})) } : { success: true });
+  const PT = globalThis.__types ||= ['Parcel', 'Document', 'Air Freight', 'Sea Freight', 'Freight'].map((name, i) => ({ id: i + 1, name, active: name !== 'Freight' }));
+  if (u.pathname === '/api/codes' && req.method === 'POST') { let b = ''; req.on('data', c => b += c); req.on('end', () => { const j = JSON.parse(b);
+    if (j.type !== 'package') return send({ success: true });
+    if (PT.some(t => t.id !== j.id && t.name.toLowerCase() === j.name.trim().toLowerCase())) { res.statusCode = 400; return send({ error: `“${j.name}” is already in the list (it may be hidden).` }); }
+    const item = { id: j.id || PT.length + 1, name: j.name.trim(), active: j.active !== false }, i = PT.findIndex(t => t.id === item.id);
+    if (i < 0) PT.push(item); else PT[i] = item; send({ success: true, item }); }); return; }
+  if (u.pathname === '/api/codes') return send(req.method==='GET' ? { package_types: PT, destinations: [['AE','United Arab Emirates','2'],['IN','India','3'],['SA','Saudi Arabia','4'],['PK','Pakistan','5'],['BD','Bangladesh','6'],['LK','Sri Lanka','7'],['PH','Philippines','8'],['EG','Egypt','9']].map(([country_code,country_name,code])=>({country_code,country_name,code,active:true})), cargo_types: [['1','Air'],['2','Sea'],['3','Road']].map(([code,name],i)=>({code,name,active:true,sort:(i+1)*10})) } : { success: true });
   if (u.pathname === '/api/create-user') return send({ success: true, user: { id: 'n1' } });
   if (u.pathname === '/api/users') return send(req.method==='GET' ? { users: [
      {id:'1',full_name:'Muhammed Adhil',username:'ashrafadhil',role:'super_admin',branch:null,contact_number:'+968 9309',recovery_email:'owner@example.com',active:true,is_driver:false,last_sign_in_at:new Date().toISOString(),email_confirmed:true,is_me:true},
@@ -590,7 +597,7 @@ http.createServer((req, res) => {
   if (u.pathname === '/api/status' && req.method === 'GET') return send({ statuses: [
     {code:'BOOKED',label:'Shipment Booked',stage:1,is_exception:false,requires:[]},{code:'RECEIVED_BRANCH',label:'Received at Branch',stage:2,is_exception:false,requires:[]},
     {code:'SORTING',label:'Sorting in Progress',stage:3,is_exception:false,requires:[]},{code:'HANDED_TO_AGENT',label:'Handed to Forwarding Agent',stage:4,is_exception:false,requires:['agent_docket']},
-    {code:'DELIVERED',label:'Delivered',stage:8,is_exception:false,requires:[]},{code:'ON_HOLD',label:'On Hold',stage:null,is_exception:true,requires:['remark']}] });
+    {code:'DELIVERED',label:'Delivered',stage:8,is_exception:false,requires:[]},{code:'EXPORT_CUSTOMS',label:'Awaiting Export Customs',stage:4,is_exception:false,requires:[]},{code:'IN_TRANSIT',label:'In Transit',stage:5,is_exception:false,requires:[]},{code:'IMPORT_CUSTOMS',label:'Awaiting Import Customs',stage:6,is_exception:false,requires:[]},{code:'CUSTOMS_HOLD',label:'Customs Hold',stage:null,is_exception:true,requires:['remark']},{code:'ON_HOLD',label:'On Hold',stage:null,is_exception:true,requires:['remark']}] });
   if (u.pathname === '/api/status') return send({ success: true, updated: 2, status: 'Sorting in Progress' });
   // a MAWB number is not a shipment (Update status then looks it up as a load)
   if (u.pathname === '/api/bookings' && /^176-/.test(u.searchParams.get('awb') || '')) { res.writeHead(404, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: `Shipment ${u.searchParams.get('awb')} not found.` })); }
@@ -630,6 +637,8 @@ http.createServer((req, res) => {
     send({ results: j.order_nos.map((o,i)=> o.startsWith('BAD') ? {order_no:o,result:'error',error:'Order not found (HTTP 404).'} : {order_no:o,awb:o,result: i%2?'refreshed':'imported',consignee:'Fathima S.',dest_country:'India',weight:12.5,pieces:3}) }); }); return; }
   if (u.pathname === '/api/bookings') {
     const all = dash('super_admin').latest.map((x,i)=>({...x, shipper:'Abdul Rahman', weight: 10+i, pieces: 1+i%3, current_stage: x.current_status_code==='DELIVERED'?8:1, intake_mode: i==1?'pickup':'drop_off'})).map((x,i)=> i==3||i==6 ? {...x, current_stage:7, current_status: i==3?'Out for Delivery':'Assigned Delivery Agent', current_status_code: i==3?'OUT_FOR_DELIVERY':'ASSIGNED_DELIVERY_AGENT'} : x);
+    if (u.searchParams.get('view') === 'counts') return send({ counts: { BOOKED: 45, RECEIVED_BRANCH: 17, SORTING: 46, EXPORT_CUSTOMS: 64, DEPARTED_ORIGIN: 144, IN_TRANSIT: 4, IMPORT_CUSTOMS: 35, OUT_FOR_DELIVERY: 2, DELIVERED: 46, ON_HOLD: 3, CUSTOMS_HOLD: 5, CANCELLED: 2 } });
+    if (u.searchParams.get('status')) { const c = u.searchParams.get('status').split(','); return send({ bookings: all.map((b, i) => ({ ...b, current_status_code: c[i % c.length], current_status: c[i % c.length].replace(/_/g, ' ') })) }); }
     const view = u.searchParams.get('view'), done = b => b.current_stage >= 8 || b.current_status_code === 'CANCELLED';
     if (view === 'lastmile') { const lm = all.filter(b => b.current_stage === 7); return send({ bookings: lm, total: lm.length }); }
     if (view === 'active') { const act = all.filter(b => !done(b) && b.current_stage !== 7); const iss = act.filter(b => /HOLD|FAIL|RETURN/.test(b.current_status_code || '')); return send({ bookings: act, total: act.length + 188, issues: iss, issues_total: iss.length }); }

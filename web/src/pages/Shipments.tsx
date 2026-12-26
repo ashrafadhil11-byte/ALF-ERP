@@ -28,6 +28,8 @@ import { session } from '../lib/session';
 import { beep, toast } from '../lib/toast';
 import { whatsapp as openWhatsapp } from '../lib/whatsapp';
 import { usePhone } from '../lib/usePhone';
+import { CATEGORIES, statusesIn } from '../lib/shipmentCategories';
+import { DEFAULT_TYPES, typeNames, type PackageType } from '../components/PackageTypes';
 import { PhoneHero } from '../components/PhoneHero';
 import { welcomeMessage, customerPhone } from '../lib/welcomeMessage';
 import { statusMessage, type CustomerView } from '../lib/statusMessage';
@@ -36,7 +38,6 @@ const STAGES = ['', 'Booking', 'Pickup', 'Origin', 'Export', 'Transit', 'Destina
 const FIELDS = ['package_type', 'weight', 'pieces', 'shipper', 'shipper_phone', 'origin_city', 'origin_country', 'consignee', 'consignee_phone', 'consignee_address', 'dest_city', 'dest_country', 'declared_value', 'amount'] as const;
 const PLAIN = ['package_type', 'weight', 'pieces', 'shipper', 'consignee', 'consignee_address', 'declared_value', 'amount'] as const;
 type Plain = typeof PLAIN[number];
-const PACKAGE_TYPES = ['Parcel', 'Document', 'Air Freight', 'Sea Freight', 'Freight'];
 const CSV_COLS = [['BookingID', 'awb'], ['PackageType', 'package_type'], ['Weight', 'weight'], ['PCS', 'pieces'], ['Shipper', 'shipper'], ['ShipperPhone', 'shipper_phone'],
     ['Consignee', 'consignee'], ['OriginCity', 'origin_city'], ['OriginCountry', 'origin_country'], ['DestCity', 'dest_city'], ['DestCountry', 'dest_country']] as const;
 
@@ -76,25 +77,31 @@ export function Shipments() {
     const [view, setView] = useState<'active' | 'issues' | 'lastmile' | 'delivered'>('active');
     const listCache = useRef<any[]>([]);
     const [search, setSearch] = useState(''), [statusF, setStatusF] = useState(''), [branchF, setBranchF] = useState('');
-    const filters = useRef({ search, statusF, branchF }); filters.current = { search, statusF, branchF };
+    const [cat, setCat] = useState('');   // a whole category of statuses, opened from the dashboard (lib/shipmentCategories.ts)
+    const filters = useRef({ search, statusF, branchF, cat }); filters.current = { search, statusF, branchF, cat };
     const scanInput = useRef<HTMLInputElement>(null);
     const phone = usePhone();
 
+    const loadNo = useRef(0);
     useLive(() => loadList());   // reload when data changes (here, by Farah, another tab) — lib/live.ts
     async function loadList() {
-        const { search, statusF, branchF } = filters.current;
+        const { search, statusF, branchF, cat } = filters.current;
+        const statusQ = statusF || (cat ? statusesIn(Object.values(statusInfo.current) as any[], cat).map(s => s.code).join(',') : '');
         const params = (extra: Record<string, string>) => {
             const p = new URLSearchParams({ limit: '100', ...extra });
             if (isAdmin && branchF) p.set('branch', branchF);
             return p;
         };
+        const mine = ++loadNo.current;   // a slower, older answer must not replace this one
         try {
-            if (search.trim() || statusF) {
-                const { bookings } = await api('/api/bookings?' + params({ ...(search.trim() ? { q: search.trim() } : {}), ...(statusF ? { status: statusF } : {}) }));
+            if (search.trim() || statusQ) {
+                const { bookings } = await api('/api/bookings?' + params({ ...(search.trim() ? { q: search.trim() } : {}), ...(statusQ ? { status: statusQ } : {}) }));
+                if (mine !== loadNo.current) return;
                 listCache.current = bookings;
                 setLists(l => ({ active: l?.active || [], lastmile: l?.lastmile || [], delivered: l?.delivered || [], issues: l?.issues || [], total: l?.total ?? null, lastmileTotal: l?.lastmileTotal ?? null, issuesTotal: l?.issuesTotal ?? null, found: bookings }));
             } else {
                 const [a, m, d] = await Promise.all([api('/api/bookings?' + params({ view: 'active' })), api('/api/bookings?' + params({ view: 'lastmile' })), api('/api/bookings?' + params({ view: 'delivered' }))]);
+                if (mine !== loadNo.current) return;
                 listCache.current = [...a.bookings, ...m.bookings, ...d.bookings];
                 const next: Lists = { active: a.bookings, lastmile: m.bookings, delivered: d.bookings, issues: a.issues || [], total: a.total ?? null, lastmileTotal: m.total ?? null, issuesTotal: a.issues_total ?? null, found: null };
                 setLists(next);
@@ -103,11 +110,12 @@ export function Shipments() {
         } catch (e) { toast(false, (e as Error).message); }
     }
     const searching = !!lists?.found;
+    const catLabel = CATEGORIES.find(c => c.id === cat)?.label;
     const list = lists ? (lists.found ?? (view === 'delivered' ? lists.delivered : view === 'lastmile' ? (lists.lastmile || []) : view === 'issues' ? lists.issues : lists.active)) : null;
     const showDelivered = !searching && view === 'delivered';
     const searchT = useRef<ReturnType<typeof setTimeout>>();
     const firstFilters = useRef(true);
-    useEffect(() => { if (firstFilters.current) return; loadList(); /* eslint-disable-next-line */ }, [statusF, branchF]);
+    useEffect(() => { if (firstFilters.current) return; loadList(); /* eslint-disable-next-line */ }, [statusF, branchF, cat]);
 
     // ---------- shipment form ----------
     type FormState = { mode: 'new' | 'review' | 'edit'; source: string; raw: any; external_ref: any; original: any };
@@ -118,7 +126,8 @@ export function Shipments() {
     const [fBranch, setFBranch] = useState('');
     const [fIntake, setFIntake] = useState('drop_off');
     const [plain, setPlain] = useState<Record<Plain, string>>(() => Object.fromEntries(PLAIN.map(k => [k, k === 'package_type' ? 'Parcel' : ''])) as Record<Plain, string>);
-    const [extraTypes, setExtraTypes] = useState<string[]>([]);
+    const [types, setTypes] = useState<PackageType[]>(DEFAULT_TYPES);
+    useEffect(() => { if (fOpen) api('/api/codes').then(c => { if (c.package_types?.length) setTypes(c.package_types); }).catch(() => { /* the usual types */ }); }, [fOpen]);
     const [dup, setDup] = useState<{ text: string } | null>(null);
     const [formSource, setFormSource] = useState('');
     const [fetching, setFetching] = useState(false);
@@ -139,7 +148,6 @@ export function Shipments() {
             else next[k as Plain] = String(v);
         });
         setPlain(next);
-        if (row.package_type && !PACKAGE_TYPES.includes(row.package_type)) setExtraTypes(t => t.includes(row.package_type) ? t : [...t, row.package_type]);
         setFIntake(row.intake_mode || intake);
         if (row.branch_code) setFBranch(row.branch_code);
     }
@@ -436,9 +444,12 @@ export function Shipments() {
                     setWorkBranchV(v); workBranchRef.current = v;
                 }
             } catch { /* branch list unavailable; the server uses the user's own branch */ }
+            const q = new URLSearchParams(location.search);
+            // opened from the dashboard with a status (?status=ON_HOLD) or a category (?category=issues)
+            const st = statusInfo.current[q.get('status') || ''], ct = st ? '' : CATEGORIES.find(c => c.id === q.get('category'))?.id || '';
+            if (st || ct) { setStatusF(st?.code || ''); setCat(ct); filters.current = { ...filters.current, statusF: st?.code || '', cat: ct }; }
             await loadList();
             firstFilters.current = false;
-            const q = new URLSearchParams(location.search);
             const open = q.get('awb');
             if (open) openDrawer(open);
             if (q.has('new')) openForm('new');
@@ -512,7 +523,7 @@ export function Shipments() {
                     <legend className="text-[10px] font-extrabold text-gray-400 uppercase mb-2">Package</legend>
                     <div><label className="ui-label" htmlFor="f_package_type">Package type</label>
                         <select id="f_package_type" className="field" value={plain.package_type} onChange={setP('package_type')}>
-                            {[...PACKAGE_TYPES, ...extraTypes].map(t => <option key={t}>{t}</option>)}
+                            {typeNames(types, plain.package_type).map(t => <option key={t}>{t}</option>)}
                         </select></div>
                     <div><label className="ui-label" htmlFor="f_weight">Weight (kg)</label><input id="f_weight" ref={weightInput} className="field" type="number" step="0.01" min="0" placeholder="0.00" value={plain.weight} onChange={setP('weight')} /></div>
                     <div><label className="ui-label" htmlFor="f_pieces">Pieces / boxes</label><input id="f_pieces" className="field" type="number" min="1" step="1" placeholder="1" value={plain.pieces} onChange={setP('pieces')} /></div>
@@ -655,7 +666,7 @@ export function Shipments() {
                         <div className="grid grid-cols-1 sm:grid-cols-3 lg:flex gap-2">
                             <input id="search" type="search" placeholder="Search AWB, name, country…" className="field pill lg:!w-60 !py-2.5" value={search}
                                 onChange={e => { setSearch(e.target.value); clearTimeout(searchT.current); searchT.current = setTimeout(loadList, 350); }} />
-                            <select id="statusFilter" className="field pill lg:!w-48 !py-2.5" aria-label="Filter by status" value={statusF} onChange={e => setStatusF(e.target.value)}>
+                            <select id="statusFilter" className="field pill lg:!w-48 !py-2.5" aria-label="Filter by status" value={statusF} onChange={e => { setStatusF(e.target.value); setCat(''); }}>
                                 <option value="">All statuses</option>
                                 {statusGroups.map(([g, items]) => <optgroup key={g} label={g}>{items.map(s => <option key={s.code} value={s.code}>{s.label}</option>)}</optgroup>)}
                             </select>
@@ -700,7 +711,7 @@ export function Shipments() {
     const pickView = (v: typeof view) => {
         setView(v);
         // a tab shows its own list: leave the search / status filter
-        if (searching) { clearTimeout(searchT.current); setSearch(''); setStatusF(''); filters.current = { ...filters.current, search: '', statusF: '' }; loadList(); }
+        if (searching) { clearTimeout(searchT.current); setSearch(''); setStatusF(''); setCat(''); filters.current = { ...filters.current, search: '', statusF: '', cat: '' }; loadList(); }
     };
     const emptyText = searching ? (search.trim() ? `Nothing matches “${search.trim()}”.` : 'No shipments with this status.')
         : view === 'delivered' ? `Nothing delivered in the last 30 days.` : view === 'lastmile' ? 'Nothing out for delivery.' : view === 'issues' ? 'No shipments with an issue.' : 'No active shipments.';
@@ -713,7 +724,7 @@ export function Shipments() {
         loadList().then(() => { const hit = listCache.current.find(b => b.awb.toUpperCase() === clean(v)); if (hit) openDrawer(hit.awb); });
     };
     const findPhone = <>
-        <PhoneHero kicker={!lists ? 'Loading…' : searching ? `${plus(list || [])} found · all shipments` : view === 'delivered' ? 'Delivered in the last 30 days' : view === 'lastmile' ? 'Out for delivery' : `Active shipments${filters.current.branchF ? ' · filtered' : ''}`} title="Find a shipment"
+        <PhoneHero kicker={!lists ? 'Loading…' : searching ? `${plus(list || [])} found · ${catLabel || 'all shipments'}` : view === 'delivered' ? 'Delivered in the last 30 days' : view === 'lastmile' ? 'Out for delivery' : `Active shipments${filters.current.branchF ? ' · filtered' : ''}`} title="Find a shipment"
             stats={[{ id: 'active', n: lists ? lists.total ?? lists.active.length : undefined, label: 'Active' },
                 { id: 'issues', n: lists ? lists.issuesTotal ?? lists.active.filter(b => kind(b) === 'issues').length : undefined, label: 'Issues', tone: 'text-[#F59E8C]' },
                 { id: 'lastmile', n: lists ? lists.lastmileTotal ?? lists.lastmile?.length : undefined, label: 'Out for delivery', tone: 'text-amber-200' },
@@ -798,7 +809,7 @@ export function Shipments() {
                                 <button type="button" data-view="lastmile" aria-pressed={!searching && view === 'lastmile'} onClick={() => pickView('lastmile')}>{`Out for Delivery · ${lists?.lastmileTotal ?? plus(lists?.lastmile)}`}</button>
                                 <button type="button" data-view="delivered" aria-pressed={showDelivered} onClick={() => pickView('delivered')}>{`Delivered · ${plus(lists?.delivered)}`}</button>
                             </div>
-                            {searching && <span id="listCount" className="pill-tag pill-gray">{`${plus(list || [])} found · all shipments`}</span>}
+                            {searching && <span id="listCount" className="pill-tag pill-gray">{`${plus(list || [])} found · ${catLabel || 'all shipments'}`}</span>}
                         </div>
                         {filterFields}
                     </div>
@@ -838,6 +849,7 @@ export function Shipments() {
                             </tbody>
                         </table>
                     </div>
+                    {searching && list?.length === 100 && <p className="text-[11px] text-gray-400 text-center mt-3">Showing the latest 100. Search to find older ones.</p>}
                 </section>
                 </>}
             </div>

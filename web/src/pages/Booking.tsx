@@ -24,6 +24,7 @@ import { whatsapp } from '../lib/whatsapp';
 import { welcomeMessage } from '../lib/welcomeMessage';
 import { BankPick, payAccounts } from '../components/fields/BankPick';
 import { usePhone } from '../lib/usePhone';
+import { canEditTypes, DEFAULT_TYPES, PackageTypesModal, typeNames, type PackageType } from '../components/PackageTypes';
 
 const findCountry = (t?: string) => { const s = String(t || '').trim().toLowerCase(); return countries().find(c => c.n.toLowerCase() === s || c.c.toLowerCase() === s) || null; };
 const num = (v: unknown) => { const n = parseFloat(v as string); return Number.isFinite(n) && n >= 0 ? n : 0; };
@@ -32,7 +33,9 @@ const r3 = (n: unknown) => Math.round((+(n as number) || 0) * 1000) / 1000;
 const KIND_TAG: Record<string, [string, string]> = { freight: ['Freight', 'pill-dark'], package: ['Package', 'pill-coral'], charge: ['Charge', 'pill-amber'], material: ['Material', 'pill-green'] };
 
 type Box = { k: number; commodity: string; weight: string; l: string; w: string; h: string };
-type Line = { kind: string; description: string; qty: number; rate: number; product_id?: number; auto?: boolean; basis?: string | null; chargeName?: string; manual?: boolean };
+type Line = { kind: string; description: string; qty: number; rate: number; product_id?: number; auto?: boolean; basis?: string | null; chargeName?: string; manual?: boolean;
+    /** freight: the contents it is for ('*' = the whole shipment) · no rate set, the price is typed · still empty · its text was edited */
+    com?: string; open?: boolean; blank?: boolean; named?: boolean; route?: string };
 type Options = { packages: any[]; charges: any[]; materials: any[]; commodities: { code: string; name: string }[] };
 
 // Phones: the form in five steps, one screen at a time (computers keep the one long form)
@@ -43,6 +46,8 @@ export function Booking() {
     const [branches, setBranches] = useState<any[]>([]);
     const [destinations, setDestinations] = useState<any[]>([]);
     const [cargoTypes, setCargoTypes] = useState<any[]>([]);
+    const [types, setTypes] = useState<PackageType[]>(DEFAULT_TYPES);
+    const [typesOpen, setTypesOpen] = useState<'' | 'add' | 'edit'>('');
     const [myBranch, setMyBranch] = useState<string | null>(null);
     const [branchCode, setBranchCode] = useState('');
     const [cargoCode, setCargoCode] = useState('');
@@ -92,6 +97,7 @@ export function Booking() {
     const optionsKey = useRef(''), quoteKey = useRef(''), quoteTimer = useRef<ReturnType<typeof setTimeout>>();
     const [freightOff, setFreightOff] = useState(false);
     const freightOffRef = useRef(false); freightOffRef.current = freightOff;
+    const [noRate, setNoRate] = useState(false);   // the last quote found no rate for this destination
     const [quoteHint, setQuoteHint] = useState('Freight fills in from the branch rate card (per contents type) once destination, cargo and weights are set. Every price can be changed.');
     const shipment = () => ({ boxes: bx.length, kg: chargeKg });
     const basisQty = (basis?: string | null) => basis === 'per_box' ? shipment().boxes : basis === 'per_kg' ? shipment().kg : 1;
@@ -124,7 +130,20 @@ export function Booking() {
                 charges.current.push({ kind: 'charge', description: n, chargeName: n, qty: basisQty(m.basis) || 1, rate: +m.price, basis: m.basis === 'per_shipment' ? null : m.basis });
         });
         charges.current.forEach(l => { if (l.basis) l.qty = basisQty(l.basis) || 1; });
+        // freight is always there, for every destination: with no rate the price is left empty to be typed.
+        // An all-in package already has the freight in its price.
+        const allIn = charges.current.some(l => l.kind === 'package');
+        if (allIn) charges.current = charges.current.filter(l => !(l.blank && l.com === '*'));
+        else if (!freightOff && !charges.current.some(l => l.kind === 'freight')) charges.current.unshift({ kind: 'freight', description: '', qty: 1, rate: 0, auto: true, com: '*', open: true, blank: true });
+        charges.current.forEach(l => {
+            if (!l.open || l.named) return;
+            const name = l.com === '*' ? '' : commodityName(l.com!);
+            l.description = ['Freight', name, [l.com === '*' && chargeKg ? `${chargeKg} kg` : '', dest() ? `to ${dest()!.n}` : ''].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
+        });
     };
+    const commodityName = (code: string) => options.commodities.find(x => x.code === code)?.name || (code === 'GEN' ? 'General' : code);
+    // what is really charged: an empty freight price is not saved on the invoice
+    const billable = () => charges.current.filter(l => !l.blank);
     syncCharges();   // idempotent: the lines always follow the current branch, destination, cargo and boxes
     const availCharges = chargeNames().map(n => matchCharge(n)).filter(Boolean);
 
@@ -151,16 +170,22 @@ export function Booking() {
             try {
                 const r = await api(`/api/accounts?view=quote&branch=${encodeURIComponent(b.branch_code)}&dest=${c.c}&cargo=${encodeURIComponent(t.code)}&boxes=${encodeURIComponent(JSON.stringify(payload))}`);
                 if (freightOffRef.current) return;
-                const kept = charges.current.filter(l => !(l.kind === 'freight' && l.auto));
+                // a freight price typed for another destination or cargo does not fit this one
+                const kept = charges.current.filter(l => !(l.kind === 'freight' && (l.auto || (l.open && l.route !== `${c.c}|${t.code}`))));
+                setNoRate(!r.quote);
                 if (r.quote) {
-                    charges.current = [...r.quote.lines.map((l: any) => ({ kind: 'freight', description: l.description, qty: 1, rate: l.amount, auto: true })).filter(() => !kept.some(k => k.kind === 'freight' && !k.auto)), ...kept];
-                    setQuoteHint(`Freight from the rate card${r.missing?.length ? ` — no card for ${r.missing.join(', ')}: add it by hand` : ''}${r.quote.unmatched ? ` — ${r.quote.unmatched} box(es) need L × W × H for this rate` : ''}. You can change any price.`);
+                    // contents without a rate get their own empty line; a price typed by hand stays
+                    const lines: Line[] = [...r.quote.lines.map((l: any) => ({ kind: 'freight', description: l.description, qty: 1, rate: l.amount, auto: true, com: l.commodity })),
+                        ...(r.quote.missing_codes || []).map((com: string) => ({ kind: 'freight', description: '', qty: 1, rate: 0, auto: true, com, open: true, blank: true }))];
+                    const typed = kept.filter(k => k.kind === 'freight').map(k => k.com || '*');
+                    charges.current = [...(typed.includes('*') ? [] : lines.filter(l => !typed.includes(l.com!))), ...kept];
+                    setQuoteHint(`Freight from the rate card${r.missing?.length ? ` — no rate for ${r.missing.join(', ')}: type its price` : ''}${r.quote.unmatched ? ` — ${r.quote.unmatched} box(es) need L × W × H for this rate` : ''}. You can change any price.`);
                 } else {
                     charges.current = kept;
-                    setQuoteHint(r.message || 'No rate card for this route — add the freight with “+ Other”.');
+                    setQuoteHint(r.message || 'No rate set for this destination. Type the freight price.');
                 }
                 rerender();
-            } catch { setQuoteHint('Could not load the rate card — add the freight with “+ Other”.'); }
+            } catch { setQuoteHint('Could not load the rate card. Type the freight price.'); }
         }, 350);
     }
 
@@ -192,12 +217,14 @@ export function Booking() {
         const l = charges.current[i];
         (l as any)[f] = f === 'description' ? val : (+val || 0);
         if (l.auto && f === 'rate') l.auto = false;   // a typed freight price is kept
+        if (l.open && f === 'rate') { l.blank = val === ''; l.auto = l.blank; l.route = `${dest()?.c}|${cargoCode}`; }   // emptied again: a rate may fill it
+        if (l.open && f === 'description') l.named = true;
         if (l.chargeName && f === 'rate') l.manual = true;
         rerender();
     };
     const delLine = (i: number) => {
         const l = charges.current[i];
-        if (l.kind === 'freight' && l.auto) setFreightOff(true);
+        if (l.kind === 'freight') setFreightOff(true);
         if (l.chargeName) removed.current.add(l.chargeName);
         charges.current.splice(i, 1); rerender();
     };
@@ -303,7 +330,7 @@ export function Booking() {
         }
         if (need) { toast(false, need[2]); showField(need[1]); return; }
         const address = [v.house, v.street, v.landmark, v.po, city, stateBox.current?.text || '', v.pin].map(x => x.trim()).filter(Boolean).join(', ');
-        const amount = charges.current.length ? total().toFixed(3) : '';
+        const amount = billable().length ? total().toFixed(3) : '';
         const fields = {
             shipper: v.senderName, shipper_phone: senderPh.current!.value, shipper_id_no: v.senderId, shipper_email: v.senderEmail.trim() || undefined,
             shipper_whatsapp: senderWa.current!.value || senderPh.current!.value, receiver_id_no: v.rcvId.trim(),
@@ -319,6 +346,10 @@ export function Booking() {
         const payText = v.payStatus === 'full' ? `paid in full (${v.payment.replace('_', ' ')})` : v.payStatus === 'partial' ? `part paid ${num(v.paidAmount).toFixed(3)} (${v.payment.replace('_', ' ')})`
             : v.payStatus === 'credit' ? 'credit account' : v.payStatus === 'pay_on_delivery' ? 'pay on delivery' : 'not paid yet';
         if (v.payStatus === 'partial' && !(num(v.paidAmount) > 0 && num(v.paidAmount) < num(amount))) { toast(false, 'Enter the part paid (less than the total).'); return; }
+        const empty = charges.current.findIndex(l => l.blank);
+        if (empty >= 0 && !await confirm({ title: 'Book without the freight price?', confirmText: 'Book without it', message: `“${charges.current[empty].description}” has no price. Choose Cancel to go back and type it.` })) {
+            showField(`rate${empty}`, true); return;
+        }
         const ok = await confirm({ title: 'Book this shipment?', confirmText: 'Book now', message: <>Check the details. Choose <b>Cancel</b> to go back and edit.<span className="block bg-[#F8F8FA] rounded-2xl p-4 mt-2 text-xs text-gray-700 leading-6 text-left">
             Reference <b className="font-mono">{`${destCode(c)}${b.booking_code}${t.code}••••••`}</b><br />
             {`${fields.shipper} → `}<b>{fields.consignee}</b>{`, ${fields.dest_city}, ${c!.n}`}<br />
@@ -330,7 +361,7 @@ export function Booking() {
             const out = await api('/api/bookings', { method: 'POST', body: { action: 'create', auto_ref: true, branch: b.branch_code, fields,
                 pay_account: v.payment === 'cash' ? undefined : payBank || undefined, card_fee_pct: v.payment === 'card' && payFee !== '' ? payFee : undefined, pay_status: v.payStatus === 'full' ? 'full' : v.payStatus === 'partial' ? 'partial' : 'unpaid', paid_amount: v.payStatus === 'partial' ? v.paidAmount : undefined,
                 receiver_parts: { house: v.house.trim(), street: v.street.trim(), landmark: v.landmark.trim(), pin: v.pin.trim(), po: v.po.trim(), state: (stateBox.current?.text || '').trim(), city, district: city, id_no: v.rcvId.trim() },
-                charge_lines: charges.current.map(({ kind, description, qty, rate, product_id }) => ({ kind, description, qty, rate, product_id })) } });
+                charge_lines: billable().map(({ kind, description, qty, rate, product_id }) => ({ kind, description, qty, rate, product_id })) } });
             if (!out.awb) throw new Error('The booking was saved but no reference came back. Check Shipments before booking again.');
             if (pickupId.current) {
                 api('/api/pickups', { method: 'POST', body: { action: 'booked', id: pickupId.current, awb: out.awb } }).catch(() => toast(false, 'Booked, but the pickup could not be marked — mark it on the Pickups page.'));
@@ -339,7 +370,7 @@ export function Booking() {
             const bookedAt = new Date().toISOString();
             // what the Booking cum Invoice prints: the charge lines as entered, numbered by the invoice the API made
             const invoice = { invoice_no: out.invoice?.invoice_no, issued_at: out.invoice?.issued_at || bookedAt, currency: out.invoice?.currency || cur(),
-                lines: charges.current.map(l => ({ description: l.description, qty: l.qty, rate: l.rate, amount: r3(l.qty * l.rate) })), total: out.invoice?.total ?? (amount || 0) };
+                lines: billable().map(l => ({ description: l.description, qty: l.qty, rate: l.rate, amount: r3(l.qty * l.rate) })), total: out.invoice?.total ?? (amount || 0) };
             setDone({ ...fields, awb: out.awb, booked_at: bookedAt, cargo_name: t.name, declared_value: fields.declared_value || null, amount: fields.amount || null, receiver_pin: v.pin.trim(),
                 consignee_street: [v.house, v.street, v.landmark, v.po].map(x => x.trim()).filter(Boolean).join(', '), invoice });
             markClean(form.current);   // saved — leaving the page no longer asks
@@ -366,6 +397,11 @@ export function Booking() {
                 const [b, c, p] = await Promise.all([api('/api/branches'), api('/api/codes'), api('/api/profile').catch(() => ({}))]);
                 const brs = (b.branches || []).filter((x: any) => (x.status || '') !== 'Dismissed');
                 setBranches(brs); setDestinations(c.destinations || []);
+                if (c.package_types?.length) {
+                    setTypes(c.package_types);
+                    const names = typeNames(c.package_types);
+                    setV(x => names.includes(x.packageType) || !names[0] ? x : { ...x, packageType: names[0] });
+                }
                 const cts = (c.cargo_types || []).filter((t: any) => t.active);
                 setCargoTypes(cts); setCargoCode(cts[0]?.code || '');
                 setMyBranch((p as any).profile?.branch || null);
@@ -383,7 +419,12 @@ export function Booking() {
     const commodityOpts = useMemo(() => commodities.map(o => <option key={o.code} value={o.code}>{o.name}</option>), [commodities]);
 
     // stays open until New booking or View: closing it used to bring back the filled form, which could be booked again
-    const popups = (
+    const popups = (<>
+        <PackageTypesModal open={!!typesOpen} adding={typesOpen === 'add'} types={types} onClose={() => setTypesOpen('')} onChange={(list, saved, before) => {
+            setTypes(list);
+            // a new type is chosen at once; a renamed one stays chosen; a hidden one gives way to the first in the list
+            setV(x => !before || x.packageType === before ? { ...x, packageType: saved.active ? saved.name : typeNames(list)[0] || x.packageType } : x);
+        }} />
         <Modal id="doneModal" open={doneOpen} onClose={() => {}} panelClassName="max-w-md text-center">
             <span className="w-16 h-16 mx-auto rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center"><Icon name="checkCircle" cls="w-8 h-8" /></span>
             <p className="text-sm font-bold text-gray-500 mt-4">Booking created</p>
@@ -398,7 +439,7 @@ export function Booking() {
             </PrintButtons></div>
             <button type="button" className="btn btn-coral w-full mt-3" onClick={() => { location.href = location.pathname; }}><Icon name="plus" />New booking</button>
         </Modal>
-    );
+    </>);
 
     const main = 'flex-1 min-w-0 bg-white rounded-[2.5rem] shadow-[0_20px_60px_-15px_rgba(0,0,0,0.05)] p-5 lg:p-8 flex flex-col relative z-10 border border-white';
     return (
@@ -461,7 +502,10 @@ export function Booking() {
                                         <button type="button" data-intake="pickup" aria-pressed={intake === 'pickup'} className="flex-1" onClick={() => setIntake('pickup')}>Pickup</button>
                                     </div></div>
                                 <div><label className="ui-label" htmlFor="packageType">Package type</label>
-                                    <select id="packageType" className="field" value={v.packageType} onChange={set('packageType')}><option>Parcel</option><option>Document</option><option>Air Freight</option><option>Sea Freight</option><option>Freight</option></select></div>
+                                    <select id="packageType" className="field" value={v.packageType} onChange={set('packageType')}>{typeNames(types, v.packageType).map(t => <option key={t}>{t}</option>)}</select>
+                                    {canEditTypes() && types.some(t => t.id) && <div className="flex gap-2 mt-2">
+                                        <button type="button" className="btn btn-light btn-sm" data-types="add" onClick={() => setTypesOpen('add')}><Icon name="plus" />Add</button>
+                                        <button type="button" className="btn btn-light btn-sm" data-types="edit" onClick={() => setTypesOpen('edit')}><Icon name="edit" />Edit list</button></div>}</div>
                             </div>
                         </section>
 
@@ -565,10 +609,11 @@ export function Booking() {
                                         {charges.current.length ? charges.current.map((l, i) => (
                                             <tr key={i} data-ci={i}>
                                                 <td className="p-2 pl-4 w-full"><div className="flex items-center gap-1.5"><span className={`pill-tag ${KIND_TAG[l.kind][1]} flex-shrink-0`}>{KIND_TAG[l.kind][0]}</span>
-                                                    <input className="bg-transparent font-bold flex-1 min-w-[180px] focus:outline-none focus:bg-[#F8F8FA] rounded-lg px-1.5 py-1" data-f="description" value={l.description} title={l.description} aria-label="Description" onChange={e => editLine(i, 'description', e.target.value)} /></div></td>
+                                                    <input className="bg-transparent font-bold flex-1 min-w-[180px] focus:outline-none focus:bg-[#F8F8FA] rounded-lg px-1.5 py-1" data-f="description" value={l.description} title={l.description} aria-label="Description" onChange={e => editLine(i, 'description', e.target.value)} /></div>
+                                                    {l.blank && (noRate || l.com !== '*') && <p className="text-[11px] font-bold text-amber-700 mt-1" data-no-rate>{l.com === '*' ? 'No rate set for this destination' : `No rate set for ${commodityName(l.com!)}`}</p>}</td>
                                                 <td className="p-2"><input className="field num !py-1.5 !px-2 !w-20" type="number" min="0" step="any" data-f="qty" value={l.qty} readOnly={!!l.basis} title={l.basis ? 'Counted from the boxes' : undefined} aria-label="Quantity" onChange={e => editLine(i, 'qty', e.target.value)} /></td>
-                                                <td className="p-2"><input className="field num !py-1.5 !px-2 !w-24" type="number" min="0" step="0.001" data-f="rate" value={l.rate} aria-label="Rate" onChange={e => editLine(i, 'rate', e.target.value)} /></td>
-                                                <td className="p-2 text-right font-extrabold tabular-nums">{r3(l.qty * l.rate).toFixed(3)}</td>
+                                                <td className="p-2"><input className={`field num !py-1.5 !px-2 !w-24${l.blank ? ' !border-amber-400 !bg-amber-50 placeholder:!text-amber-700' : ''}`} type="number" min="0" step="0.001" data-f="rate" id={`rate${i}`} placeholder={l.blank ? 'Price' : undefined} value={l.blank ? '' : l.rate} aria-label="Rate" onChange={e => editLine(i, 'rate', e.target.value)} /></td>
+                                                <td className="p-2 text-right font-extrabold tabular-nums">{l.blank ? '—' : r3(l.qty * l.rate).toFixed(3)}</td>
                                                 <td className="p-2 pr-3"><button type="button" className="icon-btn !w-7 !h-7" data-cdel={i} aria-label="Remove" onClick={() => delLine(i)}><Icon name="x" cls="w-3 h-3" /></button></td></tr>
                                         )) : <tr><td colSpan={5} className="p-5 text-center text-gray-400">No charges yet — they fill in from the rate card, or add them below.</td></tr>}
                                     </tbody>
@@ -589,7 +634,7 @@ export function Booking() {
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                                 <div><label className="ui-label" htmlFor="declared">Declared value</label><input id="declared" className="field num" placeholder="for customs, if asked" type="number" min="0" step="0.001" inputMode="decimal" value={v.declared} onChange={set('declared')} /></div>
-                                <div><label className="ui-label" htmlFor="amount">Total charge <span id="curLabel" className="text-gray-400">{`(${cur()})`}</span></label><input id="amount" className="field num soft" readOnly tabIndex={-1} value={charges.current.length ? total().toFixed(3) : ''} /></div>
+                                <div><label className="ui-label" htmlFor="amount">Total charge <span id="curLabel" className="text-gray-400">{`(${cur()})`}</span></label><input id="amount" className="field num soft" readOnly tabIndex={-1} value={billable().length ? total().toFixed(3) : ''} /></div>
                                 <div><label className="ui-label" htmlFor="payStatus">Payment</label>
                                     <select id="payStatus" className="field" value={v.payStatus} onChange={set('payStatus')}><option value="unpaid">Not paid yet</option><option value="full">Paid in full</option><option value="partial">Part paid</option><option value="credit">Credit account</option><option value="pay_on_delivery">Pay on delivery</option></select></div>
                                 {(v.payStatus === 'full' || v.payStatus === 'partial') && <div><label className="ui-label" htmlFor="payment">Paid by</label>
@@ -598,7 +643,7 @@ export function Booking() {
                                 {v.payStatus === 'partial' && <div><label className="ui-label" htmlFor="paidAmount">{`Part paid (${cur()})`}</label><input id="paidAmount" className="field num" type="number" min="0" step="0.001" inputMode="decimal" value={v.paidAmount} onChange={set('paidAmount')} /></div>}
                                 <div className="sm:col-span-3"><label className="ui-label" htmlFor="notes">Notes</label><input id="notes" className="field" placeholder="Only staff see this (optional)" value={v.notes} onChange={set('notes')} /></div>
                             </div>
-                            <p id="quoteHint" className="text-[11px] text-gray-400">{freightOff ? <>Freight removed. <button type="button" className="font-bold text-[#D55C48]" onClick={useRateCard}>Add freight from the rate card</button></> : quoteHint}</p>
+                            <p id="quoteHint" className="text-[11px] text-gray-400">{freightOff ? <>Freight removed. <button type="button" className="font-bold text-[#D55C48]" onClick={useRateCard}>Add freight</button></> : quoteHint}</p>
                         </section>
                     </div>
 
@@ -617,7 +662,7 @@ export function Booking() {
                                 <div className="flex justify-between gap-3"><span className="text-gray-400">Cargo</span><span id="sumCargo" className="font-bold">{t ? `${t.code} · ${t.name}` : '—'}</span></div>
                                 <div className="flex justify-between gap-3"><span className="text-gray-400">Boxes</span><span id="sumBoxes" className="font-bold">{boxes.length}</span></div>
                                 <div className="flex justify-between gap-3"><span className="text-gray-400">Chargeable</span><span id="sumWeight" className="font-bold">{`${chargeKg} kg`}</span></div>
-                                <div className="flex justify-between gap-3 pt-2 border-t border-white/10"><span className="text-gray-400">Total</span><span id="sumAmount" className="text-lg font-extrabold">{charges.current.length ? totalTxt : '—'}</span></div>
+                                <div className="flex justify-between gap-3 pt-2 border-t border-white/10"><span className="text-gray-400">Total</span><span id="sumAmount" className="text-lg font-extrabold">{billable().length ? totalTxt : '—'}</span></div>
                             </div>
                             <button id="bookBtn" type="submit" className="btn btn-coral w-full !py-4 !text-sm mt-5 max-lg:!hidden" disabled={busy}>{busy ? 'Booking…' : 'Review & book'}</button>
                         </div>
@@ -628,7 +673,7 @@ export function Booking() {
                             <div className="flex items-center gap-2 max-w-lg mx-auto">
                                 <div className="min-w-0 flex-1">
                                     <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Total</p>
-                                    <p className="text-base font-extrabold text-gray-900 truncate leading-normal">{charges.current.length ? totalTxt : '—'}</p>
+                                    <p className="text-base font-extrabold text-gray-900 truncate leading-normal">{billable().length ? totalTxt : '—'}</p>
                                 </div>
                                 {step > 0 && <button type="button" className="btn btn-light !px-4" onClick={() => goStep(step - 1)} aria-label="Back"><Icon name="arrowLeft" /></button>}
                                 {step < last

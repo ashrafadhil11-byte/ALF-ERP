@@ -78,6 +78,28 @@ export default async function handler(req, res) {
         return doc;
     };
     const bf = (b) => (b ? `&branch_code=eq.${enc(b)}` : '');
+    // rate cards, package rates and extra charges: one rate can apply to several branches (075)
+    const forBranch = (b) => `branch_codes=cs.${enc(`{${b}}`)}`;
+    const rateBranches = async (b) => {
+        const codes = full
+            ? [...new Set((Array.isArray(b.branch_codes) && b.branch_codes.length ? b.branch_codes : [b.branch_code]).slice(0, 60).map(writeBranch))]
+            : [writeBranch()];
+        const rows = await Promise.all(codes.map(branchRow));
+        const currencies = [...new Set(rows.map(x => x.currency || 'OMR'))];
+        if (currencies.length > 1) throw new UserError(`These branches use different currencies (${currencies.join(', ')}). Make one rate for each currency.`);
+        return { branch_code: codes[0], branch_codes: codes, currency: currencies[0] };
+    };
+    const ownRate = async (table, id) => {
+        const doc = (await get(`${table}?id=eq.${enc(id)}&select=id,branch_code,branch_codes`))[0];
+        if (!doc) throw new UserError('Not found.', 404);
+        const codes = doc.branch_codes?.length ? doc.branch_codes : [doc.branch_code];
+        if (!full && codes.length > 1 && codes.includes(session.branch)) throw new UserError('This rate is shared with other branches. Ask an admin to change it.', 403);
+        return own({ ...doc, branch_code: codes[0] });
+    };
+    const rateTaken = (message, what) => {
+        const at = /duplicate rate for ([\w, -]+)/i.exec(message || '')?.[1];
+        return `${at ? `${at} already has` : 'There is already'} ${what}. Change that one, or untick the branch here.`;
+    };
     // card / transfer receipts: the company bank chosen (required once banks are set up)
     const bankFor = async (branchCode, method, account) => {
         const m = PAY_MAP[method] || method;
@@ -97,7 +119,7 @@ export default async function handler(req, res) {
                 const branch = String((full ? q.branch : session.branch) || '').toUpperCase();
                 if (!branch) throw new UserError('Choose the branch.');
                 const [cards, coms] = await Promise.all([
-                    get(`rate_cards?branch_code=eq.${enc(branch)}&active=is.true&select=*`),
+                    get(`rate_cards?${forBranch(branch)}&active=is.true&select=*`),
                     get('commodities?select=code,name')
                 ]);
                 let boxes = null;
@@ -105,10 +127,10 @@ export default async function handler(req, res) {
                 if (Array.isArray(boxes) && boxes.length) {
                     const out = quoteShipment(cards, { dest: q.dest, cargo: q.cargo, boxes: boxes.slice(0, 200), commodityNames: Object.fromEntries(coms.map(c => [c.code, c.name])) });
                     return res.status(200).json({ quote: out.lines.length ? out : null, missing: out.missing,
-                        message: out.lines.length ? null : 'No rate card for this route — enter the charge by hand.' });
+                        message: out.lines.length ? null : 'No rate set for this destination. Type the freight price.' });
                 }
                 const card = pickCard(cards, { dest: q.dest, cargo: q.cargo });
-                if (!card) return res.status(200).json({ quote: null, message: 'No rate card for this route — enter the charge by hand.' });
+                if (!card) return res.status(200).json({ quote: null, message: 'No rate set for this destination. Type the freight price.' });
                 return res.status(200).json({ quote: priceFor(card, { kg: num(q.kg), pieces: num(q.pieces) || 1, boxes: num(q.boxes) || 1 }), card_id: card.id });
             }
             if (view === 'booking_options') {
@@ -116,8 +138,8 @@ export default async function handler(req, res) {
                 if (!branch) throw new UserError('Choose the branch.');
                 const dest = String(q.dest || '').toUpperCase();
                 const [packages, charges, materials, commodities] = await Promise.all([
-                    get(`package_rates?branch_code=eq.${enc(branch)}&active=is.true&dest_country_code=in.(%22*%22,%22${enc(dest || '*')}%22)&select=id,name,price,includes,dest_country_code&order=name`),
-                    get(`charge_items?branch_code=eq.${enc(branch)}&active=is.true&dest_country_code=in.(%22*%22,%22${enc(dest || '*')}%22)&select=id,name,basis,price,cargo_type_code,dest_country_code,auto_add&order=name`),
+                    get(`package_rates?${forBranch(branch)}&active=is.true&dest_country_code=in.(%22*%22,%22${enc(dest || '*')}%22)&select=id,name,price,includes,dest_country_code&order=name`),
+                    get(`charge_items?${forBranch(branch)}&active=is.true&dest_country_code=in.(%22*%22,%22${enc(dest || '*')}%22)&select=id,name,basis,price,cargo_type_code,dest_country_code,auto_add&order=name`),
                     branchMaterials(get, branch),
                     get('commodities?active=is.true&select=code,name&order=sort,name')
                 ]);
@@ -260,11 +282,11 @@ export default async function handler(req, res) {
             }
             if (view === 'rates' || view === 'pricing') {
                 const [cards, dests, cargo, packages, charges, commodities] = await Promise.all([
-                    get(`rate_cards?select=*${bf(branch)}&order=branch_code,dest_country_code,cargo_type_code,commodity`),
+                    get(`rate_cards?select=*${branch ? `&${forBranch(branch)}` : ''}&order=branch_code,dest_country_code,cargo_type_code,commodity`),
                     get('destination_codes?select=country_code,country_name&order=country_name'),
                     get('cargo_types?active=is.true&select=code,name&order=code'),
-                    get(`package_rates?select=*${bf(branch)}&order=branch_code,name`),
-                    get(`charge_items?select=*${bf(branch)}&order=branch_code,name`),
+                    get(`package_rates?select=*${branch ? `&${forBranch(branch)}` : ''}&order=branch_code,name`),
+                    get(`charge_items?select=*${branch ? `&${forBranch(branch)}` : ''}&order=branch_code,name`),
                     get('commodities?select=*&order=sort,name')
                 ]);
                 return res.status(200).json({ cards, destinations: dests, cargo_types: cargo, packages, charges, commodities });
@@ -562,8 +584,7 @@ export default async function handler(req, res) {
                 return res.status(200).json({ success: true, ...out });
             }
             case 'rate_save': {
-                const branch = writeBranch(b.branch_code);
-                const br = await branchRow(branch);
+                const { currency, ...branches } = await rateBranches(b);
                 if (!METHODS.includes(b.method)) throw new UserError('Choose a pricing method.');
                 const bands = b.method === 'vol_band'
                     ? (Array.isArray(b.bands) ? b.bands : []).map(x => ({ upto: num(x.upto), price: num(x.price) })).filter(x => x.upto > 0 && x.price >= 0).sort((x, y) => x.upto - y.upto)
@@ -580,47 +601,47 @@ export default async function handler(req, res) {
                 const dest = b.dest_country_code ? String(b.dest_country_code).toUpperCase() : '*';
                 if (dest !== '*' && !/^[A-Z]{2}$/.test(dest)) throw new UserError('Destination must be a 2-letter country code or "any".');
                 const row = {
-                    branch_code: branch, dest_country_code: dest, cargo_type_code: b.cargo_type_code || '*', commodity: b.commodity || '*', method: b.method, sizes, slab,
-                    currency: br.currency || 'OMR', rate: num(b.rate) || 0, min_charge: num(b.min_charge) || 0, bands,
+                    ...branches, dest_country_code: dest, cargo_type_code: b.cargo_type_code || '*', commodity: b.commodity || '*', method: b.method, sizes, slab,
+                    currency, rate: num(b.rate) || 0, min_charge: num(b.min_charge) || 0, bands,
                     extra_per_kg: num(b.extra_per_kg) || 0, note: b.note || null, active: b.active !== false,
                     updated_at: new Date().toISOString(), updated_by_name: userName
                 };
-                if (b.id) own((await get(`rate_cards?id=eq.${enc(b.id)}&select=id,branch_code`))[0]);
+                if (b.id) await ownRate('rate_cards', b.id);
                 const r = await fetch(`${rest}/rate_cards${b.id ? `?id=eq.${enc(b.id)}` : ''}`, {
                     method: b.id ? 'PATCH' : 'POST', headers: { ...serviceHeaders(), Prefer: 'return=representation' }, body: JSON.stringify(row)
                 });
                 const out = await r.json().catch(() => ({}));
-                if (!r.ok) throw new UserError(/duplicate|unique/i.test(out.message || '') ? 'A rate card for this branch, destination, cargo and commodity already exists — edit that one.' : out.message || 'Could not save.');
+                if (!r.ok) throw new UserError(/duplicate|unique/i.test(out.message || '') ? rateTaken(out.message, 'a rate card for this destination, cargo and contents') : out.message || 'Could not save.');
                 return res.status(200).json({ success: true, card: out[0] });
             }
             case 'rate_delete': {
-                own((await get(`rate_cards?id=eq.${enc(b.id)}&select=id,branch_code`))[0]);
+                await ownRate('rate_cards', b.id);
                 await fetch(`${rest}/rate_cards?id=eq.${enc(b.id)}`, { method: 'DELETE', headers: serviceHeaders() });
                 return res.status(200).json({ success: true });
             }
             case 'package_save':
             case 'charge_save': {
                 const isPkg = b.action === 'package_save';
-                const branch = writeBranch(b.branch_code);
+                const { currency: _, ...branches } = await rateBranches(b);
                 const name = str(b.name, 80);
                 if (!name) throw new UserError('Enter the name.');
                 if (!(num(b.price) >= 0) || b.price === '' || b.price === null) throw new UserError('Enter the price.');
                 if (!isPkg && !BASES.includes(b.basis)) throw new UserError('Choose how the charge is counted.');
                 const table = isPkg ? 'package_rates' : 'charge_items';
                 const row = isPkg
-                    ? { branch_code: branch, dest_country_code: /^[A-Z]{2}$/.test(String(b.dest_country_code || '').toUpperCase()) ? String(b.dest_country_code).toUpperCase() : '*', name, price: num(b.price), includes: str(b.includes, 200) || null, active: b.active !== false, updated_at: new Date().toISOString() }
-                    : { branch_code: branch, name, basis: b.basis, price: num(b.price), active: b.active !== false, auto_add: Boolean(b.auto_add),
+                    ? { ...branches, dest_country_code: /^[A-Z]{2}$/.test(String(b.dest_country_code || '').toUpperCase()) ? String(b.dest_country_code).toUpperCase() : '*', name, price: num(b.price), includes: str(b.includes, 200) || null, active: b.active !== false, updated_at: new Date().toISOString() }
+                    : { ...branches, name, basis: b.basis, price: num(b.price), active: b.active !== false, auto_add: Boolean(b.auto_add),
                         cargo_type_code: str(b.cargo_type_code, 10) || '*',
                         dest_country_code: /^[A-Z]{2}$/.test(String(b.dest_country_code || '').toUpperCase()) ? String(b.dest_country_code).toUpperCase() : '*' };
-                if (b.id) own((await get(`${table}?id=eq.${enc(b.id)}&select=id,branch_code`))[0]);
+                if (b.id) await ownRate(table, b.id);
                 const r = await fetch(`${rest}/${table}${b.id ? `?id=eq.${enc(b.id)}` : ''}`, { method: b.id ? 'PATCH' : 'POST', headers: serviceHeaders(), body: JSON.stringify(row) });
-                if (!r.ok) { const out = await r.json().catch(() => ({})); throw new UserError(/duplicate|unique/i.test(out.message || '') ? (isPkg ? 'That name already exists for this branch.' : 'This charge already exists for the same cargo type and destination.') : out.message || 'Could not save.'); }
+                if (!r.ok) { const out = await r.json().catch(() => ({})); throw new UserError(/duplicate|unique/i.test(out.message || '') ? (isPkg ? 'That name already exists for this branch.' : rateTaken(out.message, 'this charge for the same cargo type and destination')) : out.message || 'Could not save.'); }
                 return res.status(200).json({ success: true });
             }
             case 'package_delete':
             case 'charge_delete': {
                 const table = b.action === 'package_delete' ? 'package_rates' : 'charge_items';
-                own((await get(`${table}?id=eq.${enc(b.id)}&select=id,branch_code`))[0]);
+                await ownRate(table, b.id);
                 await fetch(`${rest}/${table}?id=eq.${enc(b.id)}`, { method: 'DELETE', headers: serviceHeaders() });
                 return res.status(200).json({ success: true });
             }

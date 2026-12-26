@@ -58,7 +58,7 @@ test('accounts: staff may only get a quote, for their own branch', async () => {
     let r = res();
     await accounts(req('GET', { query: { view: 'quote', branch: 'ALFMCT', dest: 'IN', cargo: '1', kg: '10' } }), r);
     assert.equal(r.body.quote.amount, 20);
-    assert.ok(calls.find(c => c.url.includes('rate_cards')).url.includes('branch_code=eq.ALFSLL'));
+    assert.ok(calls.find(c => c.url.includes('rate_cards')).url.includes('branch_codes=cs.{ALFSLL}'));
     r = res();
     await accounts(req('GET', { query: { view: 'invoices' } }), r);
     assert.equal(r.code, 403);
@@ -237,6 +237,39 @@ test('extra charges: price by cargo type, most specific wins, missing = not appl
     assert.equal(matchCharge(items, { name: 'Handling', cargo: '2', dest: 'IN' }).price, 2.5);
     assert.equal(matchCharge(items, { name: 'Handling', cargo: '2', dest: 'np' }).price, 3);
     assert.equal(matchCharge(items, { name: 'Insurance', cargo: '2', dest: 'IN' }), null);
+});
+
+test('rates: one rate for several branches, same currency only, shared ones changed by admins only', async () => {
+    const B = { ALFSLL: 'OMR', ALFSNY: 'OMR', NVEXKN: 'INR' };
+    const branches = (url) => { const c = /branch_code=eq\.(\w+)/.exec(url)?.[1]; return B[c] ? [{ branch_code: c, currency: B[c] }] : []; };
+    const body = { action: 'rate_save', branch_codes: ['alfsll', 'ALFSNY', 'ALFSLL'], method: 'per_kg', rate: 1.5, dest_country_code: 'IN' };
+    let calls = fake(ADMIN, { '/rest/v1/branches?branch_code': branches }), r = res();
+    await accounts(req('POST', { body }), r);
+    assert.equal(r.body.success, true);
+    const row = calls.find(c => c.url.includes('/rest/v1/rate_cards') && c.opts.method === 'POST').body;
+    assert.deepEqual([row.branch_code, row.branch_codes, row.currency], ['ALFSLL', ['ALFSLL', 'ALFSNY'], 'OMR']);
+    r = res();
+    await accounts(req('POST', { body: { ...body, branch_codes: ['ALFSLL', 'NVEXKN'] } }), r);
+    assert.match(r.body.error, /different currencies/);
+    // a branch that already has its own rate for this: said by name
+    fake(ADMIN, { '/rest/v1/branches?branch_code': branches, '/rest/v1/rate_cards': () => ({ __fail: { message: 'duplicate rate for ALFSNY' } }) }); r = res();
+    await accounts(req('POST', { body }), r);
+    assert.match(r.body.error, /^ALFSNY already has a rate card/);
+    // a branch manager: always the own branch, and never a shared rate
+    calls = fake(MGR, { '/rest/v1/branches?branch_code': branches }); r = res();
+    await accounts(req('POST', { body }), r);
+    assert.deepEqual(calls.find(c => c.url.includes('/rest/v1/rate_cards') && c.opts.method === 'POST').body.branch_codes, ['ALFSLL']);
+    for (const action of ['rate_save', 'rate_delete', 'charge_delete', 'package_delete']) {
+        calls = fake(MGR, { '/rest/v1/branches?branch_code': branches, '&select=id,branch_code,branch_codes': () => [{ id: 4, branch_code: 'ALFSLL', branch_codes: ['ALFSLL', 'ALFSNY'] }] }); r = res();
+        await accounts(req('POST', { body: { ...body, action, id: 4 } }), r);
+        assert.equal(r.code, 403, action);
+        assert.ok(!calls.some(c => /rate_cards|charge_items|package_rates/.test(c.url) && ['PATCH', 'DELETE'].includes(c.opts.method)), action);
+    }
+});
+
+test('quote: contents without a rate are named, so the form gives them an empty freight line', () => {
+    const out = quoteShipment([{ dest_country_code: 'IN', cargo_type_code: '*', commodity: 'ELEC', method: 'per_kg', rate: 2, currency: 'OMR' }], { dest: 'IN', cargo: '1', boxes: [{ weight: 5, commodity: 'ELEC' }, { weight: 3, commodity: 'GEN' }] });
+    assert.deepEqual([out.amount, out.missing_codes], [10, ['GEN']]);
 });
 
 test('accounts: charge saved with cargo / destination / auto; doc slab needs its first slab', async () => {
