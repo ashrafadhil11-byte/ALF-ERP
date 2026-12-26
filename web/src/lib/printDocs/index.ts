@@ -37,8 +37,8 @@ var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); 
 Promise.race([Promise.all([document.fonts.ready].concat(imgs)), wait(4000)]).then(function () {
   fitAll();
   // a receipt roll has no fixed length: size the page to the receipt ("80mm auto" is not a valid page size)
-  var rc = document.querySelector('.rc');
-  if (rc) { var st = document.createElement('style'); st.textContent = '@page{size:80mm ' + (Math.ceil(rc.getBoundingClientRect().height / 3.7795) + 2) + 'mm;margin:0}'; document.head.appendChild(st); }
+  var rcs = [].slice.call(document.querySelectorAll('.rc'));
+  if (rcs.length) { var tall = Math.max.apply(null, rcs.map(function (r) { return r.getBoundingClientRect().height; })); var st = document.createElement('style'); st.textContent = '@page{size:80mm ' + (Math.ceil(tall / 3.7795) + 2) + 'mm;margin:0}'; document.head.appendChild(st); }
   document.body.dataset.ready = '1';
   if (!window.NOPRINT) setTimeout(function () { window.focus(); window.print(); }, 150);
 });`;

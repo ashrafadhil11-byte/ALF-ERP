@@ -197,6 +197,24 @@ export function Consolidation() {
     };
 
     // ---------- detail ----------
+    const [toAdd, setToAdd] = useState<string[]>(() => [...new Set((params.get('add') || '').split(',').map(clean).filter(Boolean))]);   // ticked in All shipments
+    const [adding, setAdding] = useState(false);
+    useEffect(() => {
+        const id = params.get('load');
+        if (id) openDetail(id);
+        if (id || params.get('add')) setParams({ tab: 'mawb' }, { replace: true });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+    const addTicked = async () => {
+        const c = detail.consolidation;
+        setAdding(true);
+        try {
+            const r = await api('/api/consolidation', { method: 'POST', body: { action: 'add', id: c.id, awbs: toAdd, pieces: {} } });
+            beep(true); toast(true, r.added ? `${toAdd.length} shipment${toAdd.length === 1 ? '' : 's'} added to ${c.mawb}.` : 'Already inside.'); setToAdd([]);
+            await openDetail(c.id, true); loadCons();
+        } catch (e) { beep(false); toast(false, (e as Error).message); }
+        setAdding(false);
+    };
     const [detail, setDetail] = useState<any>(null);
     const detailRef = useRef<any>(null); detailRef.current = detail;
     const [dOpen, setDOpen] = useState(false);
@@ -405,6 +423,7 @@ export function Consolidation() {
                     <div className="bg-[#F8F8FA] rounded-2xl p-3"><p className="sd-label">Pieces</p><p id="dPcs" className="text-xl font-extrabold">{items.reduce((s, i) => s + (+i.in_pieces || 0), 0)}</p></div>
                     <div className="bg-[#F8F8FA] rounded-2xl p-3"><p className="sd-label">Weight</p><p id="dKg" className="text-xl font-extrabold">{`${Math.round(items.reduce((s, i) => s + (+i.in_weight || 0), 0) * 100) / 100} kg`}</p></div>
                 </div>
+                {toAdd.length > 0 && c && !c.closed && <button type="button" id="dAddTicked" className="btn btn-coral w-full" disabled={adding} onClick={addTicked}><Icon name="plus" />{`Add ${toAdd.length === 1 ? toAdd[0] : `the ${toAdd.length} ticked shipments`}, all boxes`}</button>}
                 <form id="dScan" className={`flex flex-col sm:flex-row gap-2${c?.closed ? ' hidden' : ''}`} onSubmit={dScan}>
                     <ScanInput ref={dInput} mode="submit" continuous inputProps={{ id: 'dInput', className: 'field scan', placeholder: 'Scan AWB to add', autoComplete: 'off', 'aria-label': 'AWB to add' }} />
                     <button className="btn btn-dark">Add</button>
@@ -650,6 +669,8 @@ export function Consolidation() {
                             <button id="newCons" type="button" className="btn btn-coral" onClick={() => { setCf(blankC); setKind(kind); cDest.current?.clear(); setCOpen(true); }}><Icon name="plus" />New load</button>
                         </span>
                     </div>
+                    {toAdd.length > 0 && <div id="toAdd" className="flex items-center justify-between gap-3 bg-[#F6F1F8] rounded-2xl px-5 py-3 text-[13px]"><p><b>{`${toAdd.length} shipment${toAdd.length === 1 ? '' : 's'} ready to add.`}</b>{' Open a load, or make a new one.'}</p>
+                        <button type="button" className="icon-btn" aria-label="Do not add them" onClick={() => setToAdd([])}><Icon name="x" /></button></div>}
                     <div id="consList" className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
                         {cons && (consList.length ? consList.map(x => (
                             <button key={x.id} type="button" data-cons={x.id} onClick={() => openDetail(x.id)} className="ui-lift text-left bg-[#F8F8FA] rounded-[2rem] p-5 border border-transparent hover:border-gray-200">

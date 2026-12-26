@@ -3,13 +3,11 @@
 // and the shipment card drawer (details, tracking timeline, delivery & POD).
 // Data: /api/bookings, /api/status, /api/branches, /api/delivery, /api/carrier-sync
 import { recall, remember } from '../lib/warm';
-import { CardsSkeleton, RowsSkeleton } from '../components/Skeleton';
 import { useEffect, useRef, useState } from 'react';
 import { openBook } from '../components/BookChoice';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Modal, useDismiss as useDismissSafe } from '../components/Modal';
-import { EmptyRow } from '../components/Empty';
-import { Icon, Svg } from '../components/Icon';
+import { Icon } from '../components/Icon';
 import { openMenu } from '../components/RowMenu';
 import { PageLink } from '../components/PageLink';
 import { PhoneField, type PhoneHandle } from '../components/fields/PhoneField';
@@ -28,7 +26,15 @@ import { session } from '../lib/session';
 import { beep, toast } from '../lib/toast';
 import { whatsapp as openWhatsapp } from '../lib/whatsapp';
 import { usePhone } from '../lib/usePhone';
-import { CATEGORIES, statusesIn } from '../lib/shipmentCategories';
+import { CATEGORIES, categoryOf, countIn, statusesIn, type Counts } from '../lib/shipmentCategories';
+import { LoadCards, ShipmentTable } from '../components/shipments/ShipmentTable';
+import { PhoneShipmentList } from '../components/shipments/PhoneShipmentList';
+import { SelectionBar } from '../components/shipments/SelectionBar';
+import { PrintManyModal } from '../components/shipments/PrintManyModal';
+import { camera } from '../components/fields/Scan';
+import { PhoneScanButton } from '../components/fields/PhoneScan';
+import type { Load, Row } from '../lib/shipmentRows';
+import type { PrintDoc } from '../lib/printMany';
 import { DEFAULT_TYPES, typeNames, type PackageType } from '../components/PackageTypes';
 import { PhoneHero } from '../components/PhoneHero';
 import { welcomeMessage, customerPhone } from '../lib/welcomeMessage';
@@ -55,10 +61,12 @@ function parseCsv(text: string) { // handles quoted fields, commas and new lines
     return rows.filter(r => r.some(v => v.trim()));
 }
 
-const statusPill = (b: any) => <span className={`pill-tag ${b.current_status_code === 'CANCELLED' ? 'pill-gray' : b.current_stage >= 8 ? 'pill-green' : 'pill-coral'}`}>{b.current_status || 'New'}</span>;
-
-type Lists = { active: any[]; lastmile?: any[]; delivered: any[]; issues: any[]; total: number | null; lastmileTotal?: number | null; issuesTotal: number | null; found: any[] | null };
+type Lists = { active: any[]; lastmile?: any[]; delivered: any[]; issues: any[]; total: number | null; lastmileTotal?: number | null; issuesTotal: number | null; found: any[] | null; loads?: Load[]; foundTotal?: number | null };
+// computers: one Active list, the last mile with the rest (phones keep them apart)
+const allActive = (l: Lists) => [...l.active, ...(l.lastmile || [])].sort((a, b) => (a.booked_at < b.booked_at ? 1 : -1));
 let lastLists: Lists | null = null;   // kept between visits in this app session
+
+type Tool = 'quick' | 'bulk' | 'csv' | 'find';
 
 export function Shipments() {
     const isAdmin = session.isAdmin();
@@ -77,7 +85,13 @@ export function Shipments() {
     const [view, setView] = useState<'active' | 'issues' | 'lastmile' | 'delivered'>('active');
     const listCache = useRef<any[]>([]);
     const [search, setSearch] = useState(''), [statusF, setStatusF] = useState(''), [branchF, setBranchF] = useState('');
-    const [cat, setCat] = useState('');   // a whole category of statuses, opened from the dashboard (lib/shipmentCategories.ts)
+    const [cat, setCat] = useState('');   // the category chosen in the status list (lib/shipmentCategories.ts); a status narrows it
+    const [counts, setCounts] = useState<Counts | null>(null);
+    const [busy, setBusy] = useState(false);   // another status was chosen and its list is on the way
+    // computers: one line does everything: Quick add, Bulk list, Upload CSV or Find
+    const [tool, setTool] = useState<Tool>('quick');
+    const [ticked, setTicked] = useState<Map<string, Row>>(new Map());   // stays while the list changes
+    const [printAsk, setPrintAsk] = useState<{ doc: PrintDoc; rows: Row[] } | null>(null);
     const filters = useRef({ search, statusF, branchF, cat }); filters.current = { search, statusF, branchF, cat };
     const scanInput = useRef<HTMLInputElement>(null);
     const phone = usePhone();
@@ -88,17 +102,18 @@ export function Shipments() {
         const { search, statusF, branchF, cat } = filters.current;
         const statusQ = statusF || (cat ? statusesIn(Object.values(statusInfo.current) as any[], cat).map(s => s.code).join(',') : '');
         const params = (extra: Record<string, string>) => {
-            const p = new URLSearchParams({ limit: '100', ...extra });
+            const p = new URLSearchParams({ limit: '100', extra: '1', ...extra });
             if (isAdmin && branchF) p.set('branch', branchF);
             return p;
         };
         const mine = ++loadNo.current;   // a slower, older answer must not replace this one
+        api<{ counts: Counts }>('/api/bookings?' + params({ view: 'counts' })).then(x => { if (mine === loadNo.current) setCounts(x.counts || null); }).catch(() => { /* the list still works without the numbers */ });
         try {
             if (search.trim() || statusQ) {
-                const { bookings } = await api('/api/bookings?' + params({ ...(search.trim() ? { q: search.trim() } : {}), ...(statusQ ? { status: statusQ } : {}) }));
+                const { bookings, loads, total } = await api('/api/bookings?' + params({ ...(phone ? {} : { limit: '200' }), ...(search.trim() ? { q: search.trim() } : {}), ...(statusQ ? { status: statusQ } : {}) }));
                 if (mine !== loadNo.current) return;
                 listCache.current = bookings;
-                setLists(l => ({ active: l?.active || [], lastmile: l?.lastmile || [], delivered: l?.delivered || [], issues: l?.issues || [], total: l?.total ?? null, lastmileTotal: l?.lastmileTotal ?? null, issuesTotal: l?.issuesTotal ?? null, found: bookings }));
+                setLists(l => ({ active: l?.active || [], lastmile: l?.lastmile || [], delivered: l?.delivered || [], issues: l?.issues || [], total: l?.total ?? null, lastmileTotal: l?.lastmileTotal ?? null, issuesTotal: l?.issuesTotal ?? null, found: bookings, loads: loads || [], foundTotal: loads?.length ? null : total ?? null }));
             } else {
                 const [a, m, d] = await Promise.all([api('/api/bookings?' + params({ view: 'active' })), api('/api/bookings?' + params({ view: 'lastmile' })), api('/api/bookings?' + params({ view: 'delivered' }))]);
                 if (mine !== loadNo.current) return;
@@ -108,14 +123,17 @@ export function Shipments() {
                 if (!(isAdmin && branchF)) { lastLists = next; remember('shipments', next); }
             }
         } catch (e) { toast(false, (e as Error).message); }
+        finally { if (mine === loadNo.current) setBusy(false); }
     }
     const searching = !!lists?.found;
-    const catLabel = CATEGORIES.find(c => c.id === cat)?.label;
-    const list = lists ? (lists.found ?? (view === 'delivered' ? lists.delivered : view === 'lastmile' ? (lists.lastmile || []) : view === 'issues' ? lists.issues : lists.active)) : null;
+    // the heading over the list: what is shown
+    const picked = statusInfo.current[statusF]?.label || CATEGORIES.find(c => c.id === cat)?.label || '';
+    const heading = search.trim() ? (picked ? `Search in “${picked}”` : 'Search results') : picked || (view === 'delivered' ? 'Delivered in the last 30 days' : 'All active');
+    const list = lists ? (lists.found ?? (view === 'delivered' ? lists.delivered : view === 'lastmile' ? (lists.lastmile || []) : view === 'issues' ? lists.issues : phone ? lists.active : allActive(lists))) : null;
     const showDelivered = !searching && view === 'delivered';
     const searchT = useRef<ReturnType<typeof setTimeout>>();
     const firstFilters = useRef(true);
-    useEffect(() => { if (firstFilters.current) return; loadList(); /* eslint-disable-next-line */ }, [statusF, branchF, cat]);
+    useEffect(() => { if (firstFilters.current) return; loadList(); /* eslint-disable-next-line */ }, [statusF, branchF, cat, phone]);
 
     // ---------- shipment form ----------
     type FormState = { mode: 'new' | 'review' | 'edit'; source: string; raw: any; external_ref: any; original: any };
@@ -296,10 +314,20 @@ export function Shipments() {
     };
     const [bulkText, setBulkText] = useState('');
     const [bulkLog, setBulkLog] = useState<any[]>([]);
+    const bulkRef = useRef(''); bulkRef.current = bulkText;
+    const bulkOrders = [...new Set(bulkText.split(/[\s,;]+/).map(clean).filter(Boolean))];
+    // a code from the camera or a connected phone: one more line in the list (its beep or message goes back to the phone)
+    const addToBulk = (code: string) => {
+        const no = clean(code);
+        if (!no) return;
+        if (bulkRef.current.split(/[\s,;]+/).map(clean).includes(no)) { beep(false); toast(false, `${no} is already in the list.`); return; }
+        bulkRef.current = `${bulkRef.current.trimEnd()}${bulkRef.current.trim() ? '\n' : ''}${no}\n`;
+        setBulkText(bulkRef.current); beep(true);
+    };
     const bulkImport = async () => {
-        const orders = [...new Set(bulkText.split(/[\s,;]+/).map(clean).filter(Boolean))];
+        const orders = bulkOrders;
         if (!orders.length) return;
-        if (isAdmin && !workBranch()) return toast(false, 'Choose the branch (top right) first.');
+        if (isAdmin && !workBranch()) return toast(false, 'Choose the branch first.');
         if (!await confirm({ title: `Import ${orders.length} order(s) without review?`, message: 'They are added straight away with the details from Al-Farha Online. You can still edit each one afterwards.', confirmText: 'Import' })) return;
         setBulkLog([]);
         for (let i = 0; i < orders.length; i += 5) {
@@ -322,8 +350,8 @@ export function Shipments() {
         a.href = 'data:text/csv;charset=utf-8,' + encodeURIComponent(CSV_COLS.map(c => c[0]).join(',') + '\n');
         a.download = 'shipments-template.csv'; a.click();
     };
-    const csvChosen = async (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0]; if (!file) return;
+    const csvChosen = (e: React.ChangeEvent<HTMLInputElement>) => { const file = e.target.files?.[0]; if (file) readCsv(file); };
+    const readCsv = async (file: File) => {
         const rows = parseCsv(await file.text());
         const head = (rows.shift() || []).map(h => h.trim().toLowerCase());
         const idx = CSV_COLS.map(([h]) => head.indexOf(h.toLowerCase()));
@@ -340,7 +368,7 @@ export function Shipments() {
     const csvOk = csvRows.filter(r => !r.problem).length;
     const csvSave = async () => {
         const good = csvRows.filter(r => !r.problem).map(({ problem, ...r }) => r);
-        if (isAdmin && !workBranch()) return toast(false, 'Choose the branch (top right) first.');
+        if (isAdmin && !workBranch()) return toast(false, 'Choose the branch first.');
         if (!await confirm({ title: `Add ${good.length} shipments?`, message: <>{'They will be added to branch '}<b>{workBranch() || 'your branch'}</b>{'.'}</>, confirmText: 'Add shipments' })) return;
         setCsvBusy(true);
         let added = 0; const failed: string[] = [];
@@ -362,6 +390,8 @@ export function Shipments() {
             <button type="button" onClick={() => openDrawer(a)}><Icon name="eye" />{' View details'}</button>
             <button type="button" onClick={() => editShipment(a)}><Icon name="edit" />{' Edit details'}</button>
             <PageLink page="status-update.html" search={`?awb=${encodeURIComponent(a)}`}><Icon name="refresh" />{' Update status'}</PageLink>
+            {!phone && <button type="button" onClick={() => setPrintAsk({ doc: 'labels', rows: [b] })}><Icon name="barcode" />{' Print label'}</button>}
+            {!phone && <button type="button" onClick={() => setPrintAsk({ doc: 'invoices', rows: [b] })}><Icon name="receipt" />{' Print invoice'}</button>}
             {b.shipper_phone && <button type="button" onClick={() => whatsapp(a)}><Icon name="message" />{' WhatsApp shipper'}</button>}
             <hr />
             {!cancelled && <button type="button" className="danger" onClick={() => cancelShipment(a)}><Icon name="ban" />{' Cancel shipment'}</button>}
@@ -446,7 +476,7 @@ export function Shipments() {
             } catch { /* branch list unavailable; the server uses the user's own branch */ }
             const q = new URLSearchParams(location.search);
             // opened from the dashboard with a status (?status=ON_HOLD) or a category (?category=issues)
-            const st = statusInfo.current[q.get('status') || ''], ct = st ? '' : CATEGORIES.find(c => c.id === q.get('category'))?.id || '';
+            const st = statusInfo.current[q.get('status') || ''], ct = st ? categoryOf(st) : CATEGORIES.find(c => c.id === q.get('category'))?.id || '';
             if (st || ct) { setStatusF(st?.code || ''); setCat(ct); filters.current = { ...filters.current, statusF: st?.code || '', cat: ct }; }
             await loadList();
             firstFilters.current = false;
@@ -483,6 +513,225 @@ export function Shipments() {
                 </div>
                 <PageLink page="status-update.html" search={`?awb=${encodeURIComponent(b.awb)}`} className="fab fab-open fab-primary flex-shrink-0" title="Update status"><Icon name="refresh" /><span className="fab-label">Update status</span></PageLink>
     </>;
+
+    const branchForNew = (cls: string, choose: string) => (
+                        <select id="workBranch" className={`${cls}${isAdmin && branches.length ? '' : ' hidden'}`} aria-label="Branch for new shipments" value={workBranchV}
+                            onChange={e => {
+                                setWorkBranchV(e.target.value); workBranchRef.current = e.target.value;
+                                try { localStorage.setItem('alfarha_work_branch', e.target.value); } catch { /* ignore */ }
+                                const w = waitingOrder.current;
+                                if (w && e.target.value) reviewOrder(w.no, w.mode);
+                            }}>
+                            {isAdmin && branches.length > 0 && <><option value="">{choose}</option>{branchOpts}</>}
+                        </select>
+    );
+    const tools = (
+                    <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2">
+                        {branchForNew('field pill col-span-2 sm:!w-auto !py-2.5', 'Branch for new shipments…')}
+                        <button id="syncBtn" type="button" className={`btn btn-light${session.role() !== 'staff' ? '' : ' hidden'}`} title="Pull latest tracking from SMSA, Aramex, DHL and 17Track" disabled={syncing} onClick={() => syncCarriers()}>
+                            <Icon name="sync" />
+                            <span>Sync carriers</span>
+                        </button>
+                        <button type="button" className="btn btn-light" onClick={openCsv}>
+                            <Icon name="upload" />
+                            Upload CSV
+                        </button>
+                        <button type="button" className="btn btn-coral col-span-2 sm:col-span-1" onClick={() => openBook()}>
+                            <Icon name="plus" />
+                            New Shipment
+                        </button>
+                    </div>
+    );
+    // a new search looks through every shipment; choosing a status after it narrows the search
+    const typeSearch = (v: string) => {
+        if (!phone && v.trim() && !search.trim()) { setCat(''); setStatusF(''); }
+        setSearch(v); clearTimeout(searchT.current); searchT.current = setTimeout(loadList, 350);
+    };
+    const pickStatus = (c: string, code: string) => {
+        if (!code && (c === 'active' || c === 'delivered')) { pickView(c); return; }
+        if (c === cat && code === statusF) return;
+        setBusy(true); setCat(c); setStatusF(code);
+    };
+    const sum = (...n: (number | null | undefined)[]) => (n.some(x => x == null) ? '' : String(n.reduce((a: number, x) => a + x!, 0)));
+    const filterFields = (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 lg:flex gap-2">
+                            <input id="search" type="search" placeholder="Search AWB, name, country…" className="field pill lg:!w-60 !py-2.5" value={search}
+                                onChange={e => typeSearch(e.target.value)} />
+                            <select id="statusFilter" className="field pill lg:!w-48 !py-2.5" aria-label="Filter by status" value={statusF} onChange={e => { setStatusF(e.target.value); setCat(''); }}>
+                                <option value="">All statuses</option>
+                                {statusGroups.map(([g, items]) => <optgroup key={g} label={g}>{items.map(s => <option key={s.code} value={s.code}>{s.label}</option>)}</optgroup>)}
+                            </select>
+                            <select id="branchFilter" className={`field pill lg:!w-44 !py-2.5${isAdmin && branches.length ? '' : ' hidden'}`} aria-label="Filter by branch" value={branchF} onChange={e => setBranchF(e.target.value)}>
+                                {isAdmin && branches.length > 0 && <><option value="">All branches</option>{branchOpts}</>}
+                            </select>
+                        </div>
+    );
+    const quickAdd = (
+                <section className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 mb-5">
+                    <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                        <div>
+                            <div className="flex items-center gap-2"><span className="font-extrabold text-xs uppercase tracking-wider">Quick add from Al-Farha Online</span><span className="w-2 h-2 rounded-full bg-coral-500"></span></div>
+                            <p className="text-[11px] text-gray-400 mt-1">Scan an order — you'll review and can edit the details before it's added.</p>
+                        </div>
+                        <div className="seg w-full sm:w-auto" role="group" aria-label="How the parcel arrives">
+                            <button type="button" data-intake="drop_off" aria-pressed={intake === 'drop_off'} className="flex-1" onClick={() => setIntake('drop_off')}>Drop-off</button>
+                            <button type="button" data-intake="pickup" aria-pressed={intake === 'pickup'} className="flex-1" onClick={() => setIntake('pickup')}>Pickup</button>
+                        </div>
+                    </div>
+                    <form id="scanForm" className="flex flex-col sm:flex-row gap-2" onSubmit={scanSubmit}>
+                        <ScanInput ref={scanInput} mode="submit" inputProps={{ id: 'scanInput', className: 'field scan', placeholder: 'Scan order no.', autoComplete: 'off', 'aria-label': 'Order number' }} />
+                        <button className="btn btn-dark">{'Fetch & review'}</button>
+                    </form>
+                    <details className="mt-3">
+                        <summary className="cursor-pointer text-[11px] font-bold text-gray-500">Bulk: import a list without review</summary>
+                        <div className="flex flex-col sm:flex-row gap-2 mt-2">
+                            <textarea id="bulkInput" rows={3} className="field" placeholder="Order numbers — one per line or comma separated" value={bulkText} onChange={e => setBulkText(e.target.value)}></textarea>
+                            <button id="bulkBtn" type="button" className="btn btn-light self-start" onClick={bulkImport}>Import list</button>
+                        </div>
+                        <ul id="bulkLog" className="space-y-1.5 mt-3 max-h-48 overflow-y-auto custom-scrollbar text-[11px]">
+                            {bulkLog.map((r, i) => <li key={i} className="flex justify-between bg-white rounded-xl px-3 py-2 border border-gray-100"><b>{r.awb || r.order_no}</b><span className={`pill-tag ${r.result === 'error' ? 'pill-coral' : r.result === 'imported' ? 'pill-green' : 'pill-amber'}`}>{r.result === 'error' ? r.error : r.result}</span></li>)}
+                        </ul>
+                    </details>
+                </section>
+    );
+
+    // ---------- phones: Find — one search box, the list as cards (tap → the shipment card), tools folded away ----------
+    const kind = (b: any) => b.current_status_code === 'CANCELLED' || b.current_stage >= 8 ? 'done' : statusInfo.current[b.current_status_code]?.is_exception ? 'issues' : 'active';
+    const shown = list || [];
+    const plus = (a?: any[]) => (a ? `${a.length}${a.length === 100 ? '+' : ''}` : '…');
+    const pickView = (v: typeof view) => {
+        setView(v);
+        // a tab shows its own list: leave the search / status filter
+        if (searching || search || cat || statusF) {
+            clearTimeout(searchT.current); setSearch(''); setStatusF(''); setCat(''); filters.current = { ...filters.current, search: '', statusF: '', cat: '' };
+            setLists(l => l && { ...l, found: null });   // these lists are loaded already: shown at once, then refreshed
+            loadList();
+        }
+    };
+    const emptyText = searching ? (search.trim() ? `Nothing matches “${search.trim()}”.` : 'No shipments with this status.')
+        : view === 'delivered' ? `Nothing delivered in the last 30 days.` : view === 'lastmile' ? 'Nothing out for delivery.' : view === 'issues' ? 'No shipments with an issue.' : 'No active shipments.';
+    const onFind = (e: React.FormEvent) => {
+        e.preventDefault();
+        clearTimeout(searchT.current);
+        // read the box itself: a camera scan fills it and submits before React has the new value
+        const v = ((e.currentTarget as HTMLFormElement).querySelector('input') as HTMLInputElement).value.trim();
+        filters.current.search = v;
+        loadList().then(() => { const hit = listCache.current.find(b => b.awb.toUpperCase() === clean(v)); if (hit) openDrawer(hit.awb); });
+    };
+    const findPhone = <>
+        <PhoneHero kicker={!lists ? 'Loading…' : searching ? `${plus(list || [])} found · ${(!statusF && picked) || 'all shipments'}` : view === 'delivered' ? 'Delivered in the last 30 days' : view === 'lastmile' ? 'Out for delivery' : `Active shipments${filters.current.branchF ? ' · filtered' : ''}`} title="Find a shipment"
+            stats={[{ id: 'active', n: lists ? lists.total ?? lists.active.length : undefined, label: 'Active' },
+                { id: 'issues', n: lists ? lists.issuesTotal ?? lists.active.filter(b => kind(b) === 'issues').length : undefined, label: 'Issues', tone: 'text-[#F59E8C]' },
+                { id: 'lastmile', n: lists ? lists.lastmileTotal ?? lists.lastmile?.length : undefined, label: 'Out for delivery', tone: 'text-amber-200' },
+                { id: 'delivered', n: lists?.delivered.length, label: 'Delivered', tone: 'text-emerald-300' }]}
+            active={searching ? '' : view} onPick={id => pickView(id as typeof view)}>
+            <form onSubmit={onFind} role="search">
+                <ScanInput mode="submit" inputProps={{ id: 'findInput', type: 'search', className: 'field scan !h-12 !rounded-2xl !border-0 !bg-white !text-gray-900 placeholder:text-gray-400', placeholder: 'AWB, name or phone', autoComplete: 'off', 'aria-label': 'Find a shipment', enterKeyHint: 'search',
+                        value: search, onChange: (e: React.ChangeEvent<HTMLInputElement>) => typeSearch(e.target.value) }} />
+            </form>
+        </PhoneHero>
+
+        <PhoneShipmentList rows={list ? shown as Row[] : null} statuses={statusInfo.current} showBranch={isAdmin} onDetails={openDrawer} onWhatsApp={whatsapp} onMenu={rowMenu} empty={emptyText} />
+        {list?.length === 100 && <p className="text-[11px] text-gray-400 text-center mt-3">Showing the latest 100. Search to find older ones.</p>}
+        {!searching && view === 'delivered' && <p className="text-[11px] text-gray-400 text-center mt-3">Delivered shipments leave this list 30 days after delivery. Search to find older ones.</p>}
+
+        <details className="mt-5 bg-[#F8F8FA] rounded-[2rem] p-4 group" data-find-tools>
+            <summary className="list-none flex items-center justify-between cursor-pointer">
+                <span className="text-[13px] font-extrabold">Filters &amp; tools</span>
+                <span className="text-[11px] font-bold text-gray-400 group-open:hidden">Status, branch, CSV, Al-Farha Online</span>
+            </summary>
+            <div className="flex flex-col gap-3 mt-4">
+                {filterFields}
+                {tools}
+            </div>
+            <div className="mt-4">{quickAdd}</div>
+        </details>
+    </>;
+
+    // ---------- computers: one line for everything, the statuses in words, the list ----------
+    const go = (t: Tool) => {
+        if (t !== 'find' && search) { clearTimeout(searchT.current); setSearch(''); filters.current.search = ''; loadList(); }
+        setTool(t);
+        setTimeout(() => document.getElementById({ quick: 'scanInput', bulk: 'bulkInput', csv: 'csvPick', find: 'search' }[t])?.focus(), 0);
+    };
+    /** Find, with something already typed: a load's number clicked in the list */
+    const findNow = (v: string) => {
+        clearTimeout(searchT.current); setTool('find'); setSearch(v); setCat(''); setStatusF('');
+        filters.current = { ...filters.current, search: v, cat: '', statusF: '' }; setBusy(true); loadList();
+    };
+    const tickRows = (rows: Row[], on: boolean) => setTicked(m => { const n = new Map(m); rows.forEach(r => (on ? n.set(r.awb, r) : n.delete(r.awb))); return n; });
+    const chosen = [...ticked.values()].map(r => (list?.find(b => b.awb === r.awb) as Row) || r);   // the newest status and payment when it is on screen
+    const shownCat = cat || (statusF || search.trim() ? '' : view === 'delivered' ? 'delivered' : 'active');
+    const words: [string, string, number | string, () => void, boolean][] = [
+        ['active', 'All active', sum(lists?.total, lists?.lastmileTotal), () => pickStatus('active', ''), shownCat === 'active'],
+        ...CATEGORIES.map(c => [c.id, c.id === 'issues' ? 'On hold' : c.label, c.id === 'delivered' ? (lists ? plus(lists.delivered) : '') : counts ? countIn(statuses, counts, c.id) : '', () => pickStatus(c.id, ''), shownCat === c.id] as [string, string, number | string, () => void, boolean]),
+        ['cancelled', 'Cancelled', counts ? counts.CANCELLED || 0 : '', () => pickStatus('', 'CANCELLED'), statusF === 'CANCELLED']
+    ];
+    const subs = statusesIn(statuses, shownCat).filter(s => (counts?.[s.code] || 0) > 0 || s.code === statusF);
+    const plainSelect = 'h-11 max-w-[170px] xl:max-w-[210px] bg-transparent border-0 !text-[13px] font-bold text-[#5F6675] hover:text-[#111827] cursor-pointer truncate rounded-lg';
+    const lineBox = 'flex flex-wrap xl:flex-nowrap items-center gap-x-3.5 gap-y-1 min-h-[62px] border-b-2 border-[#111827] mt-2 pt-1.5 pb-2.5';
+    const bigInput = 'flex-1 min-w-0 max-xl:min-w-[300px] bg-transparent border-0 outline-none text-[25px] font-bold tracking-[-.02em] placeholder:text-[#767C89]';
+    const round = 'grid place-items-center w-11 h-11 rounded-full bg-[#F7F6F9] hover:bg-[#ECEAF0] flex-none';
+    const howItArrives = <div className="seg flex-none" role="group" aria-label="How the parcel arrives">
+        <button type="button" data-intake="drop_off" aria-pressed={intake === 'drop_off'} className="whitespace-nowrap" onClick={() => setIntake('drop_off')}>Drop-off</button>
+        <button type="button" data-intake="pickup" aria-pressed={intake === 'pickup'} onClick={() => setIntake('pickup')}>Pickup</button>
+    </div>;
+    const lineBranch = branchForNew(`${plainSelect} flex-none`, 'Choose branch');
+    const line = tool === 'quick' ? (
+        <form id="scanForm" className={lineBox} onSubmit={scanSubmit}><Icon name="barcode" cls="w-[26px] h-[26px] flex-none" />
+            <input ref={scanInput} id="scanInput" className={bigInput} placeholder="Scan order no." autoComplete="off" aria-label="Order number" />
+            <button type="button" className={round} title="Scan with the camera" aria-label="Scan with the camera" onClick={() => camera({ title: 'Scan order number', onScan: v => reviewOrder(clean(v)) })}><Icon name="camera" cls="w-[18px] h-[18px]" /></button>
+            {lineBranch}{howItArrives}<button className="btn btn-dark flex-none">{'Fetch & review'}</button></form>
+    ) : tool === 'bulk' ? <>
+        <div className={`${lineBox} !items-start`}><Icon name="menu" cls="w-[26px] h-[26px] flex-none mt-2.5" />
+            <textarea id="bulkInput" rows={3} className={`${bigInput} !text-[18px] resize-none mt-2`} placeholder="Order numbers, one per line or with commas" aria-label="Order numbers" value={bulkText} onChange={e => setBulkText(e.target.value)} />
+            <PhoneScanButton label="order numbers" onCode={addToBulk} place="flex flex-none w-11 h-11" />
+            <button type="button" className={round} title="Scan with the camera" aria-label="Scan with the camera" onClick={() => camera({ title: 'Scan order numbers', continuous: true, onScan: addToBulk })}><Icon name="camera" cls="w-[18px] h-[18px]" /></button>
+            {lineBranch}{howItArrives}<button id="bulkBtn" type="button" className="btn btn-dark flex-none" onClick={bulkImport}>{bulkOrders.length ? `Import ${bulkOrders.length}` : 'Import list'}</button></div>
+        {bulkLog.length > 0 && <ul id="bulkLog" className="mt-2 max-h-48 overflow-y-auto custom-scrollbar text-[13px]">{bulkLog.map((r, i) => <li key={i} className="flex justify-between gap-4 py-2 border-b border-[#ECECF0]"><b>{r.awb || r.order_no}</b><span className={`font-semibold ${r.result === 'error' ? 'text-[#B42318]' : 'text-[#047857]'}`}>{r.result === 'error' ? r.error : r.result === 'imported' ? 'Added' : 'Already here, details refreshed'}</span></li>)}</ul>}
+    </> : tool === 'csv' ? (
+        <div className={lineBox} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) { openCsv(); readCsv(f); } }}><Icon name="upload" cls="w-[26px] h-[26px] flex-none" />
+            <label className="flex-1 min-w-0 text-[22px] font-bold tracking-[-.02em] text-[#767C89] hover:text-[#111827] cursor-pointer focus-within:text-[#111827] focus-within:underline">Choose a CSV file, or drop it here<input id="csvPick" type="file" accept=".csv,text/csv" className="sr-only" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) { openCsv(); readCsv(f); } }} /></label>
+            {lineBranch}<button type="button" className="btn btn-light flex-none" onClick={downloadTemplate}><Icon name="download" />Download template</button></div>
+    ) : (
+        <form role="search" className={lineBox} onSubmit={onFind}><Icon name="search" cls="w-[26px] h-[26px] flex-none" />
+            <input id="search" className={bigInput} placeholder="AWB, MAWB, name, phone or country" autoComplete="off" aria-label="Find shipments" value={search} onChange={e => typeSearch(e.target.value)} />
+            {search && <button type="button" className={round} aria-label="Clear the search" onClick={() => { typeSearch(''); document.getElementById('search')?.focus(); }}><Icon name="x" cls="w-[18px] h-[18px]" /></button>}</form>
+    );
+    const finding = tool === 'find';
+    // beside Sync carriers: a round button that opens out to its name, goes to Find, and folds back
+    const findButton = <button id="findBtn" type="button" aria-pressed={finding} aria-label={finding ? 'Close Find' : 'Find a shipment'} onClick={() => go(finding ? 'quick' : 'find')}
+        className={`group/find inline-flex items-center h-11 min-w-[44px] px-[13px] rounded-full font-bold transition-colors flex-none ${finding ? 'bg-[#111827] text-white' : 'bg-[#F7F6F9] text-[#111827] hover:bg-[#ECEAF0]'}`}>
+        <Icon name={finding ? 'x' : 'search'} cls="w-[18px] h-[18px] flex-none" />
+        <span className={`overflow-hidden whitespace-nowrap transition-[max-width,margin] duration-200 ease-out motion-reduce:transition-none ${finding ? 'max-w-[90px] ml-2' : 'max-w-0 group-hover/find:max-w-[90px] group-hover/find:ml-2 group-focus-visible/find:max-w-[90px] group-focus-visible/find:ml-2'}`}>Find</span></button>;
+    const computer = <>
+        <div className="flex items-center gap-[22px] flex-wrap" role="group" aria-label="What to do">
+            {([['quick', 'Quick add'], ['bulk', 'Bulk list'], ['csv', 'Upload CSV'], ['find', 'Find']] as [Tool, string][]).map(([t, name]) => <button key={t} type="button" data-tool={t} aria-pressed={tool === t} onClick={() => go(t)} className={`text-[14px] font-bold py-2 border-b-[3px] ${tool === t ? 'text-[#111827] border-coral-500' : 'text-[#5F6675] border-transparent hover:text-[#111827]'}`}>{name}</button>)}
+            {(tool === 'quick' || tool === 'bulk') && <span className="ml-auto text-[12px] text-[#5F6675]">From Al-Farha Online</span>}
+        </div>
+        {line}
+        <div className="flex flex-wrap gap-x-[18px] gap-y-1 pt-[18px] pb-2" role="group" aria-label="Status" data-status-words>
+            {words.map(([id, name, n, pick, on]) => <button key={id} type="button" data-cat={id} aria-pressed={on} onClick={pick} className={`text-[18px] font-extrabold tracking-[-.025em] ${on ? 'text-[#111827]' : 'text-[#737988] hover:text-[#4B5563]'}`}>{name}<sup className={`ml-[3px] text-[11px] font-bold tracking-normal tabular-nums ${on ? 'text-[#B5432F]' : 'text-[#5F6675]'}`}>{n}</sup></button>)}
+        </div>
+        <div className="flex items-center gap-[18px] min-h-[44px] pb-2 text-[12px]">
+            <h2 id="listTitle" className="sr-only">{heading}</h2>
+            <div className="flex-1 flex flex-wrap gap-x-5 gap-y-0.5 font-bold text-[#5F6675]" data-sub-statuses>{subs.length > 1
+                ? subs.map(s => <button key={s.code} type="button" data-status={s.code} aria-pressed={statusF === s.code} onClick={() => pickStatus(shownCat, statusF === s.code ? '' : s.code)} className={`min-h-[30px] ${statusF === s.code ? 'text-[#B5432F]' : 'hover:text-[#111827]'}`}>{`${s.label} ${counts?.[s.code] || 0}`}</button>)
+                : <span className="font-semibold" aria-live="polite">{!list || busy ? 'Loading…' : search.trim() ? `${lists?.foundTotal ?? list.length} found` : 'Newest first'}</span>}</div>
+            {isAdmin && branches.length > 0 && <select id="branchFilter" className={`${plainSelect} flex-none`} aria-label="Filter by branch" value={branchF} onChange={e => setBranchF(e.target.value)}><option value="">All branches</option>{branchOpts}</select>}
+            {session.role() !== 'staff' && <button id="syncBtn" type="button" title="Pull latest tracking from SMSA, Aramex, DHL and 17Track" disabled={syncing} onClick={() => syncCarriers()} className="inline-flex items-center gap-2 h-11 text-[13px] font-bold text-[#5F6675] hover:text-[#111827] whitespace-nowrap disabled:opacity-50"><Icon name="sync" cls={`w-[18px] h-[18px]${syncing ? ' animate-spin motion-reduce:animate-none' : ''}`} />{syncing ? 'Syncing…' : 'Sync carriers'}</button>}
+            {findButton}
+        </div>
+        {searching && search.trim() && (lists?.loads?.length || 0) > 0 && <LoadCards loads={lists!.loads!} rows={shown as Row[]} branchName={c => branches.find(b => b.branch_code === c)?.branch_name || c || ''} onPick={l => findNow(l.mawb)} onSelectAll={rows => tickRows(rows, true)} />}
+        <div className={`overflow-x-auto custom-scrollbar transition-opacity${busy ? ' opacity-50' : ''}`} aria-busy={busy}>
+            <ShipmentTable rows={list as Row[] | null} statuses={statusInfo.current} selected={new Set(ticked.keys())} onSelect={tickRows} onOpen={openDrawer} onLoad={l => findNow(l.mawb)} onLabel={r => setPrintAsk({ doc: 'labels', rows: [r] })} onMenu={rowMenu} delivered={showDelivered}
+                focusLoads={searching ? lists?.loads?.map(l => l.id) : undefined} empty={<tr><td colSpan={9} className="cell-empty border-t border-[#ECECF0] p-10 text-center text-[#5F6675]">{emptyText}{search.trim() ? ' Try the phone number or another spelling.' : ''}</td></tr>} />
+        </div>
+        {list && (searching ? (lists?.foundTotal ?? 0) > list.length : (lists?.total ?? 0) > (lists?.active.length ?? 0) && !showDelivered) && <p className="text-[12px] text-[#5F6675] text-center mt-3">{searching ? `Showing the latest ${list.length} of ${lists!.foundTotal}. Choose a status or a branch to see fewer.` : `Showing the latest ${list.length}. Use Find for older ones.`}</p>}
+        {showDelivered && <p className="text-[12px] text-[#5F6675] text-center mt-3">Delivered shipments leave this list 30 days after delivery. Use Find for older ones.</p>}
+        {chosen.length > 0 && <SelectionBar rows={chosen} onClear={() => setTicked(new Map())} onPrint={doc => setPrintAsk({ doc, rows: chosen })} />}
+    </>;
+
     const popups = <>
         <Modal id="formModal" open={fOpen} onClose={() => setFOpen(false)} panelClassName="max-w-3xl" form={{ id: 'shipForm', noValidate: true, onSubmit: saveForm }}>
             <div className="flex justify-between items-start pb-4 border-b border-gray-100 gap-4">
@@ -634,224 +883,14 @@ export function Shipments() {
             </div>
         </Modal>
 
+        <PrintManyModal ask={printAsk} onClose={() => setPrintAsk(null)} />
         <ShipmentDrawer awb={drawerAwb} version={drawerVer} onClose={closeDrawer} actions={cardActions} />
-    </>;
-
-    const tools = (
-                    <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2">
-                        <select id="workBranch" className={`field pill col-span-2 sm:!w-auto !py-2.5${isAdmin && branches.length ? '' : ' hidden'}`} aria-label="Branch for new shipments" value={workBranchV}
-                            onChange={e => {
-                                setWorkBranchV(e.target.value); workBranchRef.current = e.target.value;
-                                try { localStorage.setItem('alfarha_work_branch', e.target.value); } catch { /* ignore */ }
-                                const w = waitingOrder.current;
-                                if (w && e.target.value) reviewOrder(w.no, w.mode);
-                            }}>
-                            {isAdmin && branches.length > 0 && <><option value="">Branch for new shipments…</option>{branchOpts}</>}
-                        </select>
-                        <button id="syncBtn" type="button" className={`btn btn-light${session.role() !== 'staff' ? '' : ' hidden'}`} title="Pull latest tracking from SMSA, Aramex, DHL and 17Track" disabled={syncing} onClick={() => syncCarriers()}>
-                            <Icon name="sync" />
-                            <span>Sync carriers</span>
-                        </button>
-                        <button type="button" className="btn btn-light" onClick={openCsv}>
-                            <Icon name="upload" />
-                            Upload CSV
-                        </button>
-                        <button type="button" className="btn btn-coral col-span-2 sm:col-span-1" onClick={() => openBook()}>
-                            <Icon name="plus" />
-                            New Shipment
-                        </button>
-                    </div>
-    );
-    const filterFields = (
-                        <div className="grid grid-cols-1 sm:grid-cols-3 lg:flex gap-2">
-                            <input id="search" type="search" placeholder="Search AWB, name, country…" className="field pill lg:!w-60 !py-2.5" value={search}
-                                onChange={e => { setSearch(e.target.value); clearTimeout(searchT.current); searchT.current = setTimeout(loadList, 350); }} />
-                            <select id="statusFilter" className="field pill lg:!w-48 !py-2.5" aria-label="Filter by status" value={statusF} onChange={e => { setStatusF(e.target.value); setCat(''); }}>
-                                <option value="">All statuses</option>
-                                {statusGroups.map(([g, items]) => <optgroup key={g} label={g}>{items.map(s => <option key={s.code} value={s.code}>{s.label}</option>)}</optgroup>)}
-                            </select>
-                            <select id="branchFilter" className={`field pill lg:!w-44 !py-2.5${isAdmin && branches.length ? '' : ' hidden'}`} aria-label="Filter by branch" value={branchF} onChange={e => setBranchF(e.target.value)}>
-                                {isAdmin && branches.length > 0 && <><option value="">All branches</option>{branchOpts}</>}
-                            </select>
-                        </div>
-    );
-    const quickAdd = (
-                <section className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 mb-5">
-                    <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                        <div>
-                            <div className="flex items-center gap-2"><span className="font-extrabold text-xs uppercase tracking-wider">Quick add from Al-Farha Online</span><span className="w-2 h-2 rounded-full bg-coral-500"></span></div>
-                            <p className="text-[11px] text-gray-400 mt-1">Scan an order — you'll review and can edit the details before it's added.</p>
-                        </div>
-                        <div className="seg w-full sm:w-auto" role="group" aria-label="How the parcel arrives">
-                            <button type="button" data-intake="drop_off" aria-pressed={intake === 'drop_off'} className="flex-1" onClick={() => setIntake('drop_off')}>Drop-off</button>
-                            <button type="button" data-intake="pickup" aria-pressed={intake === 'pickup'} className="flex-1" onClick={() => setIntake('pickup')}>Pickup</button>
-                        </div>
-                    </div>
-                    <form id="scanForm" className="flex flex-col sm:flex-row gap-2" onSubmit={scanSubmit}>
-                        <ScanInput ref={scanInput} mode="submit" inputProps={{ id: 'scanInput', className: 'field scan', placeholder: 'Scan order no.', autoComplete: 'off', 'aria-label': 'Order number' }} />
-                        <button className="btn btn-dark">{'Fetch & review'}</button>
-                    </form>
-                    <details className="mt-3">
-                        <summary className="cursor-pointer text-[11px] font-bold text-gray-500">Bulk: import a list without review</summary>
-                        <div className="flex flex-col sm:flex-row gap-2 mt-2">
-                            <textarea id="bulkInput" rows={3} className="field" placeholder="Order numbers — one per line or comma separated" value={bulkText} onChange={e => setBulkText(e.target.value)}></textarea>
-                            <button id="bulkBtn" type="button" className="btn btn-light self-start" onClick={bulkImport}>Import list</button>
-                        </div>
-                        <ul id="bulkLog" className="space-y-1.5 mt-3 max-h-48 overflow-y-auto custom-scrollbar text-[11px]">
-                            {bulkLog.map((r, i) => <li key={i} className="flex justify-between bg-white rounded-xl px-3 py-2 border border-gray-100"><b>{r.awb || r.order_no}</b><span className={`pill-tag ${r.result === 'error' ? 'pill-coral' : r.result === 'imported' ? 'pill-green' : 'pill-amber'}`}>{r.result === 'error' ? r.error : r.result}</span></li>)}
-                        </ul>
-                    </details>
-                </section>
-    );
-
-    // ---------- phones: Find — one search box, the list as cards (tap → the shipment card), tools folded away ----------
-    const kind = (b: any) => b.current_status_code === 'CANCELLED' || b.current_stage >= 8 ? 'done' : statusInfo.current[b.current_status_code]?.is_exception ? 'issues' : 'active';
-    const shown = list || [];
-    const plus = (a?: any[]) => (a ? `${a.length}${a.length === 100 ? '+' : ''}` : '…');
-    const pickView = (v: typeof view) => {
-        setView(v);
-        // a tab shows its own list: leave the search / status filter
-        if (searching) { clearTimeout(searchT.current); setSearch(''); setStatusF(''); setCat(''); filters.current = { ...filters.current, search: '', statusF: '', cat: '' }; loadList(); }
-    };
-    const emptyText = searching ? (search.trim() ? `Nothing matches “${search.trim()}”.` : 'No shipments with this status.')
-        : view === 'delivered' ? `Nothing delivered in the last 30 days.` : view === 'lastmile' ? 'Nothing out for delivery.' : view === 'issues' ? 'No shipments with an issue.' : 'No active shipments.';
-    const onFind = (e: React.FormEvent) => {
-        e.preventDefault();
-        clearTimeout(searchT.current);
-        // read the box itself: a camera scan fills it and submits before React has the new value
-        const v = ((e.currentTarget as HTMLFormElement).querySelector('input') as HTMLInputElement).value.trim();
-        filters.current.search = v;
-        loadList().then(() => { const hit = listCache.current.find(b => b.awb.toUpperCase() === clean(v)); if (hit) openDrawer(hit.awb); });
-    };
-    const findPhone = <>
-        <PhoneHero kicker={!lists ? 'Loading…' : searching ? `${plus(list || [])} found · ${catLabel || 'all shipments'}` : view === 'delivered' ? 'Delivered in the last 30 days' : view === 'lastmile' ? 'Out for delivery' : `Active shipments${filters.current.branchF ? ' · filtered' : ''}`} title="Find a shipment"
-            stats={[{ id: 'active', n: lists ? lists.total ?? lists.active.length : undefined, label: 'Active' },
-                { id: 'issues', n: lists ? lists.issuesTotal ?? lists.active.filter(b => kind(b) === 'issues').length : undefined, label: 'Issues', tone: 'text-[#F59E8C]' },
-                { id: 'lastmile', n: lists ? lists.lastmileTotal ?? lists.lastmile?.length : undefined, label: 'Out for delivery', tone: 'text-amber-200' },
-                { id: 'delivered', n: lists?.delivered.length, label: 'Delivered', tone: 'text-emerald-300' }]}
-            active={searching ? '' : view} onPick={id => pickView(id as typeof view)}>
-            <form onSubmit={onFind} role="search">
-                <ScanInput mode="submit" inputProps={{ id: 'findInput', type: 'search', className: 'field scan !h-12 !rounded-2xl !border-0 !bg-white !text-gray-900 placeholder:text-gray-400', placeholder: 'AWB, name or phone', autoComplete: 'off', 'aria-label': 'Find a shipment', enterKeyHint: 'search',
-                        value: search, onChange: (e: React.ChangeEvent<HTMLInputElement>) => { setSearch(e.target.value); clearTimeout(searchT.current); searchT.current = setTimeout(loadList, 350); } }} />
-            </form>
-        </PhoneHero>
-
-        <ul className="flex flex-col gap-2.5 mt-5" data-find-list>
-            {!list ? <CardsSkeleton />
-                : shown.length ? shown.map(b => {
-                    const k = kind(b);
-                    return (
-                        <li key={b.awb} data-find={b.awb} className="rounded-[1.5rem] bg-white p-4 shadow-[0_10px_30px_-18px_rgba(17,24,39,0.35)] active:bg-[#F8F8FA]" onClick={() => openDrawer(b.awb)}>
-                            <div className="flex items-start justify-between gap-3">
-                                <div className="min-w-0">
-                                    <p className="font-mono text-[15px] font-extrabold tracking-tight truncate">{b.awb}</p>
-                                    <p className="text-[11px] text-gray-400 truncate">{[b.dest_city, b.dest_country].filter(Boolean).join(', ') || 'No destination'}</p>
-                                </div>
-                                <span className={`pill-tag flex-shrink-0 max-w-[48%] !whitespace-normal text-right leading-tight ${b.current_status_code === 'CANCELLED' ? 'pill-gray' : k === 'done' ? 'pill-green' : k === 'issues' ? 'pill-amber' : 'pill-coral'}`}>{b.current_status || 'New'}</span>
-                            </div>
-                            <div className="flex items-center gap-2 mt-3 text-[12px] min-w-0">
-                                <span className="truncate text-gray-500 min-w-0 flex-1 text-right">{b.shipper || '—'}</span>
-                                <Svg cls="w-3.5 h-3.5 text-gray-300 flex-shrink-0" d='<path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14m-5-5l5 5-5 5"/>' />
-                                <span className="truncate font-bold text-gray-900 min-w-0 flex-1">{b.consignee || '—'}</span>
-                            </div>
-                            <div className="flex items-center justify-between gap-2 mt-3 pt-3 border-t border-gray-100">
-                                <p className="text-[11px] text-gray-400 truncate min-w-0">{`${b.weight ?? '—'} kg · ${b.pieces ?? '—'} pcs · ${b.delivered_on ? `delivered ${new Date(b.delivered_on).toLocaleDateString([], { day: 'numeric', month: 'short' })}` : new Date(b.booked_at).toLocaleDateString([], { day: 'numeric', month: 'short' })}`}{b.intake_mode === 'pickup' ? ' · Pickup' : ''}{b.booked_branch && b.branch_code && b.booked_branch !== b.branch_code ? ` · now at ${b.branch_code}` : isAdmin && b.branch_code ? ` · ${b.branch_code}` : ''}</p>
-                                <div className="flex items-center gap-1.5 flex-shrink-0" onClick={e => e.stopPropagation()} data-menu-root="">
-                                    {b.shipper_phone && <button type="button" onClick={() => whatsapp(b.awb)} aria-label={`WhatsApp the sender of ${b.awb}`} className="icon-btn !w-9 !h-9 bg-emerald-50 !text-emerald-600"><Icon name="message" cls="w-4 h-4" /></button>}
-                                    <PageLink page="status-update.html" search={`?awb=${encodeURIComponent(b.awb)}`} aria-label={`Update status of ${b.awb}`} className="icon-btn !w-9 !h-9 bg-[#F4F4F6]"><Icon name="refresh" cls="w-4 h-4" /></PageLink>
-                                    <button type="button" onClick={e => rowMenu(e.currentTarget, b.awb)} aria-label={`Actions for ${b.awb}`} className="icon-btn !w-9 !h-9 bg-[#F4F4F6]"><Icon name="more" cls="w-4 h-4" /></button>
-                                </div>
-                            </div>
-                        </li>);
-                }) : <li className="rounded-[1.5rem] border-2 border-dashed border-gray-200 p-6 text-center text-xs text-gray-400">{emptyText}</li>}
-        </ul>
-        {list?.length === 100 && <p className="text-[11px] text-gray-400 text-center mt-3">Showing the latest 100. Search to find older ones.</p>}
-        {!searching && view === 'delivered' && <p className="text-[11px] text-gray-400 text-center mt-3">Delivered shipments leave this list 30 days after delivery. Search to find older ones.</p>}
-
-        <details className="mt-5 bg-[#F8F8FA] rounded-[2rem] p-4 group" data-find-tools>
-            <summary className="list-none flex items-center justify-between cursor-pointer">
-                <span className="text-[13px] font-extrabold">Filters &amp; tools</span>
-                <span className="text-[11px] font-bold text-gray-400 group-open:hidden">Status, branch, CSV, Al-Farha Online</span>
-            </summary>
-            <div className="flex flex-col gap-3 mt-4">
-                {filterFields}
-                {tools}
-            </div>
-            <div className="mt-4">{quickAdd}</div>
-        </details>
     </>;
 
     return (
         <AppFrame after={popups}>
             <div className="flex-1 overflow-y-auto pr-1 custom-scrollbar">
-                {phone ? findPhone : <>
-                <section className="flex flex-col xl:flex-row xl:items-center justify-between pb-6 mb-6 border-b border-gray-100 gap-4">
-                    <div className="page-badge flex items-center gap-3.5 bg-[#F8F8FA] p-1.5 pr-5 rounded-full border border-gray-200/70 shadow-sm self-start">
-                        <div className="w-10 h-10 rounded-full bg-[#111827] text-white flex items-center justify-center">
-                            <Svg cls="w-4 h-4" d='<path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"></path>' />
-                        </div>
-                        <div>
-                            <div className="flex items-center gap-2"><span className="text-xs font-extrabold tracking-tight">{'Shipments & AWB'}</span><span className="w-1.5 h-1.5 rounded-full bg-coral-500"></span></div>
-                            <p className="text-[10px] font-medium text-gray-400 leading-tight mt-0.5">Add • Import • Edit • Track</p>
-                        </div>
-                    </div>
-                    {tools}
-                </section>
-
-                {quickAdd}
-
-                <section className="bg-[#F8F8FA] rounded-[2rem] p-4 lg:p-6">
-                    <div className="flex flex-col lg:flex-row gap-3 lg:items-center justify-between mb-4">
-                        <div className="flex flex-wrap items-center gap-3">
-                            <span className="font-extrabold text-xs uppercase tracking-wider">Shipments</span>
-                            <div className="seg whitespace-nowrap" role="group" aria-label="Which shipments" data-ship-view>
-                                <button type="button" data-view="active" aria-pressed={!searching && (view === 'active' || view === 'issues')} onClick={() => pickView('active')}>{`Active · ${lists?.total ?? plus(lists?.active)}`}</button>
-                                <button type="button" data-view="lastmile" aria-pressed={!searching && view === 'lastmile'} onClick={() => pickView('lastmile')}>{`Out for Delivery · ${lists?.lastmileTotal ?? plus(lists?.lastmile)}`}</button>
-                                <button type="button" data-view="delivered" aria-pressed={showDelivered} onClick={() => pickView('delivered')}>{`Delivered · ${plus(lists?.delivered)}`}</button>
-                            </div>
-                            {searching && <span id="listCount" className="pill-tag pill-gray">{`${plus(list || [])} found · ${catLabel || 'all shipments'}`}</span>}
-                        </div>
-                        {filterFields}
-                    </div>
-                    <div className="bg-white rounded-[1.5rem] border border-gray-100 overflow-x-auto custom-scrollbar max-lg:bg-transparent max-lg:border-0">
-                        <table className="rtable w-full text-xs min-w-[820px]">
-                            <thead><tr className="text-[10px] text-gray-400 uppercase text-left border-b border-gray-100">
-                                <th className="p-3 pl-4 font-extrabold">AWB</th><th className="p-3 font-extrabold">Branch</th><th className="p-3 font-extrabold">Sender / Receiver</th>
-                                <th className="p-3 font-extrabold">Destination</th><th className="p-3 font-extrabold text-right">Wt / Pcs</th>
-                                <th className="p-3 font-extrabold">Status</th><th className="p-3 font-extrabold text-right">{showDelivered ? 'Delivered' : 'Booked'}</th><th className="p-3 w-12"></th>
-                            </tr></thead>
-                            <tbody id="rows" className="divide-y divide-gray-100">
-                                {!list ? <RowsSkeleton cols={8} />
-                                    : list.length ? list.map(b => (
-                                        <tr key={b.awb} className="hover:bg-[#F8F8FA] cursor-pointer" onClick={() => openDrawer(b.awb)}>
-                                            <td className="cell-main p-3 pl-4" data-label="AWB">
-                                                <div className="flex items-center gap-2 flex-wrap">
-                                                    <span className="font-extrabold whitespace-nowrap text-[13px]">{b.awb}</span>
-                                                    {b.intake_mode === 'pickup' && <span className="pill-tag pill-coral">Pickup</span>}
-                                                    {b.source === 'manual' && <span className="pill-tag pill-gray">Manual</span>}
-                                                </div>
-                                            </td>
-                                            <td className="p-3" data-label="Branch"><span className="pill-tag pill-gray">{b.branch_code || '—'}</span>{b.booked_branch && b.branch_code && b.booked_branch !== b.branch_code && <span className="block text-[9px] text-gray-400 mt-1 font-bold">{`Booked at ${b.booked_branch}`}</span>}</td>
-                                            <td className="p-3 max-w-[240px]" data-label="Shipper / Consignee">
-                                                <p className="truncate text-gray-500">{b.shipper || '—'}</p>
-                                                <p className="truncate font-bold">{b.consignee || '—'}</p>
-                                            </td>
-                                            <td className="p-3 text-gray-500" data-label="Destination">{[b.dest_city, b.dest_country].filter(Boolean).join(', ') || '—'}</td>
-                                            <td className="p-3 text-right whitespace-nowrap" data-label="Wt / Pcs">{`${b.weight ?? '—'} kg · ${b.pieces ?? '—'}`}</td>
-                                            <td className="p-3" data-label="Status">{statusPill(b)}<span className="block text-[9px] text-gray-400 mt-1 font-bold">{STAGES[b.current_stage] || ''}</span></td>
-                                            <td className="p-3 text-right text-gray-400 whitespace-nowrap" data-label={showDelivered ? 'Delivered' : 'Booked'}>{new Date(showDelivered && b.delivered_on ? b.delivered_on : b.booked_at).toLocaleDateString()}</td>
-                                            <td className="cell-menu p-3 relative" data-menu-root="" onClick={e => e.stopPropagation()}>
-                                                <button type="button" onClick={e => rowMenu(e.currentTarget, b.awb)} aria-label={`Actions for ${b.awb}`} className="icon-btn"><Icon name="more" cls="w-5 h-5" /></button>
-                                            </td>
-                                        </tr>
-                                    )) : searching || showDelivered || view === 'lastmile' ? <tr><td colSpan={8} className="cell-empty p-8 text-center text-gray-400">{emptyText}</td></tr>
-                                    : <EmptyRow cols={8} icon="box" title="No active shipments" hint="Book one at the counter, scan an Al-Farha Online order above, or upload a list (CSV)." action={{ label: 'Book a shipment', page: 'booking.html' }} />}
-                            </tbody>
-                        </table>
-                    </div>
-                    {searching && list?.length === 100 && <p className="text-[11px] text-gray-400 text-center mt-3">Showing the latest 100. Search to find older ones.</p>}
-                </section>
-                </>}
+                {phone ? findPhone : computer}
             </div>
         </AppFrame>
     );

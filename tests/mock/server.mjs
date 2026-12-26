@@ -636,14 +636,31 @@ http.createServer((req, res) => {
     if (j.action==='create_many') return send({ results: j.rows.map(r=>({awb:r.awb,result:'imported'})) });
     send({ results: j.order_nos.map((o,i)=> o.startsWith('BAD') ? {order_no:o,result:'error',error:'Order not found (HTTP 404).'} : {order_no:o,awb:o,result: i%2?'refreshed':'imported',consignee:'Fathima S.',dest_country:'India',weight:12.5,pieces:3}) }); }); return; }
   if (u.pathname === '/api/bookings') {
+    const LOADS = [{ id: 1, kind: 'mawb', mode: 'air', mawb: '910-48219046', flight_no: 'WY 203', carrier: 'Oman Air', departure_date: '2026-12-26', dest_country: 'India', origin_branch: 'ALFHO', closed: true, can_open: true },
+      { id: 2, kind: 'mawb', mode: 'air', mawb: 'GR100MANIEGL02', carrier: 'Eagle', dest_country: 'India', origin_branch: 'ALFSLL', closed: false, can_open: true },
+      { id: 3, kind: 'container', mode: 'sea', mawb: 'ALF37GR37EGL', vessel: 'MSC Aurora', departure_date: '2026-12-20', dest_country: 'India', origin_branch: 'ALFSLL', closed: false, can_open: true }];
+    // extra=1: loads and payment, and a load's number in the search
+    const dress = (list) => u.searchParams.get('extra') !== '1' ? list : list.map((b, i) => { const n = Number(b.awb.slice(-2)) || i, L = n % 4 === 3 ? [] : n % 4 === 2 ? [{ ...LOADS[0], pieces: [1] }, { ...LOADS[2], pieces: [2] }] : [LOADS[n % 4]];
+      return { ...b, loads: L, pay: n % 5 === 4 ? null : { currency: 'OMR', total: 20.5 + n, balance: [0, 20.5 + n, 5.5, 0][n % 4] } }; });
+    const plain = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (u.searchParams.get('awbs')) { const as = u.searchParams.get('awbs').split(',');
+      if (u.searchParams.get('for') !== 'print') return send(({ bookings: as.map((awb, i) => ({ awb, consignee: 'Fathima S.', pieces: 1 + i % 3, current_status: 'Received at Branch' })) }));
+      return send({ items: as.map((awb, i) => ({ booking: { awb, booked_at: new Date().toISOString(), cargo_type_code: '1', shipper: 'Abdul Rahman', shipper_phone: '+968 9000 0000', consignee: 'Fathima S.', consignee_phone: '+91 90000 00000', dest_city: 'Kochi', dest_country: 'India', dest_country_code: 'IN', origin_country: 'Oman', pieces: 1 + i % 3, weight: 22, boxes: Array.from({ length: 1 + i % 3 }, () => ({ weight: 11, l: 40, w: 30, h: 30 })), receiver_parts: { house: 'Rose Villa', pin: '682001' } },
+        invoice: { invoice_no: 'INV-' + (i + 1), currency: 'OMR', lines: [{ description: 'Freight', qty: 1, rate: 39.7, amount: 39.7 }], total: 39.7 }, branch: { branch_name: 'Al-Farha Cargo Salalah', phone_number: '+968 2329 0000', location: 'Salalah', country: 'Oman', currency: 'OMR' }, esign: { state: 'none' } })) }); }
+    if (u.searchParams.get('extra') === '1' && u.searchParams.get('q')) {
+      const q = plain(u.searchParams.get('q')), term = u.searchParams.get('q').toLowerCase(), rows = dress(dash('super_admin').latest.map((x, i) => ({ ...x, shipper: 'Abdul Rahman', weight: 10 + i, pieces: 1 + i % 3, current_stage: 1 })));
+      const hit = q.length >= 4 && /\d/.test(q) ? LOADS.filter(l => plain(l.mawb).includes(q)) : [];
+      const found = hit.length ? rows.filter(b => b.loads.some(l => hit.some(h => h.id === l.id))) : rows.filter(b => [b.awb, b.consignee, b.shipper, b.dest_country].join(' ').toLowerCase().includes(term));
+      return send(hit.length ? { bookings: found, loads: hit.map(h => ({ ...h, shipments: found.filter(b => b.loads.some(l => l.id === h.id)).length })) } : { bookings: found, total: found.length });
+    }
     const all = dash('super_admin').latest.map((x,i)=>({...x, shipper:'Abdul Rahman', weight: 10+i, pieces: 1+i%3, current_stage: x.current_status_code==='DELIVERED'?8:1, intake_mode: i==1?'pickup':'drop_off'})).map((x,i)=> i==3||i==6 ? {...x, current_stage:7, current_status: i==3?'Out for Delivery':'Assigned Delivery Agent', current_status_code: i==3?'OUT_FOR_DELIVERY':'ASSIGNED_DELIVERY_AGENT'} : x);
     if (u.searchParams.get('view') === 'counts') return send({ counts: { BOOKED: 45, RECEIVED_BRANCH: 17, SORTING: 46, EXPORT_CUSTOMS: 64, DEPARTED_ORIGIN: 144, IN_TRANSIT: 4, IMPORT_CUSTOMS: 35, OUT_FOR_DELIVERY: 2, DELIVERED: 46, ON_HOLD: 3, CUSTOMS_HOLD: 5, CANCELLED: 2 } });
-    if (u.searchParams.get('status')) { const c = u.searchParams.get('status').split(','); return send({ bookings: all.map((b, i) => ({ ...b, current_status_code: c[i % c.length], current_status: c[i % c.length].replace(/_/g, ' ') })) }); }
+    if (u.searchParams.get('status')) { const c = u.searchParams.get('status').split(','); return send({ bookings: dress(all).map((b, i) => ({ ...b, current_status_code: c[i % c.length], current_status: c[i % c.length].replace(/_/g, ' ') })) }); }
     const view = u.searchParams.get('view'), done = b => b.current_stage >= 8 || b.current_status_code === 'CANCELLED';
-    if (view === 'lastmile') { const lm = all.filter(b => b.current_stage === 7); return send({ bookings: lm, total: lm.length }); }
-    if (view === 'active') { const act = all.filter(b => !done(b) && b.current_stage !== 7); const iss = act.filter(b => /HOLD|FAIL|RETURN/.test(b.current_status_code || '')); return send({ bookings: act, total: act.length + 188, issues: iss, issues_total: iss.length }); }
-    if (view === 'delivered') return send({ bookings: all.filter(b => b.current_stage >= 8 && b.current_status_code !== 'CANCELLED').map(b => ({ ...b, delivered_on: new Date(Date.now() - 2 * 864e5).toISOString() })) });
-    return send({ bookings: all });
+    if (view === 'lastmile') { const lm = all.filter(b => b.current_stage === 7); return send({ bookings: dress(lm), total: lm.length }); }
+    if (view === 'active') { const act = all.filter(b => !done(b) && b.current_stage !== 7); const iss = act.filter(b => /HOLD|FAIL|RETURN/.test(b.current_status_code || '')); return send({ bookings: dress(act), total: act.length + 188, issues: iss, issues_total: iss.length }); }
+    if (view === 'delivered') return send({ bookings: dress(all).filter(b => b.current_stage >= 8 && b.current_status_code !== 'CANCELLED').map(b => ({ ...b, delivered_on: new Date(Date.now() - 2 * 864e5).toISOString() })) });
+    return send({ bookings: dress(all) });
   }
   if (u.pathname === '/api/branches') return send(req.method==='GET' ? { branches: [{id:'b1',branch_code:'ALFSLL',branch_name:'Al-Farha Cargo Salalah',booking_code:'1',country:'Oman',location:'Salalah',state:'Dhofar',postal_code:'211',address:'Al Saada St, Salalah, Dhofar, 211, Oman',phone_number:'+968 23290000',manager_name:'Fathima Salim',manager_id:'2',status:'Optimal',currency:'OMR',tax_name:'VAT',tax_rate:5,is_hub:true},{id:'b2',branch_code:'ALFSNY',branch_name:'Al-Farha Cargo Sannayya',booking_code:'2',country:'Oman',location:'Salalah',state:'Dhofar',phone_number:'+968 23291111',manager_name:'Unassigned',status:'Optimal',currency:'OMR',tax_name:'VAT',tax_rate:5,is_hub:false},{id:'b3',branch_code:'ALFKNR',branch_name:'Al-Farha Kannur',booking_code:'3',country:'India',location:'Kannur',state:'Kerala',phone_number:'+91 9876543210',manager_name:'Rashid Ali',status:'Dismissed',currency:'INR',tax_name:'GST',tax_rate:18,is_hub:false}], managers: [{id:'2',full_name:'Fathima Salim'},{id:'3',full_name:'Rashid Ali'}] } : { success: true });
   if (u.pathname === '/api/profile') return send({ profile: { full_name: 'Test User', role } });

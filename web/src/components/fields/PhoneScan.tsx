@@ -24,7 +24,8 @@ function closeLink(id: string) {
     } catch { /* ignore */ }
 }
 
-export function PhoneScanButton({ label, onCode }: { label: string; onCode: (code: string) => void }) {
+/** `place`: where the button sits; inside a scan box unless the page says otherwise */
+export function PhoneScanButton({ label, onCode, place = 'hidden sm:flex absolute right-[3.25rem] top-1/2 -translate-y-1/2 w-10 h-10' }: { label: string; onCode: (code: string) => void; place?: string }) {
     const [state, setState] = useState<State>('idle');
     const [count, setCount] = useState(0);
     const [last, setLast] = useState<{ code: string; ok: boolean; msg: string } | null>(null);
@@ -90,7 +91,7 @@ export function PhoneScanButton({ label, onCode }: { label: string; onCode: (cod
             <button type="button" onClick={on ? stop : start} aria-pressed={on}
                 aria-label={on ? 'Stop using the phone as scanner' : 'Use phone as scanner'} title={on ? 'Phone scanner on: click to stop' : 'Use phone as scanner'}
                 data-phone-scan={state}
-                className={`hidden sm:flex absolute right-[3.25rem] top-1/2 -translate-y-1/2 w-10 h-10 rounded-full items-center justify-center transition-colors ${state === 'paired' ? 'bg-emerald-500 text-white' : state === 'waiting' ? 'bg-amber-400 text-white animate-pulse' : 'bg-[#F1F1F4] text-gray-600 hover:bg-[#E86D58] hover:text-white'}`}>
+                className={`${place} rounded-full items-center justify-center transition-colors ${state === 'paired' ? 'bg-emerald-500 text-white' : state === 'waiting' ? 'bg-amber-400 text-white animate-pulse' : 'bg-[#F1F1F4] text-gray-600 hover:bg-[#E86D58] hover:text-white'}`}>
                 <Svg d={PHONE_ICON} cls="w-[18px] h-[18px]" />
             </button>
             {on && createPortal(

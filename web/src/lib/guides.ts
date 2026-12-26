@@ -53,7 +53,7 @@ export const GUIDES: Guide[] = [
         { page: 'super-dashboard.html', text: t('Enter the amount (full or part), choose cash, card or bank, and save. The receipt is made for you.', 'തുക നൽകുക (മുഴുവനോ ഭാഗികമോ), ക്യാഷ്, കാർഡ് അല്ലെങ്കിൽ ബാങ്ക് തിരഞ്ഞെടുത്ത് സേവ് ചെയ്യുക. രസീത് തനിയെ ഉണ്ടാകും.', 'रक़म लिखें (पूरी या कुछ), कैश, कार्ड या बैंक चुनें और सेव करें। रसीद अपने-आप बन जाएगी।', 'أدخل المبلغ (كاملاً أو جزءاً)، اختر نقداً أو بطاقة أو تحويلاً، ثم احفظ. يُنشأ الإيصال تلقائياً.') }
     ] },
     { id: 'find', icon: '🔍', title: t('Find a shipment', 'ഒരു ഷിപ്പ്മെന്റ് കണ്ടെത്താം', 'शिपमेंट ढूँढें', 'البحث عن شحنة'), steps: [
-        { page: 'shipments.html', target: '#search', text: t('Type the AWB, a name or a phone number.', 'AWB, പേര് അല്ലെങ്കിൽ ഫോൺ നമ്പർ ടൈപ്പ് ചെയ്യുക.', 'AWB, नाम या फ़ोन नंबर लिखें।', 'اكتب رقم AWB أو الاسم أو رقم الهاتف.') },
+        { page: 'shipments.html', target: '#search, #findBtn', text: t('Type the AWB, a name or a phone number.', 'AWB, പേര് അല്ലെങ്കിൽ ഫോൺ നമ്പർ ടൈപ്പ് ചെയ്യുക.', 'AWB, नाम या फ़ोन नंबर लिखें।', 'اكتب رقم AWB أو الاسم أو رقم الهاتف.') },
         { page: 'shipments.html', target: '#rows', text: t('Tap a shipment to open its card: tracking, print, payment, packing list.', 'ഒരു ഷിപ്പ്മെന്റ് അമർത്തിയാൽ അതിന്റെ കാർഡ് തുറക്കും: ട്രാക്കിംഗ്, പ്രിന്റ്, പേയ്മെന്റ്, പാക്കിംഗ് ലിസ്റ്റ്.', 'शिपमेंट पर टैप करें, उसका कार्ड खुलेगा: ट्रैकिंग, प्रिंट, पेमेंट, पैकिंग लिस्ट।', 'اضغط على الشحنة لفتح بطاقتها: التتبع، الطباعة، الدفع، قائمة التعبئة.') }
     ] },
     { id: 'pickup', icon: '🚚', title: t('Add a pickup request', 'പിക്കപ്പ് അഭ്യർത്ഥന ചേർക്കാം', 'पिकअप रिक्वेस्ट जोड़ें', 'إضافة طلب استلام'), steps: [

@@ -93,6 +93,15 @@ export function StatusUpdate() {
         toast(true, `MAWB ${mawb}: ${fresh.length} shipment${fresh.length === 1 ? '' : 's'} added${fresh.length < d.items.length ? ` (${d.items.length - fresh.length} already in the batch)` : ''}.`);
         return true;
     }
+    // ticked in All shipments: they come in together, whole (the boxes can still be changed on each one)
+    async function addTicked(awbs: string[]) {
+        try {
+            const got: { awb: string; consignee?: string; current_status?: string; pieces?: number }[] = [];
+            for (let i = 0; i < awbs.length; i += 50) got.push(...(await api<{ bookings: typeof got }>('/api/bookings?' + new URLSearchParams({ awbs: awbs.slice(i, i + 50).join(','), for: 'pick' }))).bookings);
+            batch.current = awbs.map(awb => { const b = got.find(x => x.awb === awb); return b ? { awb, consignee: b.consignee, status: b.current_status, pieces: null, total: Number(b.pieces) || 1 } : { awb, error: 'Shipment not found.' }; });
+            rerender();
+        } catch (e) { toast(false, (e as Error).message); }
+    }
     const onScan = (e: React.FormEvent) => { e.preventDefault(); const el = scan.current!; const v = el.value; el.value = ''; el.focus(); addAwb(v); };
     const addPasted = async () => { const list = paste.split(/[\s,;]+/).filter(Boolean); setPaste(''); for (const a of list) await addAwb(a); };
     const removeItem = (b: Item) => { batch.current = batch.current.filter(x => x !== b); rerender(); };
@@ -147,6 +156,8 @@ export function StatusUpdate() {
             }
             const pre = params.get('awb');
             if (pre) addAwb(pre);
+            const many = [...new Set((params.get('awbs') || '').split(',').map(clean).filter(Boolean))];
+            if (many.length) addTicked(many);
             scan.current?.focus();
         })();
         // eslint-disable-next-line react-hooks/exhaustive-deps

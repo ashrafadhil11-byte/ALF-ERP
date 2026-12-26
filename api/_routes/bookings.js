@@ -3,6 +3,9 @@
 //                                         view=active: not delivered, not cancelled, not in the last mile
 //                                         view=lastmile: "Out for Delivery" — with the local delivery team (stage 7, not an exception)
 //                                         view=delivered: delivered in the last 30 days (with delivered_on)
+//                                         extra=1: with each shipment's loads and payment, and q also finds a load
+//                                         number (MAWB, container, truck, bag): its shipments, and `loads` for the card
+//   GET    ?awbs=A,B&for=pick|print         several at once: for Update status / Loads, or to print them (sign=1: with signatures)
 //   GET    ?awb=XXX                       one booking + tracking timeline
 //   GET    ?customer_status=XXX           what the customer sees on the tracking site (for the WhatsApp status update)
 //   POST   { action:'preview', order_no, branch? }            fetch from Al-Farha Online, NOT saved — for review
@@ -28,15 +31,20 @@ import { customerUpdates } from '../_lib/customerEmail.js';
 import { customerView } from '../_lib/customerView.js';
 import { validEmail } from '../_lib/customerEmail.js';
 import { esignSend, esignStatus } from '../_lib/esign.js';
+import { chunks, findLoads, loadItems, withLoadsAndPay } from '../_lib/shipmentLoads.js';
 import { branchMaterials, cartonLines, cleanCartons } from '../_lib/cartons.js';
 
 // not "active" any more (same list as dashboard_summary's "closed")
 const ACTIVE_CLOSED = ['DELIVERED', 'REVIEW_REQUESTED', 'REVIEWED', 'CANCELLED', 'RETURNED_TO_SHIPPER'];
 const MAX_IMPORT = 10;   // Al-Farha calls per request (time limit)
+const MAX_AWBS = 50;     // ticked shipments per request (the page asks again for more)
 const MAX_CSV = 100;     // rows per CSV request
 const CAN_DELETE = ['super_admin', 'head_office', 'branch_manager'];
 const enc = encodeURIComponent;
 const DELIVERED_DAYS = 30;   // the Delivered list keeps a shipment this long after delivery
+
+// countries staff type in short; every other name is matched as it is typed
+const COUNTRY_SHORT = { UAE: 'United Arab Emirates', KSA: 'Saudi Arabia', US: 'United States', USA: 'United States', AMERICA: 'United States', UK: 'United Kingdom', ENGLAND: 'United Kingdom' };
 
 class UserError extends Error {
     constructor(message, status = 400) { super(message); this.status = status; }
@@ -51,7 +59,7 @@ export default async function handler(req, res) {
 
     // Delivered in the last DELIVERED_DAYS days. The delivery day is delivered_at (set by the proof of delivery)
     // or, when a shipment was only marked Delivered, the time of its newest delivered-stage tracking event.
-    const recentlyDelivered = async (filters, cols, limit) => {
+    const recentlyDelivered = async (filters, cols, limit, keepId = false) => {
         const since = new Date(Date.now() - DELIVERED_DAYS * 864e5).toISOString();
         const [codes, done] = await Promise.all([
             fetch(`${rest}/statuses?stage=gte.8&is_exception=is.false&select=code`, { headers: serviceHeaders() }).then(r => (r.ok ? r.json() : [])),
@@ -67,7 +75,7 @@ export default async function handler(req, res) {
         const out = [];
         for (const { id, delivered_at, ...b } of done) {
             const ms = Math.max(...[delivered_at, latest.get(id)].filter(Boolean).map(t => Date.parse(t)));
-            if (ms >= Date.parse(since)) out.push({ ...b, delivered_on: new Date(ms).toISOString() });
+            if (ms >= Date.parse(since)) out.push({ ...(keepId ? { id } : {}), ...b, delivered_on: new Date(ms).toISOString() });
         }
         return out.sort((a, b) => (a.delivered_on < b.delivered_on ? 1 : -1)).slice(0, limit);
     };
@@ -188,6 +196,28 @@ export default async function handler(req, res) {
                 ]);
                 return res.status(200).json({ booking, invoice, branch });
             }
+            if (q.awbs) {
+                // the shipments ticked in All shipments; one this person may not open is left out
+                const awbs = [...new Set(String(q.awbs).split(',').map(cleanOrderNo).filter(Boolean))].slice(0, MAX_AWBS);
+                if (!awbs.length) throw new UserError('Choose at least one shipment.');
+                const print = q.for === 'print';
+                const found = (await getRows(`bookings?awb=in.(${enc(awbs.map(a => `"${a.replace(/["\\]/g, '')}"`).join(','))})&select=${print ? '*' : 'awb,consignee,pieces,current_status,branch_code,booked_branch'}`))
+                    .filter(b => isAdmin || b.branch_code === session.branch || b.booked_branch === session.branch)
+                    .sort((a, b) => awbs.indexOf(a.awb) - awbs.indexOf(b.awb));
+                if (!print) return res.status(200).json({ bookings: found });
+                if (!found.length) return res.status(200).json({ items: [] });
+                const [invoices, branches] = await Promise.all([
+                    getRows(`invoices?booking_id=in.(${found.map(b => b.id).join(',')})&status=neq.void&select=booking_id,invoice_no,issued_at,currency,lines,subtotal,tax,tax_rate,total,created_by_name`),
+                    getRows('branches?select=branch_code,branch_name,address,phone_number,currency,location,country')
+                ]);
+                const signed = new Map();
+                if (q.sign) for (const part of chunks(found, 10)) await Promise.all(part.map(async b => signed.set(b.awb, await esignStatus(b).catch(() => null))));
+                return res.status(200).json({ items: found.map(({ raw, ...booking }) => {
+                    const { booking_id, ...invoice } = invoices.find(i => i.booking_id === booking.id) || {};
+                    const { branch_code, ...branch } = branches.find(x => x.branch_code === (booking.booked_branch || booking.branch_code)) || {};
+                    return { booking, invoice: booking_id ? invoice : null, branch: branch_code ? branch : null, ...(q.sign ? { esign: signed.get(booking.awb) || null } : {}) };
+                }) });
+            }
             if (q.awb) {
                 const booking = await findBooking(q.awb);
                 const [ev, watch, bx] = await Promise.all([
@@ -212,13 +242,17 @@ export default async function handler(req, res) {
             // one status, or several with commas (a category)
             const wanted = String(q.status || '').split(',').map(x => x.trim()).filter(x => /^\w+$/.test(x));
             if (wanted.length) filters.push(wanted.length === 1 ? `current_status_code=eq.${enc(wanted[0])}` : `current_status_code=in.(${wanted.map(enc).join(',')})`);
+            const extra = q.extra === '1';
+            const dress = (list) => (extra ? withLoadsAndPay(list) : list);
+            const loadsHit = extra && q.q ? await findLoads(q.q) : [];
+            const loadFilters = loadsHit.length ? [...filters, ...(ors.length ? [`or=(${ors[0]})`] : [])] : [];   // same branch and status, before the words typed
             if (q.q) {
                 const term = String(q.q).replace(/[(),*%]/g, ' ').trim(); // keep PostgREST or-syntax intact
                 if (term) {
                     // a phone number: match its digits (numbers are saved with or without +968 / spaces)
                     const digits = term.replace(/\D/g, '');
                     const phone = digits.length >= 6 ? `,shipper_phone.ilike.*${enc(digits.slice(-8))}*,consignee_phone.ilike.*${enc(digits.slice(-8))}*` : '';
-                    ors.push(`awb.ilike.*${enc(term)}*,consignee.ilike.*${enc(term)}*,shipper.ilike.*${enc(term)}*,dest_country.ilike.*${enc(term)}*${phone}`);
+                    ors.push(`awb.ilike.*${enc(term)}*,consignee.ilike.*${enc(term)}*,shipper.ilike.*${enc(term)}*,dest_country.ilike.*${enc(COUNTRY_SHORT[term.toUpperCase().replace(/[.\s]/g, '')] || term)}*${phone}`);
                 }
             }
             // view=active     still moving: not Delivered, under review, Cancelled or Returned to Shipper, and not yet in the last mile
@@ -240,25 +274,36 @@ export default async function handler(req, res) {
             if (ors.length === 1) filters.push(`or=(${ors[0]})`);
             else if (ors.length) filters.push(`and=(${ors.map(o => `or(${o})`).join(',')})`);
             const limit = Math.min(200, parseInt(q.limit, 10) || 50);
-            const cols = 'awb,branch_code,booked_branch,booked_at,shipper,shipper_phone,consignee,dest_city,dest_country,package_type,weight,pieces,current_status,current_status_code,current_stage,intake_mode,source';
+            const cols = (extra && view !== 'delivered' ? 'id,' : '') + 'awb,branch_code,booked_branch,booked_at,shipper,shipper_phone,consignee,dest_city,dest_country,package_type,weight,pieces,current_status,current_status_code,current_stage,intake_mode,source';
             if (view === 'delivered') {
-                return res.status(200).json({ bookings: await recentlyDelivered(filters, cols, limit) });
+                return res.status(200).json({ bookings: await dress(await recentlyDelivered(filters, cols, limit, extra)) });
             }
+            const counted = { ...serviceHeaders(), Prefer: 'count=exact' };
+            const total = (r) => { const n = Number(String(r?.headers?.get?.('content-range') || '').split('/')[1]); return Number.isFinite(n) ? n : null; };
             if (view === 'active' || view === 'lastmile') {
                 // the real totals (not just the rows sent), and the shipments with an issue, so the phone's
                 // Active / Issues numbers match Home
-                const counted = { ...serviceHeaders(), Prefer: 'count=exact' };
-                const total = (r) => { const n = Number(String(r?.headers?.get?.('content-range') || '').split('/')[1]); return Number.isFinite(n) ? n : null; };
                 const exList = view === 'active' ? sts.filter(x => x.is_exception).map(x => enc(x.code)).join(',') : '';
                 const [r, ir] = await Promise.all([
                     fetch(`${rest}/bookings?${filters.join('&')}&select=${cols}&order=booked_at.desc&limit=${limit}`, { headers: counted }),
                     exList ? fetch(`${rest}/bookings?${filters.join('&')}&current_status_code=in.(${exList})&select=${cols}&order=booked_at.desc&limit=${limit}`, { headers: counted }) : null
                 ]);
-                const issues = ir?.ok ? await ir.json() : [];
-                return res.status(200).json({ bookings: r.ok ? await r.json() : [], total: total(r), issues, issues_total: ir ? (total(ir) ?? issues.length) : 0 });
+                const issues = ir?.ok ? (await ir.json()).map(({ id, ...b }) => b) : [];
+                return res.status(200).json({ bookings: await dress(r.ok ? await r.json() : []), total: total(r), issues, issues_total: ir ? (total(ir) ?? issues.length) : 0 });
             }
-            const r = await fetch(`${rest}/bookings?${filters.join('&')}&select=${cols}&order=booked_at.desc&limit=${limit}`, { headers: serviceHeaders() });
-            return res.status(200).json({ bookings: r.ok ? await r.json() : [] });
+            const r = await fetch(`${rest}/bookings?${filters.join('&')}&select=${cols}&order=booked_at.desc&limit=${limit}`, { headers: extra ? counted : serviceHeaders() });
+            const list = r.ok ? await r.json() : [];
+            if (!loadsHit.length) return res.status(200).json({ bookings: await dress(list), ...(extra ? { total: total(r) } : {}) });
+            // a load's number: its shipments first (also those past the usual limit), then anything else that matched
+            const inside = await loadItems(loadsHit);
+            const ids = [...new Set(inside.map(i => i.booking_id))];
+            const found = (await Promise.all(chunks(ids).map(c => getRows(`bookings?${[...loadFilters, `id=in.(${c.join(',')})`].join('&')}&select=${cols}`)))).flat()
+                .sort((a, b) => (a.booked_at < b.booked_at ? 1 : -1));
+            const seen = new Set(found.map(b => b.id));
+            // staff see a load when it left from their branch or carries one of their shipments
+            const loads = loadsHit.map(l => ({ ...l, shipments: inside.filter(i => i.consolidation_id === l.id && seen.has(i.booking_id)).length, can_open: isAdmin || !l.origin_branch || l.origin_branch === session.branch }))
+                .filter(l => l.shipments || l.can_open);
+            return res.status(200).json({ loads, bookings: await dress([...found, ...list.filter(b => !seen.has(b.id))]) });
         }
 
         const body = req.body || {};

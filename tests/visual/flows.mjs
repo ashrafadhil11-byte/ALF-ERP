@@ -106,22 +106,27 @@ const FLOWS = {
         ['edit-go', async (p) => { await p.click('[data-confirm] [data-v="1"]'); }],
         ['branch-pick', async (p) => { await p.selectOption('#workBranch', { index: 1 }); }],
         ['scan-pickup', async (p) => { await p.click('[data-intake="pickup"]'); await p.fill('#scanInput', 'alf00999'); await p.press('#scanInput', 'Enter'); }],
-        ['review-edit', async (p) => { await p.fill('#f_consignee_address', 'Ward 4, Bhaktapur'); await p.selectOption('#f_package_type', 'Parcel'); }],
+        ['review-edit', async (p) => { await p.fill('#f_consignee', 'Nathuni Das'); await p.selectOption('#f_package_type', 'Parcel'); }],
         ['review-ask', async (p) => { await p.click('#saveBtn'); }],
         ['review-back', async (p) => { await p.click('[data-confirm] [data-v="0"]'); }],
         ['review-ask2', async (p) => { await p.click('#saveBtn'); }],
         ['review-add', async (p) => { await p.click('[data-confirm] [data-v="1"]'); }],
-        ['bulk', async (p) => { await p.click('details summary'); await p.fill('#bulkInput', 'ALF1, ALF2\nBAD9'); await p.click('#bulkBtn'); }],
+        ['welcome-later', async (p) => { await p.click('[data-confirm] [data-v="0"]'); }],
+        ['bulk', async (p) => { await p.click('[data-tool="bulk"]'); await p.fill('#bulkInput', 'ALF1, ALF2\nBAD9'); await p.click('#bulkBtn'); }],
         ['bulk-go', async (p) => { await p.click('[data-confirm] [data-v="1"]'); }],
-        ['filter', async (p) => { await p.fill('#search', 'fathima'); await p.selectOption('#statusFilter', { index: 2 }); }],
+        ['find', async (p) => { await p.click('#findBtn'); await p.fill('#search', 'fathima'); }],
+        ['find-load', async (p) => { await p.fill('#search', '910 4821 9046'); await p.waitForTimeout(600); await p.click('[data-load-card] button'); }],
+        ['print-many', async (p) => { await p.click('[data-selection-bar] .btn-coral'); }],
+        ['print-close', async (p) => { await p.click('#printMany [aria-label="Close"]'); await p.click('[data-selection-bar] [aria-label="Clear selection"]'); await p.click('#findBtn'); }],
+        ['filter', async (p) => { await p.click('[data-status-words] [data-cat="transit"]'); }],
         ['menu', async (p) => { await p.locator('#rows tr:nth-child(2)').scrollIntoViewIfNeeded(); await p.waitForTimeout(500); await p.click('#rows tr:nth-child(2) .icon-btn'); }],
         ['menu-cancel', async (p) => { await p.click('.row-menu button.danger >> nth=0'); await p.waitForTimeout(300); await p.fill('#cancelReason', 'Customer cancelled'); }],
         ['cancel-go', async (p) => { await p.click('#cancelForm button.btn-coral'); }],
         ['menu2', async (p) => { await p.locator('#rows tr:nth-child(3)').scrollIntoViewIfNeeded(); await p.waitForTimeout(500); await p.click('#rows tr:nth-child(3) .icon-btn'); }],
         ['delete-ask', async (p) => { await p.click('.row-menu button.danger >> nth=-1'); }],
         ['delete-go', async (p) => { await p.click('[data-confirm] [data-v="1"]'); }],
-        ['csv', async (p) => { await p.click('button:has-text("Upload CSV")'); await p.waitForTimeout(300);
-            await p.setInputFiles('#csvFile', { name: 's.csv', mimeType: 'text/csv', buffer: Buffer.from('BookingID,Shipper,Consignee,Weight,DestCountry\n"A1","Ali","Sara, K.",3,India\nA1,X,Y,1,Nepal\nA2,,Z,2,India\n') }); }],
+        ['csv', async (p) => { await p.click('[data-tool="csv"]'); await p.waitForTimeout(300);
+            await p.setInputFiles('#csvPick', { name: 's.csv', mimeType: 'text/csv', buffer: Buffer.from('BookingID,Shipper,Consignee,Weight,DestCountry\n"A1","Ali","Sara, K.",3,India\nA1,X,Y,1,Nepal\nA2,,Z,2,India\n') }); }],
         ['csv-ask', async (p) => { await p.click('#csvSave'); }],
         ['csv-go', async (p) => { await p.click('[data-confirm] [data-v="1"]'); }],
         ['sync', async (p) => { await p.click('#syncBtn'); }]
@@ -333,6 +338,7 @@ for (const [name, steps] of Object.entries(FLOWS)) {
     const pg = PAGES.find(x => x.name === name);
     const url = base + (target === 'old' ? pg.old : pg.new);
     const page = await ctx.newPage();
+    page.setDefaultTimeout(8000);   // a step that cannot be done fails soon
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     const writes = [];   // what the page sends to the server (compared old vs new)
