@@ -648,6 +648,10 @@ export function Shipments() {
         </details>
     </>;
 
+    // another status, branch or search starts at the top of the list again
+    const listBox = useRef<HTMLDivElement>(null);
+    useEffect(() => { listBox.current?.scrollTo?.(0, 0); }, [view, cat, statusF, branchF, search]);
+
     // ---------- computers: one line for everything, the statuses in words, the list ----------
     const go = (t: Tool) => {
         if (t !== 'find' && search) { clearTimeout(searchT.current); setSearch(''); filters.current.search = ''; loadList(); }
@@ -722,14 +726,19 @@ export function Shipments() {
             {session.role() !== 'staff' && <button id="syncBtn" type="button" title="Pull latest tracking from SMSA, Aramex, DHL and 17Track" disabled={syncing} onClick={() => syncCarriers()} className="inline-flex items-center gap-2 h-11 text-[13px] font-bold text-[#5F6675] hover:text-[#111827] whitespace-nowrap disabled:opacity-50"><Icon name="sync" cls={`w-[18px] h-[18px]${syncing ? ' animate-spin motion-reduce:animate-none' : ''}`} />{syncing ? 'Syncing…' : 'Sync carriers'}</button>}
             {findButton}
         </div>
+        {/* only the list moves: everything above stays in place (a very low window scrolls as a whole) */}
+        <div className="relative flex-1 min-h-[260px]">
+        <div ref={listBox} tabIndex={0} role="region" aria-label="Shipments" data-list-scroll className="absolute inset-0 overflow-auto custom-scrollbar pr-1 pb-24">
         {searching && search.trim() && (lists?.loads?.length || 0) > 0 && <LoadCards loads={lists!.loads!} rows={shown as Row[]} branchName={c => branches.find(b => b.branch_code === c)?.branch_name || c || ''} onPick={l => findNow(l.mawb)} onSelectAll={rows => tickRows(rows, true)} />}
-        <div className={`overflow-x-auto custom-scrollbar transition-opacity${busy ? ' opacity-50' : ''}`} aria-busy={busy}>
+        <div className={`transition-opacity${busy ? ' opacity-50' : ''}`} aria-busy={busy}>
             <ShipmentTable rows={list as Row[] | null} statuses={statusInfo.current} selected={new Set(ticked.keys())} onSelect={tickRows} onOpen={openDrawer} onLoad={l => findNow(l.mawb)} onLabel={r => setPrintAsk({ doc: 'labels', rows: [r] })} onMenu={rowMenu} delivered={showDelivered}
                 focusLoads={searching ? lists?.loads?.map(l => l.id) : undefined} empty={<tr><td colSpan={9} className="cell-empty border-t border-[#ECECF0] p-10 text-center text-[#5F6675]">{emptyText}{search.trim() ? ' Try the phone number or another spelling.' : ''}</td></tr>} />
         </div>
         {list && (searching ? (lists?.foundTotal ?? 0) > list.length : (lists?.total ?? 0) > (lists?.active.length ?? 0) && !showDelivered) && <p className="text-[12px] text-[#5F6675] text-center mt-3">{searching ? `Showing the latest ${list.length} of ${lists!.foundTotal}. Choose a status or a branch to see fewer.` : `Showing the latest ${list.length}. Use Find for older ones.`}</p>}
         {showDelivered && <p className="text-[12px] text-[#5F6675] text-center mt-3">Delivered shipments leave this list 30 days after delivery. Use Find for older ones.</p>}
+        </div>
         {chosen.length > 0 && <SelectionBar rows={chosen} onClear={() => setTicked(new Map())} onPrint={doc => setPrintAsk({ doc, rows: chosen })} />}
+        </div>
     </>;
 
     const popups = <>
@@ -889,7 +898,7 @@ export function Shipments() {
 
     return (
         <AppFrame after={popups}>
-            <div className="flex-1 overflow-y-auto pr-1 custom-scrollbar">
+            <div className={phone ? 'flex-1 overflow-y-auto pr-1 custom-scrollbar' : 'flex-1 min-h-0 flex flex-col [&>*]:shrink-0 overflow-auto custom-scrollbar'}>
                 {phone ? findPhone : computer}
             </div>
         </AppFrame>

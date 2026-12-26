@@ -15,7 +15,7 @@ export function SelectionBar({ rows, onClear, onPrint }: { rows: Row[]; onClear:
     const copy = () => navigator.clipboard.writeText(rows.map(r => r.awb).join('\n')).then(() => toast(true, `${plural(rows.length, 'AWB number')} copied.`), () => toast(false, 'Could not copy. Allow the clipboard for this site.'));
     const btn = 'inline-flex items-center gap-2 min-h-[44px] px-3.5 rounded-full font-bold whitespace-nowrap hover:bg-[#2B3445]';
     return (
-        <div data-selection-bar role="region" aria-label="Selected shipments" className="sticky -bottom-20 z-10 mx-auto mt-4 max-w-[940px] flex items-center gap-1.5 bg-[#111827] text-white text-[13px] rounded-full px-2.5 py-2 shadow-[0_18px_40px_-16px_rgba(17,24,39,.55)]">
+        <div data-selection-bar role="region" aria-label="Selected shipments" className="absolute bottom-2 inset-x-0 z-10 mx-auto max-w-[940px] flex items-center gap-1.5 bg-[#111827] text-white text-[13px] rounded-full px-2.5 py-2 shadow-[0_18px_40px_-16px_rgba(17,24,39,.55)]">
             <button type="button" aria-label="Clear selection" title="Clear selection" onClick={onClear} className="grid place-items-center w-11 h-11 rounded-full hover:bg-[#2B3445] flex-none"><Icon name="x" /></button>
             <p className="mr-auto leading-tight min-w-0" aria-live="polite"><b className="block text-[14px] whitespace-nowrap">{`${rows.length} selected`}</b><span className="block truncate text-[12px] text-[#C5CAD4]">{`${plural(boxesOf(rows), 'box', 'boxes')}, ${kgOf(rows)} kg${due ? `, ${due} to collect` : ''}`}</span></p>
             <button type="button" className="btn btn-coral" onClick={() => onPrint('labels')}><Icon name="barcode" />Print labels</button>
