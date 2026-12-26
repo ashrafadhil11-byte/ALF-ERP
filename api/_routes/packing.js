@@ -112,12 +112,18 @@ export default async function handler(req, res) {
     }
 }
 
-/** "Box 1: 3 Clothes, 2 Shoes · Box 2: …" for each booking id (manifest exports) */
-export async function packingSummaries(bookingIds) {
+/** "Tea Powder - 3, Milk - 4" for each booking id (manifests): the same item in several boxes is added up.
+ *  boxesIn: { bookingId: [box numbers] } when only some boxes of a shipment are on the manifest. */
+export async function packingSummaries(bookingIds, boxesIn = {}) {
     if (!bookingIds.length) return {};
     const r = await fetch(`${process.env.SUPABASE_URL}/rest/v1/packing_items?booking_id=in.(${bookingIds.map(enc).join(',')})&select=booking_id,piece_no,item,qty&order=piece_no.asc,id.asc`, { headers: serviceHeaders() });
     const rows = r.ok ? await r.json() : [];
     const out = {};
-    for (const x of rows) ((out[x.booking_id] ||= {})[x.piece_no] ||= []).push(`${+x.qty} ${x.item}`);
-    return Object.fromEntries(Object.entries(out).map(([id, boxes]) => [id, Object.entries(boxes).map(([n, l]) => `Box ${n}: ${l.join(', ')}`).join(' · ')]));
+    for (const x of rows) {
+        const only = boxesIn[x.booking_id];
+        if (only?.length && !only.includes(x.piece_no)) continue;
+        const name = String(x.item).trim(), items = out[x.booking_id] ||= new Map(), k = name.toLowerCase();
+        items.set(k, { name: items.get(k)?.name || name, qty: (items.get(k)?.qty || 0) + +x.qty });
+    }
+    return Object.fromEntries(Object.entries(out).map(([id, items]) => [id, [...items.values()].map(i => `${i.name} - ${+i.qty.toFixed(3)}`).join(', ')]));
 }

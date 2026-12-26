@@ -3,7 +3,7 @@
 //
 //   opening        cash at the start of the day (last count + anything since)
 //   receipts       every receipt of the day (cash, card, bank), each split into cargo and packing materials by
-//                  the lines of the invoice it paid (freight / package / charges = cargo, materials = packing)
+//                  the invoice it paid (only packing materials on it = packing; anything else = cargo, also a carton on it, 074)
 //   cash_out       cash that left the drawer: expenses, supplier payments, purchases, load costs, transfers, reversals
 //   other_in       cash that came in some other way (transfer received, a voided expense put back ...)
 //   expected       what should be in the drawer: opening + cash in − cash out
@@ -25,7 +25,8 @@ export const KIND_LABEL = {
     transfer: 'Transfers', void: 'Reversals', opening: 'Balance set', manual: 'Other', internal: 'Other', loyalty: 'Other', invoice: 'Other', stock: 'Other', roundoff: 'Other'
 };
 
-/** the cargo / packing share of an invoice: { cargo, materials } fractions that add up to 1 */
+/** which side an invoice belongs to: packing only when nothing but materials is on it (the same rule as
+ *  invoice_material_share in the database, 074). { cargo, materials }: one of them is 1 */
 export function invoiceSplit(inv) {
     const lines = Array.isArray(inv?.lines) ? inv.lines : [];
     let cargo = 0, materials = 0;
@@ -33,8 +34,7 @@ export function invoiceSplit(inv) {
         const amt = Number(l?.amount ?? (Number(l?.qty) || 0) * (Number(l?.rate) || 0)) || 0;
         if (l?.kind === 'material') materials += amt; else cargo += amt;
     }
-    const all = cargo + materials;
-    return all > 0 ? { cargo: cargo / all, materials: materials / all } : { cargo: 1, materials: 0 };
+    return materials > 0 && !cargo ? { cargo: 0, materials: 1 } : { cargo: 1, materials: 0 };
 }
 
 /**
@@ -74,9 +74,10 @@ export function buildDaybook(day = {}, entries = [], { payments = {}, invoices =
             const method = onCash ? 'cash' : (p.method && p.method !== 'cash' ? p.method : METHOD_OF[lines.find(l => Number(l.debit) > 0)?.account_code] || 'bank');
             const inv = invoices[p.invoice_id] || {};
             const s = invoiceSplit(inv);
-            const cargo = r3(amount * s.cargo), materials = r3(amount - cargo);
             // this drawer's part: what went to the packing materials drawer, and the rest in the cash drawer
             const out = method === 'cash' ? Math.max(0, moved[e.source_id] || 0) : 0;
+            // what really moved comes first, so the two parts always agree with the drawers
+            const materials = out || r3(amount * s.materials), cargo = r3(amount - materials);
             if (mat && !out) continue;
             const here = method !== 'cash' ? amount : mat ? out : r3(amount - out);
             receipts.push({ at: e.created_at, ref: p.receipt_no || e.memo, invoice: inv.invoice_no || null, customer: p.customer_name || null,

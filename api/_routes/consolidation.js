@@ -96,7 +96,7 @@ export default async function handler(req, res) {
                         bill_date: l.expenses.expense_date, currency: l.currency, amount: l.amount, paid: l.amount, status: 'paid', expense: true }));
                 costs.push(...linked);
                 const nm = Object.fromEntries(names.map(x => [x.branch_code, x.branch_name]));
-                const packing = await packingSummaries(items.map(i => i.bookings?.id).filter(Boolean)).catch(() => ({}));
+                const packing = await packingSummaries(items.map(i => i.bookings?.id).filter(Boolean), Object.fromEntries(items.filter(i => i.bookings?.id).map(i => [i.bookings.id, i.pieces]))).catch(() => ({}));
                 const labels = await get(`consolidation_boxes?consolidation_id=eq.${enc(q.id)}&select=booking_id,piece_no,label,seq&order=seq.asc`);
                 const labelOf = (bid, n) => labels.find(l => l.booking_id === bid && l.piece_no === n)?.label || null;
                 return res.status(200).json({

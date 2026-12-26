@@ -74,11 +74,14 @@ test('packing: changing or deleting a line checks the branch of its shipment', a
     assert.equal(r.code, 404);
 });
 
-test('packing summaries for manifests: "Box 1: 3 Clothes, 2 Shoes · Box 2: …"', async () => {
+test('packing summaries for manifests: "Clothes - 3, Shoes - 2", the same item added up over the boxes', async () => {
     fake(STAFF, { 'packing_items?booking_id=in.': () => [
         { booking_id: 'b1', piece_no: 1, item: 'Clothes', qty: 3 }, { booking_id: 'b1', piece_no: 1, item: 'Shoes', qty: 2 },
-        { booking_id: 'b1', piece_no: 2, item: 'Books', qty: 10 }, { booking_id: 'b2', piece_no: 1, item: 'Dates', qty: 1 }] });
+        { booking_id: 'b1', piece_no: 2, item: 'Books', qty: 10 }, { booking_id: 'b1', piece_no: 2, item: 'clothes ', qty: 1.5 }, { booking_id: 'b2', piece_no: 1, item: 'Dates', qty: 1 }] });
     const s = await packingSummaries(['b1', 'b2']);
-    assert.equal(s.b1, 'Box 1: 3 Clothes, 2 Shoes · Box 2: 10 Books');
-    assert.equal(s.b2, 'Box 1: 1 Dates');
+    assert.equal(s.b1, 'Clothes - 4.5, Shoes - 2, Books - 10');
+    assert.equal(s.b2, 'Dates - 1');
+    // only box 2 of b1 is on the manifest
+    const part = await packingSummaries(['b1', 'b2'], { b1: [2], b2: null });
+    assert.deepEqual(part, { b1: 'Books - 10, clothes - 1.5', b2: 'Dates - 1' });
 });

@@ -218,7 +218,7 @@ export function CashReportDialog({ r, onClose }: { r: ReportOpen; onClose: () =>
             <div><h3 className="text-lg font-extrabold">{r.title}</h3><p className="text-xs text-gray-400 mt-0.5">{r.sub}</p></div>
             <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
         </div>
-        <pre className="mt-4 bg-[#F8F8FA] rounded-2xl p-4 text-[11px] leading-relaxed whitespace-pre-wrap font-mono max-h-[45vh] overflow-y-auto" data-report-text="">{r.text.replace(/\*/g, '')}</pre>
+        <pre className="mt-4 bg-[#F8F8FA] rounded-2xl p-4 text-[11px] leading-relaxed whitespace-pre-wrap font-mono max-h-[45vh] overflow-y-auto" data-report-text="">{r.text.replace(/\*|```/g, '')}</pre>
         {step === 'main' ? <div className="grid grid-cols-2 gap-2 pt-4">
             <button type="button" className="btn btn-light justify-center" data-report-print="" onClick={print}><Icon name="clipboard" />Print report</button>
             <button type="button" className="btn btn-dark justify-center" data-report-send="" onClick={() => setStep('send')}><Icon name="message" />Send report</button>

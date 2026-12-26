@@ -253,7 +253,7 @@ test('accounts: charge saved with cargo / destination / auto; doc slab needs its
 
 // ---------- Close today's cash: daybook, notes and coins, WhatsApp report ----------
 import { buildDaybook, countDenominations, invoiceSplit, mergeDaybooks, mergeClosings } from '../api/_lib/daybook.js';
-import { cashReport } from '../web/src/lib/cashReport.ts';
+import { cashReport, cashReportHtml } from '../web/src/lib/cashReport.ts';
 
 const L = (a, dr, cr = 0) => ({ account_code: a, debit: dr, credit: cr });
 const DAY = { opening: 15, cash_in: 34.75, cash_out: 8.5, expected: 41.25, last_closed: '2026-11-30' };
@@ -269,9 +269,12 @@ const REFS = {
 
 test('daybook: receipts split into cargo and packing, card apart from the drawer, cash out grouped', () => {
     assert.deepEqual(invoiceSplit({ lines: [] }), { cargo: 1, materials: 0 });
+    // a carton on a cargo invoice is cargo (074); an invoice of materials alone is packing
+    assert.deepEqual(invoiceSplit(REFS.invoices[98]), { cargo: 1, materials: 0 });
+    assert.deepEqual(invoiceSplit(REFS.invoices[101]), { cargo: 0, materials: 1 });
     const b = buildDaybook(DAY, ENTRIES, REFS);
     assert.equal(b.receipts.length, 3);
-    assert.deepEqual(b.received.cash, { amount: 34.75, cargo: 18, materials: 16.75, count: 2 });
+    assert.deepEqual(b.received.cash, { amount: 34.75, cargo: 21.6, materials: 13.15, count: 2 });
     assert.equal(b.received.card.amount, 20);
     assert.equal(b.cash_out_total, 8.5);
     assert.deepEqual(b.cash_out_groups, { Expenses: 8.5 });
@@ -318,17 +321,23 @@ test('cash report: separate or combined cargo / packing, counted, difference, no
     const daybook = buildDaybook(DAY, ENTRIES, REFS);
     const closing = { counted: 41, difference: -0.25, notes: 'short coin', closed_by_name: 'Ali', denominations: { 20: 2, 1: 1 } };
     const split = cashReport({ branch: 'Salalah HQ', date: '2026-12-01', currency: 'OMR', daybook, closing, split: true });
-    assert.match(split, /Opening balance: 15\.000/);
-    assert.match(split, /Cargo: 18\.000\n {2}Packing materials: 16\.750\n {2}Total: 34\.750/);
-    assert.match(split, /Expenses: 8\.500/);
-    assert.match(split, /\*Should be in the drawer: 41\.250\*/);
-    assert.match(split, /Difference: short 0\.250/);
-    assert.match(split, /Card: 20\.000/);
-    assert.match(split, /20 × 2 = 40\.000/);
+    assert.match(split, /Opening balance +15\.000\nCargo received +21\.600\nPacking received +13\.150\nPaid out +-8\.500\n-+\nShould be +41\.250\nCounted +41\.000\nDifference +-0\.250/);
+    assert.match(split, /\*Cash is short by 0\.250\*/);
+    assert.match(split, /Expenses +8\.500/);
+    assert.match(split, /Card +20\.000/);
+    assert.match(split, /20 x 2 +40\.000/);
+    assert.match(split, /Note: short coin/);
+    // every amount ends in the same place, and no line is too long for a phone
+    const blocks = [...split.matchAll(/```([^`]+)```/g)].flatMap(m => m[1].split('\n'));
+    assert.ok(blocks.length > 10 && blocks.every(l => l.startsWith('  ') && !/\d$/.test(l) || l.length === 27), blocks.join('\n'));
+    const long = cashReport({ branch: 'X', date: '2026-12-01', currency: 'OMR', daybook: { ...daybook, cash_out_groups: { 'Paid to suppliers and agents': 12345.678 } }, closing: null, split: true });
+    assert.match(long, /Paid to suppliers and agents\n {17}12,345\.678/);
+    assert.match(long, /\*Not closed yet\*/);
+    assert.match(cashReportHtml({ branch: '<b>', date: '2026-12-01', currency: 'OMR', daybook, closing, split: true }), /&lt;b&gt;[\s\S]*Should be<\/span><span class="n">41\.250/);
     assert.match(split, /Closed by Ali/);
     const combined = cashReport({ branch: 'Salalah HQ', date: '2026-12-01', currency: 'OMR', daybook, closing, split: false });
-    assert.doesNotMatch(combined, /Packing materials/);
-    assert.match(combined, /Receipts: 34\.750/);
+    assert.doesNotMatch(combined, /Packing/);
+    assert.match(combined, /Cash received +34\.750/);
 });
 
 test('packing materials drawer: only where the branch keeps one; the cash drawer keeps the cargo part', () => {
@@ -345,10 +354,10 @@ test('packing materials drawer: only where the branch keeps one; the cash drawer
     assert.deepEqual(m.receipts.map(x => [x.ref, x.amount]), [['RCT-1', 3.6], ['RCT-3', 13.15]]);
     assert.deepEqual([m.received.cash.amount, m.cash_out_total, m.other_in_total, m.drawer], [16.75, 0, 0, 'materials']);
     const rc = cashReport({ branch: 'Main Office', date: '2026-12-01', currency: 'OMR', daybook: cash, closing: null, split: true });
-    assert.match(rc, /Packing materials 16\.750 went to the packing materials drawer\n {2}In this drawer: 18\.000/);
+    assert.match(rc, /Cargo received +18\.000[\s\S]*Packing materials cash 16\.750 is in its own drawer/);
     const rm = cashReport({ branch: 'Main Office', date: '2026-12-01', currency: 'OMR', daybook: m, closing: null, split: true });
     assert.match(rm, /Packing materials cash closing/);
-    assert.match(rm, /Packing materials sold: 16\.750/);
+    assert.match(rm, /Packing sold +16\.750/);
     assert.doesNotMatch(rm, /Card/);
     // a branch without the second drawer: nothing moved, the whole receipt stays in cash (the tests above)
     assert.equal(buildDaybook(DAY, ENTRIES, REFS, 'materials').receipts.length, 0);
@@ -390,7 +399,7 @@ test('daybook: a card receipt into a Main Office bank shows at the branch with t
     assert.deepEqual(b.by_bank, [{ method: 'card', bank: 'NBO', amount: 12, count: 1 }]);
     assert.equal(b.received.cash.amount, 0);
     const text = cashReport({ branch: 'X', date: '2026-12-01', currency: 'OMR', daybook: b, closing: null, split: false });
-    assert.match(text, /Card · NBO: 12\.000/);
+    assert.match(text, /Card +12\.000\n {2}NBO/);
 });
 
 // ---------- round-off, branch selling price, Main Office daybook ----------
@@ -456,9 +465,9 @@ test('one closing for the whole drawer: cargo and packing daybooks added up, sho
         { id: 8, close_date: '2026-12-01', currency: 'OMR', drawer: 'materials', expected: 17.75, counted: 17.75, difference: 0, closed_by_name: 'Ali' }])[0];
     assert.deepEqual([closing.id, closing.counted, closing.expected, closing.difference, closing.cargo_counted, closing.materials_counted], [9, 41.75, 42.25, -0.5, 24, 17.75]);
     const text = cashReport({ branch: 'Main Office', date: '2026-12-01', currency: 'OMR', daybook: b, closing, split: true });
-    assert.match(text, /\*Should be in the drawer: 42\.250\*\n {2}Cargo cash: 24\.500\n {2}Packing materials cash: 17\.750/);
-    assert.match(text, /Counted: 41\.750\n {2}Cargo cash: 24\.000\n {2}Packing materials cash: 17\.750/);
-    assert.doesNotMatch(text, /went to the packing materials drawer/);
+    assert.match(text, /Should be +42\.250\nCounted +41\.750/);
+    assert.match(text, /Cargo cash +24\.000\nPacking cash +17\.750\n-+\nTotal +41\.750/);
+    assert.doesNotMatch(text, /its own drawer/);
 });
 
 test('cash_send_split: both amounts in one call, each to its own Main Office account', async () => {

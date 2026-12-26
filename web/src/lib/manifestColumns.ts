@@ -16,8 +16,7 @@ const boxWeights = (r: Row): number[] => {
 };
 /** "CLOTHS, BLANKET SET, FOOD ITEMS, (49+37.9=86.9)" — what is inside (packing list items, else contents) + box weights */
 export function goodsOf(r: Row): string {
-    const items = String(r.packing || '').split(/\s*·\s*/).flatMap(box => box.replace(/^Box\s+\S+:\s*/i, '').split(/\s*,\s*/))
-        .map(x => x.replace(/^\d+(\.\d+)?\s+/, '').trim()).filter(Boolean);
+    const items = String(r.packing || '').split(/\s*,\s*/).map(x => x.replace(/\s+-\s+\d+(\.\d+)?$/, '').trim()).filter(Boolean);     // "Milk - 4" → "Milk"
     const what = (items.length ? [...new Set(items.map(x => x.toUpperCase()))].join(', ') : String(r.contents || '').toUpperCase()).trim();
     const w = boxWeights(r);
     const sum = Math.round(w.reduce((s, x) => s + x, 0) * 100) / 100;

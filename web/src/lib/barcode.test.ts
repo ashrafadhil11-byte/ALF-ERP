@@ -21,7 +21,7 @@ describe('Code 39 barcode', () => {
 
 describe('Cargo manifest preset', () => {
     const r = { awb: '32216127', consignee: 'RAHIM ISMAIL SAYYAD', consignee_address: 'BOUDDHA NAGAR', dest_city: 'NALDURG', receiver_parts: { pin: '413602', state: 'MAHARASHTRA' },
-        consignee_phone: '9890268859', receiver_whatsapp: '9730931764', packing: 'Box 1: 3 cloths, 1 blanket set · Box 2: 2 food items, 1 cloths',
+        consignee_phone: '9890268859', receiver_whatsapp: '9730931764', packing: 'cloths - 4, blanket set - 1, food items - 2',
         booking_pieces: [{ piece_no: 2, weight: 37.9 }, { piece_no: 1, weight: 49 }], booked_at: '2026-10-15T08:00:00Z', cargo_type_code: '2' };
     it('description: items once, upper case, then box weights', () => {
         expect(goodsOf(r)).toBe('CLOTHS, BLANKET SET, FOOD ITEMS, (49+37.9=86.9)');
