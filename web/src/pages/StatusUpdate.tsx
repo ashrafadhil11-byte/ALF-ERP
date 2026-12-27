@@ -9,6 +9,7 @@ import { CodeCamera } from '../components/fields/CodeCamera';
 import { PhoneScanButton } from '../components/fields/PhoneScan';
 import { DOT } from '../components/shipments/ShipmentTable';
 import { EachScanList } from '../components/status/EachScanList';
+import { StockPicker, type StockRow } from '../components/status/StockPicker';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Icon } from '../components/Icon';
 import { PartyPick, courierOptions } from '../components/fields/PartyPick';
@@ -61,6 +62,7 @@ export function StatusUpdate() {
     const [mode, setMode] = useState<'list' | 'each'>('list');
     const [details, setDetails] = useState('');   // the details popup: the id of the field to start on
     const [pasting, setPasting] = useState(false);
+    const [stockOpen, setStockOpen] = useState(false);
     const [camOn, setCamOn] = useState(true);
     const each = useEachScan();
     const isEach = mode === 'each';
@@ -120,11 +122,16 @@ export function StatusUpdate() {
             rerender();
         } catch (e) { toast(false, (e as Error).message); }
     }
+    // ticked in the branch's stock: only the boxes that are here
+    const addStock = (picked: StockRow[]) => {
+        batch.current = [...picked.map(r => ({ awb: r.awb, consignee: r.consignee, city: r.dest_city, status: r.current_status, pieces: r.boxes.length < r.boxes_total ? r.boxes : null, total: r.boxes_total })), ...batch.current];
+        setStockOpen(false); rerender();
+    };
     // a code from the box, the camera or a phone, in either tab
     const take = (v: string) => { if (!isEach) return void addAwb(v); if (clean(v) && canScan()) each.scan(v, st!, eachBody()); };
     const canScan = () => {
         if (!st) { toast(false, 'Choose the status first.'); beep(false); return false; }
-        if (missing.length) { setDetails(missing[0].id); beep(false); toast(false, `Enter this first: ${missing.map(m => m.label.toLowerCase()).join(', ')}.`); return false; }
+        if (missing.length) { setDetails(missing[0].id); beep(false); return false; }
         return true;
     };
     const eachBody = () => ({ location: locationV, remark, ...Object.fromEntries(extras.map(x => [x.id, (extra[x.id] || '').trim()])) });
@@ -144,7 +151,8 @@ export function StatusUpdate() {
     };
 
     async function update() {
-        if (missing.length) { setDetails(missing[0].id); toast(false, `Enter this first: ${missing.map(m => m.label.toLowerCase()).join(', ')}.`); return; }
+        if (missing.length) { setDetails(missing[0].id); return; }
+        if (ok.length > 200) { toast(false, `200 shipments at a time. Remove ${ok.length - 200} and update them after.`); return; }
         const awbs = ok.map(b => b.awb);
         const pieces = Object.fromEntries(ok.filter(b => b.pieces).map(b => [b.awb, b.pieces]));
         const body: Record<string, unknown> = { awbs, pieces, code: st!.code, location: locationV, remark, event_at: eventAt ? new Date(eventAt).toISOString() : undefined };
@@ -193,7 +201,7 @@ export function StatusUpdate() {
             if (pre) addAwb(pre);
             const many = [...new Set((params.get('awbs') || '').split(',').map(clean).filter(Boolean))];
             if (many.length) addTicked(many);
-            scan.current?.focus();
+            if (!phone) scan.current?.focus();   // on a phone it would hide the bottom bars before anyone types
         })();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
@@ -224,6 +232,7 @@ export function StatusUpdate() {
         <Icon name="barcode" cls="w-[22px] h-[22px] lg:w-[26px] lg:h-[26px] flex-none" />
         <input ref={scan} id="scanInput" autoComplete="off" enterKeyHint="go" placeholder={scanName} aria-label={isEach ? 'AWB' : 'AWB or MAWB'}
             className="flex-1 min-w-0 bg-transparent border-0 outline-none text-[20px] lg:text-[25px] font-bold tracking-[-.02em] uppercase placeholder:normal-case placeholder:text-[#767C89]" />
+        {!phone && !isEach && <button type="button" data-stock-open onClick={() => setStockOpen(true)} className="min-h-[44px] px-2 text-[13px] font-bold whitespace-nowrap hover:text-[#B5432F]">Select from stock</button>}
         {!phone && !isEach && <button type="button" aria-expanded={pasting} onClick={() => setPasting(v => !v)} className="min-h-[44px] px-2 text-[13px] font-bold whitespace-nowrap hover:text-[#B5432F]">Paste a list</button>}
         {!phone && <PhoneScanButton label="AWB" onCode={take} place="flex flex-none w-11 h-11" />}
         {phone && isEach
@@ -305,7 +314,7 @@ export function StatusUpdate() {
     const body = <>{isEach ? <EachScanList rows={each.rows} ready={eachReady} onUndo={each.undo} /> : rows}{history}</>;
 
     return (
-        <AppFrame after={<Details {...{ open: details, onClose: () => setDetails(''), title: st?.label || 'Details' }}>
+        <AppFrame after={<><StockPicker open={stockOpen} onClose={() => setStockOpen(false)} statuses={statuses} inList={awb => batch.current.some(b => b.awb === awb)} room={200 - ok.length} onAdd={addStock} /><Details {...{ open: details, onClose: () => setDetails(''), title: st?.label || 'Details' }}>
             {extras.length > 0 && <div id="extraFields" className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {extras.map(x => {
                     const props = { id: `x_${x.id}`, 'data-extra': x.id, className: 'field', value: extra[x.id] || '', onChange: (e: React.ChangeEvent<HTMLInputElement>) => setExtra(v => ({ ...v, [x.id]: e.target.value })) };
@@ -322,19 +331,20 @@ export function StatusUpdate() {
             {docketKey && !isEach && ok.length > 1 && <label className="flex items-center gap-2 min-h-[44px] text-[13px] font-bold">
                 <input type="checkbox" id="perAwbDocket" className="w-[18px] h-[18px] accent-[#111827]" checked={perAwb} onChange={e => setPerAwb(e.target.checked)} />Different docket for each shipment (enter them in the list)</label>}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {!isEach && <div><label className="ui-label" htmlFor="eventAt">Date &amp; time</label><input id="eventAt" type="datetime-local" className="field" value={eventAt} onChange={e => setEventAt(e.target.value)} /></div>}
+                {!isEach && <div className="min-w-0"><label className="ui-label" htmlFor="eventAt">Date &amp; time</label><input id="eventAt" type="datetime-local" className="field" value={eventAt} onChange={e => setEventAt(e.target.value)} /></div>}
                 <div><label className="ui-label" htmlFor="location">Location</label><input id="location" className="field" placeholder="Defaults to your branch" value={locationV} onChange={e => setLocationV(e.target.value)} /></div>
             </div>
             <div><label className="ui-label" htmlFor="remark">Note {req.includes('remark') && <span className="req">*</span>}</label><input id="remark" className="field" placeholder="Optional note for the timeline" value={remark} onChange={e => setRemark(e.target.value)} /></div>
             <p className="text-[12px] text-[#5F6675] leading-relaxed">{isEach ? 'Statuses only move forward here. Holds, failed delivery and other problems need a note.' : 'Statuses only move forward. Managers can move one back. Holds, failed delivery and other problems need a note.'}</p>
-        </Details>}>
+        </Details></>}>
             {phone ? <div className="flex-1 overflow-y-auto pr-1 custom-scrollbar" data-status-page>
                 <div className="pb-44">
                     {tabs}{line}
                     {isEach && camOn && (eachReady && !details
                         ? <div className="relative h-[184px] rounded-[24px] overflow-hidden bg-black mt-3" data-each-camera><CodeCamera canType onCode={c => { navigator.vibrate?.(60); take(c); }} /></div>
                         : null)}
-                    {!isEach && <div className="flex gap-5"><button type="button" aria-expanded={pasting} onClick={() => setPasting(v => !v)} className="min-h-[44px] text-[13px] font-bold text-[#5F6675]">Paste a list</button>
+                    {!isEach && <div className="flex flex-wrap gap-x-5"><button type="button" data-stock-open onClick={() => setStockOpen(true)} className="min-h-[44px] text-[13px] font-bold">From stock</button>
+                        <button type="button" aria-expanded={pasting} onClick={() => setPasting(v => !v)} className="min-h-[44px] text-[13px] font-bold text-[#5F6675]">Paste a list</button>
                         <Link to="/phone-scan" className="inline-flex items-center min-h-[44px] text-[13px] font-bold text-[#5F6675]">Scan for a computer</Link></div>}
                     {pasteBox}{body}
                 </div>{bar}</div>
