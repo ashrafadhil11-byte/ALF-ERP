@@ -13,6 +13,8 @@ import { customerUpdates } from '../_lib/customerEmail.js';
 const enc = encodeURIComponent;
 const MAX = 200, ALL = 'ALL';
 class UserError extends Error {}
+// Air, Sea or Road: the cargo type of the booking; older bookings and orders from Al-Farha Online have it only as "Air Freight"
+const cargoOf = (b, types) => types.find(t => t.code === b?.cargo_type_code)?.name || String(b?.package_type || '').trim().replace(/\s+freight$/i, '') || null;
 const text = (v, n) => String(v ?? '').trim().slice(0, n) || null;
 
 export default async function handler(req, res) {
@@ -69,9 +71,13 @@ export default async function handler(req, res) {
             const [stock, inLoads, branches, more] = await Promise.all([
                 Promise.all(of.map(async b => (await rpc('stock_now', { p_branch: b })).map(r => ({ ...r, branch: b })))),
                 Promise.all(of.map(b => rpc('stock_loads', { p_branch: b }))), names, choices()]);
+            const awbs = [...new Set(stock.flat().map(r => r.awb))], parts = [];
+            for (let i = 0; i < awbs.length; i += 150) parts.push(awbs.slice(i, i + 150));
+            const [types, ...found] = await Promise.all([get('cargo_types?select=code,name'), ...parts.map(p => get(`bookings?awb=in.(${p.map(a => enc(`"${a}"`)).join(',')})&select=awb,cargo_type_code,package_type`))]);
+            const cargo = new Map(found.flat().map(b => [b.awb, cargoOf(b, types)]));
             const rows = stock.flat(), loads = [...new Map(inLoads.flat().map(l => [l.id, l])).values()];   // a load with cargo of two branches: once
             return res.status(200).json({ branch, can_switch: isAdmin, ...more,
-                rows: rows.map(r => ({ ...r, weight: +r.weight || 0 })), loads: loads.map(shape),
+                rows: rows.map(r => ({ ...r, weight: +r.weight || 0, cargo: cargo.get(r.awb) || null })), loads: loads.map(shape),
                 branches: branches.filter(b => b.status !== 'Dismissed' && b.branch_type !== 'main_office').map(({ branch_code, branch_name }) => ({ branch_code, branch_name })) });
         }
 
