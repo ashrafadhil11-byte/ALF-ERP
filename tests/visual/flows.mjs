@@ -99,6 +99,7 @@ const FLOWS = {
         ['card-track', async (p) => { await p.click('#drawer .sx-tab[data-tab="track"]'); }],
         ['card-pod', async (p) => { await p.click('#drawer .sx-tab[data-tab="pod"]'); }],
         ['card-copy', async (p) => { await p.click('#drawer [data-tab="info"]'); await p.click('#drawer .sx-copy'); }],
+        ['card-more', async (p) => { await p.click('#drawer .sc-q:has-text("More")'); }],
         ['card-close', async (p) => { await p.click('#drawer .sx-close'); }],
         ['row-edit', async (p) => { await p.click('#rows tr:nth-child(1) .icon-btn'); await p.waitForTimeout(300); await p.click('.row-menu button >> nth=1'); }],
         ['edit-change', async (p) => { await p.fill('#f_weight', '14'); await p.click('#f_intake [data-v="pickup"]'); }],

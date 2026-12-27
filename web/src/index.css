@@ -20,15 +20,6 @@ body:has(.ui-modal.open, .sx-modal.open, #helpPanel, #guideBubble, #profileDrawe
     opacity: 0; transform: scale(.85); pointer-events: none;
 }
 main > .overflow-y-auto { padding-bottom: 6.5rem !important; }
-/* Shipment card on a phone: the small buttons on one line (sliding sideways if there are many), and "Update status"
-   as a big full-width button underneath — nothing is cut off at the edge. */
-@media (max-width: 640px) {
-    .sx-foot { flex-wrap: wrap; }
-    .sx-foot > div:first-child { flex: 1 1 100%; overflow-x: auto; scrollbar-width: none; }
-    .sx-foot > div:first-child::-webkit-scrollbar { display: none; }
-    .sx-foot .fab-primary { flex: 1 1 100%; justify-content: center; }
-    .sx-foot .fab.fab-primary .fab-label { max-width: 170px; opacity: 1; margin-left: 8px; }
-}
 
 /* ---------- Phones and tablets (below 1024 px, where the bottom bar shows): an app, not a desktop page ----------
    - the page fills the screen (no grey border, no floating card), safe-area aware

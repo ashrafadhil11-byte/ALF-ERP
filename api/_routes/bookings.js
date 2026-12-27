@@ -31,7 +31,7 @@ import { customerUpdates } from '../_lib/customerEmail.js';
 import { customerView } from '../_lib/customerView.js';
 import { validEmail } from '../_lib/customerEmail.js';
 import { esignSend, esignStatus } from '../_lib/esign.js';
-import { chunks, findLoads, loadItems, withLoadsAndPay } from '../_lib/shipmentLoads.js';
+import { chunks, findLoads, loadItems, loadsOf, withLoadsAndPay } from '../_lib/shipmentLoads.js';
 import { branchMaterials, cartonLines, cleanCartons } from '../_lib/cartons.js';
 
 // not "active" any more (same list as dashboard_summary's "closed")
@@ -220,13 +220,16 @@ export default async function handler(req, res) {
             }
             if (q.awb) {
                 const booking = await findBooking(q.awb);
-                const [ev, watch, bx] = await Promise.all([
+                const [ev, watch, bx, loads, pk] = await Promise.all([
                     fetch(`${rest}/tracking_events?booking_id=eq.${booking.id}&select=status,status_code,location,remark,event_at,created_by_name,source,pieces&order=event_at.desc`, { headers: serviceHeaders() }),
                     fetch(`${rest}/shipment_watchers?booking_id=eq.${booking.id}&employee_id=eq.${enc(session.user.id)}&select=created_at`, { headers: serviceHeaders() }),
                     // each box: its own status and delivery agent (boxes of one shipment can move separately)
-                    fetch(`${rest}/booking_pieces?booking_id=eq.${booking.id}&select=piece_no,weight,status_code,status,delivery_agent,delivery_docket,carrier_piece_id,updated_at&order=piece_no.asc`, { headers: serviceHeaders() })
+                    fetch(`${rest}/booking_pieces?booking_id=eq.${booking.id}&select=piece_no,weight,status_code,status,delivery_agent,delivery_docket,carrier_piece_id,updated_at&order=piece_no.asc`, { headers: serviceHeaders() }),
+                    loadsOf(booking.id),
+                    fetch(`${rest}/packing_items?booking_id=eq.${booking.id}&select=item,qty&order=piece_no.asc,id.asc`, { headers: serviceHeaders() })
                 ]);
-                return res.status(200).json({ booking, events: ev.ok ? await ev.json() : [], pieces: bx.ok ? await bx.json() : [], can_delete: CAN_DELETE.includes(session.role), money: await bookingMoney(booking.awb).catch(() => null),
+                return res.status(200).json({ booking, events: ev.ok ? await ev.json() : [], pieces: bx.ok ? await bx.json() : [], packed: pk.ok ? await pk.json() : [],
+                    loads: loads && loads.map(l => ({ ...l, can_open: isAdmin || !l.origin_branch || l.origin_branch === session.branch })), can_delete: CAN_DELETE.includes(session.role), money: await bookingMoney(booking.awb).catch(() => null),
                     watching: watch.ok ? (await watch.json()).length > 0 : false });
             }
             const branch = isAdmin ? q.branch : session.branch;

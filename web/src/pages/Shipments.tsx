@@ -15,9 +15,7 @@ import { CityField, CountryField } from '../components/fields/PlaceFields';
 import type { ComboboxHandle } from '../components/fields/Combobox';
 import { ScanInput } from '../components/fields/Scan';
 import { ShipmentDrawer, type DrawerActions } from '../components/ShipmentDrawer';
-import { openPacking } from '../components/PackingList';
 import { CartonRows, CartonSplit, cartonsBody, cartonsTotal, type CartonRow, type Material } from '../components/Cartons';
-import { openPayment } from '../components/PaymentDialog';
 import { api } from '../lib/api';
 import { useLive } from '../lib/live';
 import { confirm } from '../lib/dialogs';
@@ -501,18 +499,16 @@ export function Shipments() {
     const branchOpts = branches.map(b => <option key={b.branch_code} value={b.branch_code}>{`${b.branch_name} (${b.branch_code})`}</option>);
 
     // the Shipments page's own buttons on the card
-    const cardActions: DrawerActions = (b, { cancelled, fab, money }) => <>
-                <div className="flex items-center gap-1.5">
-                    {fab('edit', 'Edit', () => editShipment(b.awb))}
-                    {fab('box', 'Packing list', () => openPacking(b.awb))}
-                    {money?.status !== 'paid' && fab('cash', 'Record payment', () => openPayment(b.awb))}
-                    {b.shipper_phone && fab('message', 'WhatsApp', () => whatsapp(b.awb), 'fab-wa')}
-                    {(b.fwd_docket || b.delivery_docket) && fab('sync', 'Carrier sync', () => syncCarriers(b.awb))}
-                    {!cancelled && fab('ban', 'Cancel', () => cancelShipment(b.awb), 'fab-danger')}
-                    {canDelete && fab('trash', 'Delete', () => deleteShipment(b.awb), 'fab-danger')}
-                </div>
-                <PageLink page="status-update.html" search={`?awb=${encodeURIComponent(b.awb)}`} className="fab fab-open fab-primary flex-shrink-0" title="Update status"><Icon name="refresh" /><span className="fab-label">Update status</span></PageLink>
-    </>;
+    const cardActions: DrawerActions = (b, { cancelled }) => ({
+        whatsapp: b.shipper_phone ? () => whatsapp(b.awb) : undefined,
+        more: <>
+            <button type="button" onClick={() => editShipment(b.awb)}><Icon name="edit" />{' Edit details'}</button>
+            {(b.fwd_docket || b.delivery_docket) && <button type="button" onClick={() => syncCarriers(b.awb)}><Icon name="sync" />{' Carrier sync'}</button>}
+            {(!cancelled || canDelete) && <hr />}
+            {!cancelled && <button type="button" className="danger" onClick={() => cancelShipment(b.awb)}><Icon name="ban" />{' Cancel shipment'}</button>}
+            {canDelete && <button type="button" className="danger" onClick={() => deleteShipment(b.awb)}><Icon name="trash" />{' Delete'}</button>}
+        </>
+    });
 
     const branchForNew = (cls: string, choose: string) => (
                         <select id="workBranch" className={`${cls}${isAdmin && branches.length ? '' : ' hidden'}`} aria-label="Branch for new shipments" value={workBranchV}

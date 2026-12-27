@@ -26,6 +26,15 @@ export async function findLoads(term) {
 /** booking ids inside these loads → [{ consolidation_id, booking_id }] */
 export const loadItems = (loads) => loads.length ? rows(`consolidation_items?consolidation_id=in.(${loads.map(l => l.id).join(',')})&select=consolidation_id,booking_id&limit=1000`) : [];
 
+/** the loads one shipment is in, newest first, for its card; null when they could not be read (never the same as "in no load") */
+export async function loadsOf(bookingId) {
+    try {
+        const r = await fetch(`${base()}/consolidation_items?booking_id=eq.${enc(bookingId)}&select=pieces,consolidations(${LOAD_COLS})&order=added_at.desc`, { headers: serviceHeaders() });
+        const x = r.ok ? await r.json() : null;
+        return Array.isArray(x) ? x.filter(i => i.consolidations).map(i => ({ ...i.consolidations, pieces: i.pieces || null })) : null;
+    } catch { return null; }
+}
+
 /** adds `loads` and `pay` to each row (rows carry their booking id; it is taken off before they are sent) */
 export async function withLoadsAndPay(list) {
     const parts = chunks([...new Set(list.map(b => b.id).filter(Boolean))]).map(c => c.join(','));

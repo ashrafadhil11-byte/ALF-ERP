@@ -1,20 +1,24 @@
 // The shipment card (details, tracking timeline, delivery & POD) as a drawer over any page.
-// The Shipments page passes its own buttons (edit, WhatsApp, sync, cancel, delete); everywhere else the drawer shows
-// "Open in Shipments" and "Update status". <ShipmentPeek /> (in AppFrame) opens it for any shipment link on any page.
+// The Shipments page adds its own (WhatsApp, and edit, sync, cancel, delete under More); everywhere else More has
+// "Open in Shipments". Looks: shipmentCard.css (sc-…); panel, tabs and timeline: ui.css (sx-…). <ShipmentPeek /> (in AppFrame) opens it for any shipment link on any page.
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Icon } from './Icon';
 import { PageLink } from './PageLink';
 import { openCartons } from './Cartons';
 import { openPrintMenu } from './PrintBooking';
-import { SignOnline } from './SignOnline';
+import { useSignOnline } from './SignOnline';
 import { api } from '../lib/api';
 import { openPacking } from './PackingList';
-import { openPayment, PayTag, type Money } from './PaymentDialog';
+import { openPayment, type Money } from './PaymentDialog';
+import { closeMenu, openMenu } from './RowMenu';
 import { useLive } from '../lib/live';
 import { toast } from '../lib/toast';
 import { enablePush, pushState } from '../lib/push';
 import type { IconName } from '../lib/icons';
+import { KIND_NAME } from '../lib/loadModes';
+import { loadNumber, money as amount, plural, type Load } from '../lib/shipmentRows';
+import './shipmentCard.css';
 
 export const STAGE_ICONS: IconName[] = ['box', 'clipboard', 'truck', 'warehouse', 'stamp', 'plane', 'building', 'truck', 'boxCheck'];
 export const SX_STEPS: [string, IconName][] = [['Booked', 'clipboard'], ['Origin', 'warehouse'], ['In-transit', 'plane'], ['Last Mile', 'truck'], ['Delivered', 'boxCheck']];
@@ -22,8 +26,21 @@ export const sxStep = (stage: number) => stage >= 8 ? 4 : stage === 7 ? 3 : stag
 export const fmtDate = (iso: string | undefined | null, opts: Intl.DateTimeFormatOptions) => (iso ? new Date(iso).toLocaleString('en-GB', opts) : '—');
 export const vars = (o: Record<string, string | number>) => o as CSSProperties;
 
-type Fab = (icon: IconName, label: string, onClick: () => void, cls?: string) => ReactNode;
-export type DrawerActions = (b: any, ctx: { cancelled: boolean; fab: Fab; money?: Money | null }) => ReactNode;
+export type DrawerActions = (b: any, ctx: { cancelled: boolean }) => { whatsapp?: () => void; more: ReactNode };
+type Packed = { item: string; qty?: number | null };
+/** ["Clothes 12", "Milk 4"]: the same item in several boxes is added up */
+export function packedText(items: Packed[]): string[] {
+    const m = new Map<string, number>();
+    for (const i of items) m.set(i.item, (m.get(i.item) || 0) + (Number(i.qty) || 0));
+    return [...m].map(([item, qty]) => (qty ? `${item} ${qty}` : item));
+}
+
+/** a long address: two lines, and all of it after a tap */
+function Long({ text }: { text: string }) {
+    const [all, setAll] = useState(false);
+    if (text.length < 60) return <>{text}</>;
+    return <button type="button" className="sc-long" aria-expanded={all} onClick={() => setAll(!all)}><span className={all ? '' : 'line-clamp-2'}>{text}</span><em>{all ? 'Show less' : 'Show all'}</em></button>;
+}
 
 /** awb = the shipment shown (null = closed); bump `version` to load it again after a change */
 export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: string | null; version?: number; onClose: () => void; actions?: DrawerActions }) {
@@ -31,6 +48,7 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
     const statusInfo = useRef<Record<string, any>>({});
     statusInfo.current = Object.fromEntries((statusQ.data?.statuses || []).map((s: any) => [s.code, s]));
     const drawerOpen = Boolean(awb);
+    const sign = useSignOnline(awb || '');
     const [card, setCard] = useState<{ state: 'loading' } | { state: 'error'; msg: string } | { state: 'ok'; b: any; events: any[]; money?: Money | null }>({ state: 'loading' });
     const [watching, setWatching] = useState(false);
     const [watchBusy, setWatchBusy] = useState(false);
@@ -60,9 +78,9 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
         const mine = ++drawerSeq.current;
         setCard({ state: 'loading' }); setCardTab('info'); setPod(null); setCopied(false);
         try {
-            const { booking, events, money, pieces, watching: w } = await api('/api/bookings?awb=' + encodeURIComponent(a));
+            const { booking, events, money, pieces, packed, loads, watching: w } = await api('/api/bookings?awb=' + encodeURIComponent(a));
             if (mine !== drawerSeq.current) return;
-            setCard({ state: 'ok', b: { ...booking, _pieces: pieces || [] }, events, money }); setWatching(Boolean(w));
+            setCard({ state: 'ok', b: { ...booking, _pieces: pieces || [], _packed: packed || [], _loads: loads }, events, money }); setWatching(Boolean(w));
             loadPod(booking, mine);
         } catch (e) { if (mine === drawerSeq.current) setCard({ state: 'error', msg: (e as Error).message }); }
     }
@@ -72,10 +90,10 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
         if (!l.length && !b.reviewed_at) return;
         if (mine === drawerSeq.current) setPod({ b, list: l });
     }
-    function closeDrawer() { onClose(); }
+    function closeDrawer() { closeMenu(); onClose(); }
     useLive(async () => {
         if (!awb) return;
-        try { const { booking, events, money, pieces } = await api('/api/bookings?awb=' + encodeURIComponent(awb)); setCard(c => c.state === 'ok' && c.b.awb === booking.awb ? { state: 'ok', b: { ...booking, _pieces: pieces || [] }, events, money } : c); } catch { /* keep what is shown */ }
+        try { const { booking, events, money, pieces, packed, loads } = await api('/api/bookings?awb=' + encodeURIComponent(awb)); setCard(c => c.state === 'ok' && c.b.awb === booking.awb ? { state: 'ok', b: { ...booking, _pieces: pieces || [], _packed: packed || [], _loads: loads }, events, money } : c); } catch { /* keep what is shown */ }
     });
     // open / reload when the shipment (or the reload counter) changes
     useEffect(() => {
@@ -121,8 +139,6 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
         const exception = Boolean(st.is_exception);
         const cancelled = b.current_status_code === 'CANCELLED';
         const step = sxStep(Math.min(8, b.current_stage || 1));
-        const pct = step / (SX_STEPS.length - 1) * 100;
-        const statusTone = cancelled ? 'pill-gray' : exception ? 'pill-coral' : step === 4 ? 'pill-green' : 'pill-coral';
         const eventIcon = (e: any): { name: IconName; tone: string } => {
             const s = statusInfo.current[e.status_code];
             if (!s) return { name: e.source === 'carrier_api' ? 'globe' : 'edit', tone: 'bg-gray-100 text-gray-500' };
@@ -130,17 +146,6 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
             if (s.stage >= 8) return { name: 'boxCheck', tone: 'bg-emerald-50 text-emerald-600' };
             return { name: STAGE_ICONS[s.stage] || 'box', tone: 'bg-[#111827] text-white' };
         };
-        const tile = (label: string, value: ReactNode) => <div className="sx-tile ui-lift"><p className="sx-k">{label}</p><p className="sx-v">{value}</p></div>;
-        const person = (label: string, icon: IconName, name: string, phone: string, where: string) => (
-            <div className="sx-tile ui-lift">
-                <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0"><p className="sx-k">{label}</p><p className="sx-v truncate">{name || '—'}</p></div>
-                    <span className="sx-ic"><Icon name={icon} /></span>
-                </div>
-                {where && <p className="text-[11px] text-gray-500 mt-1.5 leading-relaxed">{where}</p>}
-                {phone && <a href={`tel:${phone}`} className="sx-chip mt-2.5"><Icon name="phone" cls="w-3.5 h-3.5" /><span>{phone}</span></a>}
-            </div>
-        );
         let lastDay = '';
         const timeline = events.map((e, i) => {
             const dayS = fmtDate(e.event_at, { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
@@ -153,7 +158,6 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
                 <p className="text-[11px] text-gray-400 mt-0.5 flex flex-wrap gap-x-3">{e.location && <span className="inline-flex items-center gap-1"><Icon name="pin" cls="w-3 h-3" />{e.location}</span>}<span className="inline-flex items-center gap-1"><Icon name={e.source === 'carrier_api' ? 'globe' : 'user'} cls="w-3 h-3" />{e.created_by_name || e.source}</span></p>
                 {e.remark && <p className="text-xs text-gray-600 mt-2 bg-[#F8F8FA] rounded-xl px-3 py-2">{e.remark}</p>}</li></Fragment>;
         });
-        const fab = (icon: IconName, label: string, onClick: () => void, cls = '') => <button type="button" className={`fab ${cls}`} onClick={onClick} title={label} aria-label={label}><Icon name={icon} /><span className="fab-label">{label}</span></button>;
         const tabs: ['info' | 'track' | 'pod', boolean][] = [['info', true], ['track', true], ['pod', !!pod]];
         const visible = tabs.filter(t => t[1]).map(t => t[0]);
         const tabI = visible.indexOf(cardTab);
@@ -161,120 +165,108 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
         const when = (v: string) => fmtDate(v, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
         const who = (d: any) => d.mode === 'collection' ? 'Collected at branch' : d.mode === 'agent' ? `${d.agent_name}${d.agent_ref ? ' · ' + d.agent_ref : ''}` : d.driver_name;
 
+        const inv = money?.invoice;
+        const loads: Load[] | null = Array.isArray(b._loads) ? b._loads : null;
+        const packed = packedText(b._packed || []);
+        const boxCount = b._pieces?.length || +b.pieces || (Array.isArray(b.boxes) ? b.boxes.length : 0);
+        const kg = b.chargeable_weight ?? b.weight;
+        const last = events[0];
+        const statusTone = cancelled ? 'off' : exception ? 'bad' : step === 4 ? 'ok' : '';
+        const kv = (label: string, value: ReactNode, extra?: Record<string, string>) => <div className="sc-kv" {...extra}><span>{label}</span><b>{value}</b></div>;
+        const end = (city: string, country: string, name: string, cls = '') => <div className={`sc-end ${cls}`}><p className={`sc-city${(city || '').length > 12 ? ' long' : ''}`} title={city}>{city || country || '—'}</p><p className="sc-name" title={name}>{name || '—'}</p>{city && country && <p className="sc-sub">{country}</p>}</div>;
+        // the top keeps one line each; what may not fit there is written out in Details
+        const full = (label: string, name = '', city = '') => (name || '').length > 16 || (city || '').length > 16 ? kv(label, <>{name}<small>{city}</small></>) : null;
+        const call = (phone: string, who: string) => phone ? <a href={`tel:${phone}`} className="sc-call" aria-label={`Call the ${who}, ${phone}`}><Icon name="phone" cls="w-4 h-4" />{phone}</a> : <span />;
+        const agent = (name?: string, no?: string) => [name, no].filter(Boolean).join(', ');
+        const quick = (icon: IconName, label: string, onClick: (e: React.MouseEvent<HTMLButtonElement>) => void, menu = false) => <button type="button" className="sc-q" onClick={onClick} {...(menu ? { 'aria-haspopup': 'menu' as const, 'data-menu-root': '' } : {})}><Icon name={icon} cls="w-5 h-5" /><span>{label}</span></button>;
+        const own = actions?.(b, { cancelled });
+        const awbQ = `?awb=${encodeURIComponent(b.awb)}`;
+        // a load of this shipment: opens it (another branch's load shows its number only)
+        const loadRow = (l: Load) => {
+            const { prefix, rest } = loadNumber(l);
+            const inside = <><span>{KIND_NAME[l.kind] || 'Load'}</span><b>{prefix ? `${prefix} ${rest}` : rest}</b>{Boolean(l.pieces?.length) && <small>{`${l.pieces!.length === 1 ? 'Box' : 'Boxes'} ${l.pieces!.join(', ')}`}</small>}</>;
+            return l.can_open ? <PageLink key={l.id} page="consolidation.html" search={`?tab=mawb&load=${l.id}`} className="sc-load" title={`Open ${l.mawb}`} onClick={closeDrawer}>{inside}<Icon name="arrowRight" cls="w-[18px] h-[18px]" /></PageLink>
+                : <div key={l.id} className="sc-load">{inside}</div>;
+        };
+
         return <>
-            <div className="sx-top">
-                <div className="sx-hero">
-                    <span className="sx-badge"><span className="w-1.5 h-1.5 rounded-full bg-coral-500"></span>{`${sea ? 'Sea' : 'Air'} shipment card`}</span>
-                    <button type="button" onClick={closeDrawer} aria-label="Close" className="sx-close"><Icon name="x" /></button>
+            <div className="sx-scroll pretty-scroll sc-card">
+                <div className="sc-bar">
+                    <p>{`${sea ? 'Sea' : 'Air'} shipment`}</p>
+                    <button type="button" id="watchBtn" className={`sc-round${watching ? ' on' : ''}`} aria-pressed={watching} disabled={watchBusy} onClick={() => toggleWatch(b.awb)} aria-label={watching ? 'Notifying you' : 'Notify me'}
+                        title={watching ? 'You get every update of this shipment. Tap to stop.' : 'Notify me: every update of this shipment in your bell and as a phone alert'}><Icon name="bell" cls="w-5 h-5" /></button>
+                    <button type="button" id="printBtn" className="sc-round" onClick={() => openPrintMenu(b.awb)} aria-label="Print" title="Print: booking cum invoice, box labels, receipt"><Icon name="clipboard" cls="w-5 h-5" /></button>
+                    <button type="button" onClick={closeDrawer} aria-label="Close" className="sc-round sx-close"><Icon name="x" cls="w-5 h-5" /></button>
                 </div>
-                <div className="sx-body">
-                    <section className="sx-id" style={vars({ '--d': 0 })}>
-                        <span className="sx-avatar"><Icon name={sea ? 'ship' : 'plane'} cls="w-6 h-6" /></span>
-                        <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
-                                <h3 className="sx-awb">{b.awb}</h3>
-                                <button type="button" className={`sx-copy${copied ? ' ok' : ''}`} data-copy={b.awb} title="Copy AWB" aria-label="Copy AWB"
-                                    onClick={() => { navigator.clipboard?.writeText(b.awb); setCopied(true); setTimeout(() => setCopied(false), 1400); }}><Icon name={copied ? 'check' : 'copy'} cls="w-3.5 h-3.5" /></button>
-                            </div>
-                            <div className="flex flex-wrap gap-1.5 mt-2">
-                                <span className={`pill-tag ${statusTone}`}>{b.current_status || 'New'}</span>
-                                <span className="pill-tag pill-gray">{b.branch_code || '—'}</span>
-                                <span className="pill-tag pill-gray">{b.intake_mode === 'pickup' ? 'Pickup' : 'Drop-off'}</span>
-                                <button type="button" id="watchBtn" aria-pressed={watching} disabled={watchBusy} onClick={() => toggleWatch(b.awb)}
-                                    title={watching ? 'You get every update of this shipment. Tap to stop.' : 'Get every update of this shipment in your bell and as a phone alert'}
-                                    className={`pill-tag inline-flex items-center gap-1 cursor-pointer ${watching ? '!bg-[#111827] !text-white' : '!bg-white !text-gray-700 border border-gray-200'}`}>
-                                    <Icon name="bell" cls="w-3 h-3" />{watching ? 'Notifying you' : 'Notify me'}</button>
-                                <button type="button" id="printBtn" onClick={() => openPrintMenu(b.awb)} title="Booking cum invoice, box labels, receipt"
-                                    className="pill-tag inline-flex items-center gap-1 cursor-pointer !bg-white !text-gray-700 border border-gray-200"><Icon name="clipboard" cls="w-3 h-3" />Print</button>
-                            </div>
-                        </div>
-                    </section>
-                    <section className="sx-route" style={vars({ '--d': 1 })}>
-                        <div className="sx-end from">
-                            <p className="sx-k"><Icon name="pin" cls="w-3 h-3" />Origin</p>
-                            <p className="sx-city" title={b.origin_city || ''}>{b.origin_city || '—'}</p>
-                            <span className="sx-country">{b.origin_country || '—'}</span>
-                        </div>
-                        <span className="sx-join" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M9 5l7 7-7 7" /></svg></span>
-                        <div className="sx-end to">
-                            <p className="sx-k">Destination<Icon name="flag" cls="w-3 h-3" /></p>
-                            <p className="sx-city" title={b.dest_city || ''}>{b.dest_city || '—'}</p>
-                            <span className="sx-country">{b.dest_country || '—'}</span>
-                        </div>
-                    </section>
-                    <section className={`sx-progress ${cancelled ? 'is-cancelled' : exception ? 'is-alert' : ''}`} style={vars({ '--d': 2, '--p': `${pct}%` })}>
-                        <div className="flex items-center justify-between mb-5">
-                            <div><p className="sx-k !mb-0">Shipment progress</p><p className="text-[11px] font-bold text-gray-400 mt-1 flex items-center gap-1.5"><span className={`w-1.5 h-1.5 rounded-full ${exception ? 'bg-coral-500' : 'bg-emerald-500'}`}></span>{`Updated ${fmtDate(events[0]?.event_at || b.updated_at, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}`}</p></div>
-                            <span className={`text-[11px] font-extrabold ${exception || cancelled ? 'text-coral-600' : 'text-gray-500'}`}>{exception || cancelled ? b.current_status : SX_STEPS[step][0]}</span>
-                        </div>
-                        <ol className="sx-track"><span className="sx-rail"><span className="sx-rail-fill"></span></span>{SX_STEPS.map(([name, icon], i) => {
-                            const cls = i < step || (i === step && step === 4) ? 'done' : i === step ? (exception || cancelled ? 'alert' : 'now') : '';
-                            return <li key={i} className={`sx-step ${cls}`} style={vars({ '--d': i })}><span className="sx-dot"><Icon name={cls === 'alert' ? 'alert' : icon} /></span><span className="sx-step-name">{name}</span></li>;
-                        })}</ol>
-                    </section>
-                    <div className="sx-tabs" role="tablist" style={vars({ '--d': 3, '--n': pod ? 3 : 2, '--i': tabI })}>
+                <div className="sc-dark">
+                    <h3 className="sc-awb"><span>{b.awb}</span><button type="button" className={`sx-copy${copied ? ' ok' : ''}`} data-copy={b.awb} title="Copy AWB" aria-label="Copy AWB"
+                        onClick={() => { navigator.clipboard?.writeText(b.awb); setCopied(true); setTimeout(() => setCopied(false), 1400); }}><Icon name={copied ? 'check' : 'copy'} cls="w-[18px] h-[18px]" /></button></h3>
+                    <p className={`sc-status ${statusTone}`}>{(exception || cancelled) && <Icon name="alert" cls="w-[18px] h-[18px]" />}{b.current_status || 'New'}</p>
+                    <p className="sc-sub">{[fmtDate(last?.event_at || b.updated_at, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }), last?.location].filter(Boolean).join(', ')}</p>
+                    <div className="sc-ends">
+                        {end(b.origin_city, b.origin_country, b.shipper)}
+                        <svg className="sc-to" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>
+                        {end(b.dest_city, b.dest_country, b.consignee, 'to')}
+                    </div>
+                    {(b.shipper_phone || b.consignee_phone) && <div className="sc-calls">{call(b.shipper_phone, 'sender')}{call(b.consignee_phone, 'receiver')}</div>}
+                </div>
+                <section className="sc-way">
+                    {loads && loads.map(loadRow)}
+                    {loads && !loads.length && !cancelled && <div className="sc-load none" data-no-load><b>{step < 2 ? 'Not in a load yet' : 'Sent without a load'}</b>
+                        {step < 2 && <PageLink page="consolidation.html" search={`?tab=mawb&add=${encodeURIComponent(b.awb)}`} onClick={closeDrawer}>Add to a load<Icon name="arrowRight" cls="w-4 h-4" /></PageLink>}</div>}
+                    <ol className="sc-steps" aria-label="Shipment progress">{SX_STEPS.map(([name, icon], i) => {
+                        const cls = i < step || (i === step && step === 4) ? 'done' : i === step ? (exception || cancelled ? 'alert' : 'now') : '';
+                        return <li key={i} className={cls} aria-current={i === step ? 'step' : undefined}><span><Icon name={cls === 'alert' ? 'alert' : icon} cls="w-[17px] h-[17px]" /></span>{name}</li>;
+                    })}</ol>
+                </section>
+                <div className="sc-tabs">
+                    <div className="sx-tabs" role="tablist" style={vars({ '--n': pod ? 3 : 2, '--i': tabI })}>
                         <span className="sx-tab-ind"></span>
                         {tabBtn('info', 'Details')}
                         {tabBtn('track', <>{'Tracking '}<span className="sx-count">{events.length}</span></>)}
                         {tabBtn('pod', 'Delivery')}
                     </div>
                 </div>
-            </div>
-
-            <div className="sx-scroll pretty-scroll">
-                <div className="sx-panes">
+                <div className="sc-panes">
                     <div className={`sx-pane${cardTab === 'info' ? '' : ' hidden'}`} data-pane="info">
-                        <div className="grid grid-cols-2 gap-2.5">
-                            {tile('Type', b.package_type || '—')}
-                            {tile('Weight', <>{`${b.chargeable_weight ?? b.weight ?? '—'} `}<span className="text-gray-400 text-[11px] font-bold">kg</span></>)}
-                            {tile('Pieces', b.pieces ?? '—')}
-                            {tile(b.amount != null ? 'Charge' : 'Declared value', b.amount ?? b.declared_value ?? '—')}
-                        </div>
-                        {/* boxes moving separately: each box with its own status and its own delivery agent / docket */}
-                        {splitBoxes(b) ? <div id="sxBoxes" className="sx-tile mt-2.5" data-split-boxes>
-                            <p className="sd-label mb-1.5">{`Boxes · ${b._pieces.length} · moving separately`}</p>
-                            <ul className="divide-y divide-gray-100">{b._pieces.map((x: any) => {
-                                const agent = x.delivery_agent || (x.status_code === 'ASSIGNED_DELIVERY_AGENT' || x.status_code === 'OUT_FOR_DELIVERY' ? b.delivery_agent : null);
-                                const docket = x.delivery_agent ? x.delivery_docket : agent ? b.delivery_docket : null;
-                                return <li key={x.piece_no} className="flex items-start justify-between gap-3 py-1.5 first:pt-0 last:pb-0">
-                                    <div className="min-w-0"><p className="text-[13px] font-extrabold tabular-nums">{`Box ${x.piece_no}`}<span className="text-gray-400 font-bold">{+x.weight > 0 ? ` · ${+x.weight} kg` : ''}</span></p>
-                                        {agent && <p className="text-[11px] text-gray-500 font-semibold">{`${agent}${docket ? ` / ${docket}` : ''}`}</p>}
-                                        {x.carrier_piece_id && <p className="text-[11px] text-gray-400 font-semibold tabular-nums break-all">{`${b.carrier ? String(b.carrier).toUpperCase() : 'Carrier'} piece ${x.carrier_piece_id}`}</p>}</div>
-                                    <span className={`pill-tag ${x.status_code === 'DELIVERED' ? 'pill-green' : 'pill-gray'} flex-shrink-0`}>{x.status || x.status_code || '—'}</span>
-                                </li>;
+                        <section className="sc-sec" data-payment data-pay-status={money?.status || 'none'}>
+                            {inv ? <>
+                                {kv(`Payment, ${inv.invoice_no}`, `${inv.currency} ${amount(inv.total, inv.currency)}`)}
+                                {inv.balance > 0.0005 && kv('Paid', `${inv.currency} ${amount(inv.paid, inv.currency)}`)}
+                                {inv.balance > 0.0005 ? <div className="sc-kv due"><span>To collect</span><b>{`${inv.currency} ${amount(inv.balance, inv.currency)}`}</b></div>
+                                    : <div className="sc-kv full"><span>Paid in full</span><b><Icon name="check" cls="w-5 h-5" /></b></div>}
+                            </> : kv('Payment', 'No charge yet')}
+                            {b.amount != null && (!inv || Math.abs(+b.amount - inv.total) > 0.0005) && kv('Charge', b.amount)}
+                            {b.amount == null && b.declared_value != null && kv('Declared value', b.declared_value)}
+                        </section>
+                        <section className="sc-sec">
+                            <div className="sc-kv head"><span>{[boxCount ? plural(boxCount, 'box', 'boxes') : '', b.package_type].filter(Boolean).join(', ') || 'Boxes'}</span><b>{kg != null ? `${kg} kg` : '—'}</b></div>
+                            {/* boxes moving separately: each box with its own status and its own delivery agent / docket */}
+                            {splitBoxes(b) ? <ul id="sxBoxes" className="sc-split" data-split-boxes>{b._pieces.map((x: any) => {
+                                const name = x.delivery_agent || (x.status_code === 'ASSIGNED_DELIVERY_AGENT' || x.status_code === 'OUT_FOR_DELIVERY' ? b.delivery_agent : null);
+                                const docket = x.delivery_agent ? x.delivery_docket : name ? b.delivery_docket : null;
+                                return <li key={x.piece_no}><i>{x.piece_no}</i>
+                                    <div className="min-w-0"><b>{x.status || x.status_code || '—'}</b>
+                                        {name && <p>{agent(name, docket)}</p>}
+                                        {x.carrier_piece_id && <p className="break-all">{`${b.carrier ? String(b.carrier).toUpperCase() : 'Carrier'} piece ${x.carrier_piece_id}`}</p>}</div>
+                                    <span>{+x.weight > 0 ? `${+x.weight} kg` : ''}</span></li>;
                             })}</ul>
-                        </div>
-                        /* each box and its own weight (counter booking, or Al-Farha Online's box list) */
-                        : Array.isArray(b.boxes) && b.boxes.some((x: any) => +x?.weight > 0) && <div id="sxBoxes" className="sx-tile mt-2.5">
-                            <p className="sd-label mb-1.5">{`Boxes · ${b.boxes.length}`}</p>
-                            <div className="flex flex-wrap gap-1.5">{b.boxes.map((x: any, i: number) => <span key={i} className="pill-tag pill-gray tabular-nums">{`Box ${i + 1} · ${+x?.weight > 0 ? +x.weight + ' kg' : '—'}`}</span>)}</div>
-                        </div>}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-2.5">
-                            {person('Sender', 'user', b.shipper, b.shipper_phone, [b.origin_city, b.origin_country].filter(Boolean).join(', '))}
-                            {person('Receiver', 'pin', b.consignee, b.consignee_phone, b.consignee_address || [b.dest_city, b.dest_country].filter(Boolean).join(', '))}
-                        </div>
-                        <div className="sx-tile sx-soft mt-2.5 flex items-center justify-between gap-3">
-                            <div><p className="sx-k !text-coral-600">Booked</p><p className="sx-v">{fmtDate(b.booked_at, { day: '2-digit', month: 'short', year: 'numeric' })}</p></div>
-                            <span className="sx-chip !bg-white"><Icon name={b.source === 'alfarhaonline' ? 'link' : 'edit'} cls="w-3.5 h-3.5" /><span>{b.source === 'alfarhaonline' ? `Al-Farha ${b.external_ref || ''}` : 'Manual entry'}</span></span>
-                        </div>
-                        <div className="sx-tile ui-lift mt-2.5 flex items-center justify-between gap-3" data-payment>
-                            <div className="min-w-0"><p className="sx-k">Payment</p><div className="mt-1"><PayTag money={money || { status: 'none', invoice: null }} /></div>
-                                {money?.invoice && <p className="text-[11px] text-gray-400 mt-1">{`${money.invoice.invoice_no} · ${money.invoice.currency} ${money.invoice.total.toFixed(3)} · paid ${money.invoice.paid.toFixed(3)}`}</p>}</div>
-                            {money?.status !== 'paid' && <button type="button" className="btn btn-light btn-sm flex-shrink-0" onClick={() => openPayment(b.awb)}><Icon name="cash" cls="w-3.5 h-3.5" />Record payment</button>}
-                        </div>
-                        {b.source === 'alfarhaonline' && money?.invoice && <div className="sx-tile ui-lift mt-2.5 flex items-center justify-between gap-3" data-carton-tile>
-                            <div className="min-w-0"><p className="sx-k">Cartons sold</p><p className="text-[11px] text-gray-500 mt-1">Cartons inside the Al-Farha Online total</p></div>
-                            <button type="button" className="btn btn-light btn-sm flex-shrink-0" onClick={() => openCartons(b.awb)}><Icon name="box" cls="w-3.5 h-3.5" />Cartons</button>
-                        </div>}
-                        <div className="mt-2.5"><SignOnline awb={b.awb} ask /></div>
-                        {(b.delivery_docket || b.delivery_agent) && <div className="sx-tile ui-lift mt-2.5 flex items-center justify-between gap-3" data-delivery-agent>
-                            <div className="min-w-0"><p className="sx-k">Delivery agent</p><p className="sx-v truncate">{`${b.delivery_agent || '—'} `}<span className="text-gray-400 text-[11px]">{`· ${b.delivery_docket || '—'}`}</span></p></div>
-                            <p className="text-[11px] font-bold text-right text-gray-500">{b.carrier_error ? <span className="text-coral-600">{b.carrier_error}</span> : 'Tracked by carrier sync'}</p>
-                        </div>}
-                        {(b.fwd_docket || b.fwd_agent) && <div className="sx-tile ui-lift mt-2.5 flex items-center justify-between gap-3">
-                            <div className="min-w-0"><p className="sx-k">Forwarding agent</p><p className="sx-v truncate">{`${b.fwd_agent || '—'} `}<span className="text-gray-400 text-[11px]">{`· ${b.fwd_docket || '—'}`}</span></p></div>
-                            <p className={`text-[11px] font-bold text-right ${b.carrier_error ? 'text-coral-600' : 'text-gray-500'}`}>{b.carrier_error ? b.carrier_error : b.carrier_synced_at ? `Synced ${fmtDate(b.carrier_synced_at, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}` : 'Not synced yet'}</p>
-                        </div>}
+                            /* each box and its own weight (counter booking, or Al-Farha Online's box list) */
+                            : Array.isArray(b.boxes) && b.boxes.some((x: any) => +x?.weight > 0) && <ul id="sxBoxes" className="sc-boxes">{b.boxes.map((x: any, i: number) => <li key={i}><i>{i + 1}</i>{+x?.weight > 0 ? `${+x.weight} kg` : '—'}</li>)}</ul>}
+                            {packed.length > 0 && <button type="button" className="sc-packed" onClick={() => openPacking(b.awb)} title="Open the packing list">{packed.slice(0, 6).join(', ')}{packed.length > 6 && <b>{` and ${packed.length - 6} more`}</b>}</button>}
+                        </section>
+                        <section className="sc-sec sc-info">
+                            {kv('Signature', <span className={`sc-sign ${sign.label?.tone || ''}`}>{sign.label?.title || 'Not signed online'}{sign.label?.sub && <small>{sign.label.sub}</small>}</span>, { 'data-esign': '' })}
+                            {(b.fwd_docket || b.fwd_agent || (step < 4 && !cancelled)) && kv('Forwarding agent', agent(b.fwd_agent, b.fwd_docket) || 'Not chosen yet')}
+                            {(b.fwd_docket || b.fwd_agent || b.delivery_docket || b.delivery_agent) && <p className={`sc-note${b.carrier_error ? ' bad' : ''}`}>{b.carrier_error || (b.carrier_synced_at ? `Synced ${fmtDate(b.carrier_synced_at, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : b.fwd_docket || b.fwd_agent ? 'Not synced yet' : 'Tracked by carrier sync')}</p>}
+                            {(b.delivery_docket || b.delivery_agent || (step < 4 && !cancelled)) && kv('Delivery agent', agent(b.delivery_agent, b.delivery_docket) || 'Not chosen yet', { 'data-delivery-agent': '' })}
+                            {full('Sender', b.shipper, b.origin_city)}
+                            {full('Receiver', b.consignee, b.dest_city)}
+                            {b.consignee_address && kv('Address', <Long key={b.awb} text={b.consignee_address} />)}
+                            {kv('Booked', fmtDate(b.booked_at, { day: 'numeric', month: 'short', year: 'numeric' }))}
+                            {kv('Branch', [b.branch_code, b.intake_mode === 'pickup' ? 'Pickup' : 'Drop-off'].filter(Boolean).join(', '))}
+                            {kv('Source', b.source === 'alfarhaonline' ? `Al-Farha Online ${b.external_ref || ''}`.trim() : 'Manual entry')}
+                        </section>
                     </div>
                     <div className={`sx-pane${cardTab === 'track' ? '' : ' hidden'}`} data-pane="track">
                         <ol className="sx-timeline">{timeline.length ? timeline : <li className="text-xs text-gray-400 py-6 text-center">No events yet.</li>}</ol>
@@ -305,13 +297,23 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
                 </div>
             </div>
 
-            <footer className="sx-foot">
-                {actions ? actions(b, { cancelled, fab, money }) : <>
-                    <button type="button" className="fab fab-open flex-shrink-0" title="Packing list" onClick={() => openPacking(b.awb)}><Icon name="box" /><span className="fab-label">Packing list</span></button>
-                    <PageLink page="shipments.html" search={`?awb=${encodeURIComponent(b.awb)}`} data-peek="off" className="fab fab-open flex-shrink-0" title="Open in Shipments"><Icon name="box" /><span className="fab-label">Open in Shipments</span></PageLink>
-                    <PageLink page="status-update.html" search={`?awb=${encodeURIComponent(b.awb)}`} className="fab fab-open fab-primary flex-shrink-0" title="Update status"><Icon name="refresh" /><span className="fab-label">Update status</span></PageLink>
-                </>}
+            <footer className="sc-foot">
+                <div>
+                    {own?.whatsapp && quick('message', 'WhatsApp', own.whatsapp)}
+                    {money?.status !== 'paid' && quick('cash', 'Payment', () => openPayment(b.awb))}
+                    {quick('box', 'Packing', () => openPacking(b.awb))}
+                    {quick(sign.signed && sign.e?.state === 'signed' ? 'check' : 'edit', sign.e?.state === 'signed' ? 'Signed' : 'Signature', e => sign.e?.state === 'signed' ? sign.view() : openMenu(e.currentTarget, <>
+                        <p className="sc-menu">{sign.label ? <><b>{sign.label.title}</b>{sign.label.sub}</> : <><b>Customer not here?</b>The shipper signs on their own phone.</>}</p>
+                        <button type="button" onClick={sign.send}><Icon name="message" />{sign.label ? ' Send again on WhatsApp' : ' Send for signature'}</button>
+                        <button type="button" onClick={sign.copy}><Icon name="copy" />{' Copy signing link'}</button>
+                        {sign.signed && <button type="button" onClick={sign.view}><Icon name="eye" />{' View old signature'}</button>}
+                    </>), sign.e?.state !== 'signed')}
+                    {b.source === 'alfarhaonline' && inv && quick('layers', 'Cartons', () => openCartons(b.awb))}
+                    {quick('more', 'More', e => openMenu(e.currentTarget, own?.more || <PageLink page="shipments.html" search={awbQ} data-peek="off"><Icon name="box" />{' Open in Shipments'}</PageLink>), true)}
+                </div>
+                <PageLink page="status-update.html" search={awbQ} className="sc-update">Update status</PageLink>
             </footer>
+            {sign.proof}
         </>;
     }
 

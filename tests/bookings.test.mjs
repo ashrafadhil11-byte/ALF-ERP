@@ -256,3 +256,17 @@ test('list with a search and no view: looks through every shipment (old delivere
     assert.doesNotMatch(u, /current_stage[.=](lt|gte|is)|CANCELLED/);
     assert.deepEqual(r.body.bookings, [{ awb: 'OLD' }]);
 });
+
+test('shipment card: its loads with who may open them, and its packing list; a failed read is not "in no load"', async () => {
+    const item = (id, branch, pieces) => ({ pieces, consolidations: { id, kind: 'mawb', mawb: `ALF${id}GR100`, origin_branch: branch } });
+    const run = async (items) => {
+        fake({ role: 'staff', branch: 'MCT' }, { 'awb.eq.A1': () => [{ id: 'b1', awb: 'A1', branch_code: 'MCT' }], '/rest/v1/consolidation_items?booking_id=eq.b1': items, '/rest/v1/packing_items?booking_id=eq.b1': () => [{ item: 'Milk', qty: 4 }] });
+        const out = res(); await bookings(req('GET', { query: { awb: 'A1' } }), out);
+        return out.body;
+    };
+    const two = await run(() => [item(1, 'MCT', []), item(2, 'SLL', [1, 2])]);
+    assert.deepEqual(two.loads.map(l => [l.mawb, l.can_open, l.pieces]), [['ALF1GR100', true, []], ['ALF2GR100', false, [1, 2]]]);
+    assert.deepEqual(two.packed, [{ item: 'Milk', qty: 4 }]);
+    assert.deepEqual((await run(() => [])).loads, []);
+    assert.equal((await run(() => ({ __fail: { message: 'down' } }))).loads, null);
+});

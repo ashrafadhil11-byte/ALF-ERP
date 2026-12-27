@@ -202,11 +202,12 @@ export function Consolidation() {
     const [toAdd, setToAdd] = useState<string[]>(() => [...new Set((params.get('add') || '').split(',').map(clean).filter(Boolean))]);   // ticked in All shipments
     const [adding, setAdding] = useState(false);
     useEffect(() => {
-        const id = params.get('load');
+        const id = params.get('load'), add = params.get('add');
         if (id) openDetail(id);
-        if (id || params.get('add')) setParams({ tab: 'mawb' }, { replace: true });
+        if (add) setToAdd([...new Set(add.split(',').map(clean).filter(Boolean))]);
+        if (id || add) setParams({ tab: 'mawb' }, { replace: true });
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [params.get('load'), params.get('add')]);   // also from the shipment card opened on this page
     const addTicked = async () => {
         const c = detail.consolidation;
         setAdding(true);
