@@ -30,6 +30,7 @@ function groups(): Group[] {
             ['All shipments', 'shipments.html', 'ship', true, 'find · edit · print'],
             ['Pickups', 'pickups.html', 'truck', true, 'collect from customers'],
             ['Update status', 'status-update.html', 'scan', true, 'scan and change status'],
+            ['Stock', 'stock.html', 'warehouse', true, 'cargo here · send out'],
             ['Loads', 'consolidation.html', 'layers', true, 'MAWB · bags · transfers'],
             ['Deliveries', 'delivery.html', 'moped', true, 'out for delivery · proof']
         ] },

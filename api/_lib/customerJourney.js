@@ -16,7 +16,7 @@ export const MILESTONES = [
 const OF = {
     BOOKED: 'booked',
     PICKED_UP: 'origin', RECEIVED_BRANCH: 'origin', ARRIVED_ORIGIN_HUB: 'origin', OUTBOUND_HUB: 'origin',
-    SORTING: 'origin', CONSOLIDATED: 'origin', ASSIGNED_TO_AGENT: 'origin', EXPORT_CUSTOMS: 'origin', EXPORT_CLEARED: 'origin',
+    SORTING: 'origin', CONSOLIDATED: 'origin', ASSIGNED_TO_AGENT: 'origin', DEPARTED_HUB: 'origin', EXPORT_CUSTOMS: 'origin', EXPORT_CLEARED: 'origin',
     HANDED_TO_AGENT: 'transit', CARRIER_COLLECTED: 'transit', DEPARTED_ORIGIN: 'transit', IN_TRANSIT: 'transit', CUSTOMS_DOCS_UPDATED: 'transit', ARRIVED_TRANSIT_HUB: 'transit',
     ARRIVED_DEST_PORT: 'transit', IMPORT_CUSTOMS: 'transit', IMPORT_CLEARED: 'transit',
     ARRIVED_DEST_HUB: 'lastmile', ASSIGNED_DELIVERY_AGENT: 'lastmile', OUT_FOR_DELIVERY: 'lastmile', READY_FOR_COLLECTION: 'lastmile',
@@ -28,7 +28,7 @@ const SAY = {
     BOOKED: 'Booking confirmed',
     PICKED_UP: 'Picked up from you', RECEIVED_BRANCH: 'Received at our branch', ARRIVED_ORIGIN_HUB: 'Arrived at our hub',
     OUTBOUND_HUB: 'On its way to our hub',
-    SORTING: 'Packed and prepared for shipping', CONSOLIDATED: 'Packed and prepared for shipping', ASSIGNED_TO_AGENT: 'Prepared for departure',
+    SORTING: 'Packed and prepared for shipping', CONSOLIDATED: 'Packed and prepared for shipping', ASSIGNED_TO_AGENT: 'Prepared for departure', DEPARTED_HUB: 'Left our hub',
     EXPORT_CUSTOMS: 'Export customs check', EXPORT_CLEARED: 'Cleared export customs',
     HANDED_TO_AGENT: 'Handed over for the flight', CARRIER_COLLECTED: 'Arrived at sorting hub', DEPARTED_ORIGIN: 'Departed', IN_TRANSIT: 'In transit', CUSTOMS_DOCS_UPDATED: 'Customs paperwork updated', ARRIVED_TRANSIT_HUB: 'Arrived at a transit hub',
     ARRIVED_DEST_PORT: 'Arrived in the destination country', IMPORT_CUSTOMS: 'In customs clearance', IMPORT_CLEARED: 'Cleared customs',

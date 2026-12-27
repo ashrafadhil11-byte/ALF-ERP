@@ -5,6 +5,7 @@ export const PAGES = [
     { name: 'shipments', old: '/admin/shipments.html', new: '/app/shipments' },
     { name: 'booking', old: '/admin/booking.html', new: '/app/booking' },
     { name: 'status-update', old: '/admin/status-update.html', new: '/app/status-update' },
+    { name: 'stock', new: '/app/stock' },
     { name: 'delivery', old: '/admin/delivery.html', new: '/app/delivery' },
     { name: 'consolidation', old: '/admin/consolidation.html', new: '/app/consolidation' },
     { name: 'customers', old: '/admin/customers.html', new: '/app/customers' },

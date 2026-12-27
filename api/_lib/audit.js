@@ -44,9 +44,9 @@ async function who(id) {
 }
 
 function targetOf(body = {}, query = {}) {
-    const awbs = Array.isArray(body.awbs) ? body.awbs : null;
+    const awbs = Array.isArray(body.awbs) ? body.awbs : Array.isArray(body.items) ? body.items.map(i => i?.awb).filter(Boolean) : null;
     const t = body.awb || (awbs && (awbs.slice(0, 5).join(', ') + (awbs.length > 5 ? ` +${awbs.length - 5}` : '')))
-        || body.order_no || body.mawb || body.invoice_id || body.purchase_id || body.id || query.id || query.awb || body.username || body.code;
+        || body.order_no || body.mawb || body.load || body.invoice_id || body.purchase_id || body.id || query.id || query.awb || body.username || body.code;
     return t == null ? null : String(t).slice(0, 200);
 }
 

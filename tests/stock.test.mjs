@@ -1,0 +1,98 @@
+// Run: node --test tests/stock.test.mjs
+import test from 'node:test';
+import assert from 'node:assert';
+import fs from 'node:fs';
+import stock from '../api/_routes/stock.js';
+import { customerJourney } from '../api/_lib/customerJourney.js';
+
+process.env.SUPABASE_URL = 'https://x.supabase.co';
+
+function fake(employee, routes = {}) {
+    const calls = [];
+    globalThis.fetch = async (u, opts = {}) => {
+        const url = decodeURIComponent(String(u)), body = opts.body ? JSON.parse(opts.body) : undefined;
+        calls.push({ url, body });
+        const json = (b, ok = true) => ({ ok, status: ok ? 200 : 400, json: async () => b, text: async () => JSON.stringify(b) });
+        if (url.includes('/auth/v1/user')) return json({ id: 'u1', email: 'a@b.c' });
+        if (url.includes('/rest/v1/employees?id=eq.u1&select')) return json([employee]);
+        for (const [part, fn] of Object.entries(routes)) if (url.includes(part)) { const out = fn(url, body); return out?.__fail ? json(out.__fail, false) : json(out); }
+        return json([]);
+    };
+    return calls;
+}
+const run = async (method, { query = {}, body } = {}) => { const r = { code: 200, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } }; await stock({ method, query, body, headers: { authorization: 'Bearer t' } }, r); return r; };
+const STAFF = { id: 'u1', role: 'staff', branch: 'ALFSNY', full_name: 'Ali' };
+const ADMIN = { id: 'u1', role: 'super_admin', branch: null, full_name: 'Boss' };
+const LOAD = { id: 5, mawb: 'M5', origin_branch: 'ALFSLL', shipments: 4, boxes: 9, weight: '80', shipments_here: 1, boxes_here: 2, weight_here: '15.5' };
+const sent = (calls) => calls.find(c => c.url.includes('rpc/stock_send_out'))?.body;
+
+test('stock: staff see only their own branch, and only their own boxes of another branch\'s load', async () => {
+    const calls = fake(STAFF, { 'rpc/stock_now': () => [{ awb: 'A1', grp: 'waiting', boxes: [1], boxes_total: 1, weight: '4.5' }], 'rpc/stock_loads': () => [LOAD, { ...LOAD, id: 6, origin_branch: 'ALFSNY' }] });
+    const r = await run('GET', { query: { branch: 'ALFSLL' } });
+    assert.equal(r.body.branch, 'ALFSNY');
+    assert.equal(r.body.can_switch, false);
+    assert.deepEqual(calls.filter(c => c.url.includes('/rpc/')).map(c => c.body.p_branch), ['ALFSNY', 'ALFSNY']);
+    assert.equal(r.body.rows[0].weight, 4.5);
+    assert.deepEqual(r.body.loads.map(l => [l.id, l.whole, l.shipments, l.boxes, l.weight]), [[5, false, 1, 2, 15.5], [6, true, 4, 9, 80]]);
+});
+
+test('stock: head office without a branch gets the branch list first; it must name one to send out', async () => {
+    const calls = fake(ADMIN, { '/rest/v1/branches?': () => [{ branch_code: 'ALFSLL' }, { branch_code: 'X', status: 'Dismissed' }, { branch_code: 'HO', branch_type: 'main_office' }] });
+    const r = await run('GET');
+    assert.equal(r.code, 200);
+    assert.deepEqual([r.body.branch, r.body.rows, r.body.branches.map(b => b.branch_code)], ['', [], ['ALFSLL']]);
+    assert.ok(!calls.some(c => c.url.includes('/rpc/')));
+    assert.match((await run('POST', { body: { action: 'send_out', kind: 'self', items: [{ awb: 'A1' }] } })).body.error, /branch you are working at/);
+});
+
+test('stock: sending out ticked cargo passes the boxes, the agent and one docket per shipment', async () => {
+    const calls = fake(STAFF, { 'rpc/stock_send_out': (u, b) => ({ id: 1, awbs: b.p_items.map(i => i.awb), shipments: b.p_items.length, boxes: 3 }) });
+    const r = await run('POST', { body: { action: 'send_out', branch: 'ALFSLL', kind: 'agent', agent: ' Eagle ', dockets: { a1: 'D1', b2: ' ' }, code: 'HANDED_TO_AGENT', items: [{ awb: 'a1', pieces: [2, 2, 'x'] }, { awb: 'A1', pieces: [2] }, { awb: 'b2' }] } });
+    assert.equal(r.body.shipments, 2);
+    const p = sent(calls);
+    assert.deepEqual([p.p_branch, p.p_items, p.p_load, p.p_whole, p.p_agent, p.p_dockets, p.p_code], ['ALFSNY', [{ awb: 'A1', pieces: [2] }, { awb: 'B2' }], null, false, 'Eagle', { A1: 'D1' }, 'HANDED_TO_AGENT']);
+});
+
+test('stock: a whole load only by the branch it leaves from or head office', async () => {
+    const routes = { 'consolidations?id=eq.5': () => [{ id: 5, origin_branch: 'ALFSLL' }], 'rpc/stock_send_out': () => ({ id: 1, awbs: [], shipments: 1, boxes: 1 }) };
+    for (const [who, branch, whole] of [[STAFF, 'ALFSNY', false], [{ ...STAFF, branch: 'ALFSLL' }, 'ALFSLL', true], [ADMIN, 'ALFSNY', true]]) {
+        const calls = fake(who, routes);
+        await run('POST', { body: { action: 'send_out', branch, kind: 'self', load: 5 } });
+        assert.deepEqual([sent(calls).p_load, sent(calls).p_whole, sent(calls).p_items, sent(calls).p_code], [5, whole, null, null]);
+    }
+    fake(STAFF, routes);
+    assert.equal((await run('GET', { query: { load: 5 } })).code, 404);
+});
+
+test('stock: a sending of another branch cannot be put back; database messages reach the user', async () => {
+    const routes = { 'stock_exits?id=eq.9': () => [{ id: 9, branch_code: 'ALFSLL' }], 'rpc/stock_put_back': () => ({ awb: 'A1', boxes: 1 }), 'rpc/stock_send_out': () => ({ __fail: { message: 'A1 is not in stock at ALFSNY any more.' } }) };
+    let calls = fake(STAFF, routes);
+    assert.match((await run('POST', { body: { action: 'put_back', id: 9, awb: 'A1' } })).body.error, /another branch/);
+    assert.ok(!calls.some(c => c.url.includes('put_back')));
+    calls = fake(ADMIN, routes);
+    assert.equal((await run('POST', { body: { action: 'put_back', id: 9, awb: 'a1' } })).body.awb, 'A1');
+    fake(STAFF, routes);
+    const r = await run('POST', { body: { action: 'send_out', kind: 'self', items: [{ awb: 'A1' }] } });
+    assert.deepEqual([r.code, r.body.error], [400, 'A1 is not in stock at ALFSNY any more.']);
+    assert.equal((await run('POST', { body: { action: 'send_out', kind: 'self', items: [] } })).code, 400);
+    assert.equal((await run('POST', { body: { action: 'still_here', awbs: [] } })).code, 400);
+});
+
+test('customers see "Left our hub"; who took the cargo and "Sent out" never show', () => {
+    const at = (h) => `2026-12-27T0${h}:00:00Z`;
+    const j = customerJourney({ awb: 'A1', booked_at: at(1), current_stage: 3, current_status_code: 'DEPARTED_HUB', origin_city: 'Salalah', dest_country: 'India' }, [
+        { status_code: 'BOOKED', status: 'Shipment Booked', created_at: at(1), event_at: at(1) },
+        { status_code: 'DEPARTED_HUB', status: 'Departed Hub', remark: 'Agent: Eagle Freight / D1', created_at: at(3), event_at: at(3) },
+        { status_code: null, status: 'Sent out', remark: 'Agent: Eagle Freight / D1', created_at: at(4), event_at: at(4) }]);
+    const text = JSON.stringify(j);
+    assert.match(text, /Left our hub/);
+    assert.ok(!/Eagle|D1|Sent out|Departed Hub/.test(text), text);
+});
+
+test('migration 076: only the server can read or change stock, and packing materials are not touched', () => {
+    const sql = fs.readFileSync(new URL('../supabase/migrations/076_stock_sent_out.sql', import.meta.url), 'utf8');
+    for (const t of ['stock_exits', 'stock_exit_items']) assert.match(sql, new RegExp(`alter table public\\.${t} enable row level security`));
+    assert.match(sql, /security_invoker = true/);
+    assert.match(sql, /revoke all on public\.stock_boxes from public, anon, authenticated/);
+    assert.ok(!/warehouse_stock|products/.test(sql));
+});

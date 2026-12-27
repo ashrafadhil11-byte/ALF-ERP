@@ -26,6 +26,8 @@ import { session } from '../lib/session';
 import { beep, toast } from '../lib/toast';
 import './consolidation.css';
 import { OpsUnlock } from '../components/OpsUnlock';
+import { SendOut, type SendChoices, type SendJob, type SendLoad } from '../components/stock/SendOut';
+import { plural } from '../lib/shipmentRows';
 import { MODES, KINDS, KIND_NAME, MODE_NAME, modeOf, numberLabel, numberHint, carrierLabel, carrierHint, tripLabel, tripHint, type Mode, type Kind } from '../lib/loadModes';
 
 type Tab = 'outbound' | 'inbound' | 'mawb';
@@ -257,7 +259,18 @@ export function Consolidation() {
         const c = detail.consolidation, closing = !c.closed;
         if (closing && !await confirm({ title: `Close ${c.mawb}?`, message: `${detail.items.length} shipment(s). Nothing can be added or removed until it is reopened.`, confirmText: 'Close' })) return;
         try { await api('/api/consolidation', { method: 'POST', body: { action: closing ? 'close' : 'reopen', id: c.id } }); await openDetail(c.id, true); loadCons(); toast(true, closing ? 'Closed.' : 'Reopened.'); }
-        catch (err) { toast(false, (err as Error).message); }
+        catch (err) { return toast(false, (err as Error).message); }
+        if (closing) askLeft(c.id);
+    };
+    // closing only stops adding: the boxes stay in stock until the load is sent out
+    const [leaving, setLeaving] = useState<SendJob | null>(null);
+    const [choices, setChoices] = useState<SendChoices>({ agents: [], statuses: [] });
+    const askLeft = async (id: number) => {
+        let r: SendChoices & { load: (SendLoad & { origin_branch?: string }) | null };
+        try { r = await api(`/api/stock?load=${id}`); } catch { return; }   // the load is closed; it can be sent out from Stock
+        if (!r.load) return;
+        if (!await confirm({ title: 'Has it left?', message: `${r.load.mawb} is still in stock: ${plural(r.load.shipments, 'shipment')}, ${plural(r.load.boxes, 'box', 'boxes')}.`, confirmText: 'Sent out', cancelText: 'Not yet' })) return;
+        setChoices(r); setLeaving({ branch: r.load.origin_branch, load: r.load });
     };
     // box numbers: where they start (401, D1…); boxes loaded get the next numbers. Renumber only before they are written on.
     const setBoxNumbers = async () => {
@@ -508,6 +521,7 @@ export function Consolidation() {
         {isHO && <LoadPlanner open={planOpen} onClose={() => setPlanOpen(false)} onCreated={async (id) => { await loadCons(); openDetail(id); }} />}
         {/* last, so it opens above the consolidation window */}
         {exp && <ManifestExport open onClose={() => setExp(null)} title={exp.title} fileName={exp.fileName} meta={exp.meta} rows={exp.rows} />}
+        <SendOut job={leaving} {...choices} onClose={() => setLeaving(null)} onDone={() => { setLeaving(null); if (detail) openDetail(detail.consolidation.id, true); loadCons(); }} />
     </>;
 
     const consList = (cons || []).filter(x => cfilter === 'all' || (cfilter === 'open' ? !x.closed : x.closed));

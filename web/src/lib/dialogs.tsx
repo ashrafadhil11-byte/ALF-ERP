@@ -20,16 +20,16 @@ export function DialogHost() {
     return <>{list.map(d => <div key={d.id} style={{ display: 'contents' }}>{d.node}</div>)}</>;
 }
 
-type ConfirmOpts = { title: string; message: ReactNode; confirmText?: string; danger?: boolean; warn?: boolean };
+type ConfirmOpts = { title: string; message: ReactNode; confirmText?: string; cancelText?: string; danger?: boolean; warn?: boolean };
 
 /** Styled confirm dialog (same look and keys as UI.confirm). Resolves true / false. */
-export function confirm({ title, message, confirmText = 'Confirm', danger = false, warn = false }: ConfirmOpts): Promise<boolean> {
+export function confirm({ title, message, confirmText = 'Confirm', cancelText = 'Cancel', danger = false, warn = false }: ConfirmOpts): Promise<boolean> {
     return new Promise((resolve) => {
-        const close = showDialog(() => <ConfirmDialog title={title} message={message} confirmText={confirmText} danger={danger} warn={warn} done={(v) => { close(); resolve(v); }} />);
+        const close = showDialog(() => <ConfirmDialog title={title} message={message} confirmText={confirmText} cancelText={cancelText} danger={danger} warn={warn} done={(v) => { close(); resolve(v); }} />);
     });
 }
 
-function ConfirmDialog({ title, message, confirmText, danger, warn, done }: Required<ConfirmOpts> & { done: (v: boolean) => void }) {
+function ConfirmDialog({ title, message, confirmText, cancelText, danger, warn, done }: Required<ConfirmOpts> & { done: (v: boolean) => void }) {
     const ok = useRef<HTMLButtonElement>(null);
     const no = useRef<HTMLButtonElement>(null);
     // a warning starts on Cancel, so Enter does not confirm it by accident
@@ -42,7 +42,7 @@ function ConfirmDialog({ title, message, confirmText, danger, warn, done }: Requ
                 <h3 id="cfTitle" className={`text-lg font-extrabold text-gray-900${warn ? ' text-center' : ''}`}>{title}</h3>
                 <div className={`text-sm text-gray-500 mt-2 leading-relaxed${warn ? ' text-center' : ''}`}>{message}</div>
                 <div className="flex justify-end gap-2 mt-6">
-                    <button type="button" data-v="0" ref={no} className="btn btn-light" onClick={() => done(false)}>Cancel</button>
+                    <button type="button" data-v="0" ref={no} className="btn btn-light" onClick={() => done(false)}>{cancelText}</button>
                     <button type="button" data-v="1" ref={ok} className={`btn ${danger ? 'btn-coral' : 'btn-dark'}`} onClick={() => done(true)}>{confirmText}</button>
                 </div>
             </div>

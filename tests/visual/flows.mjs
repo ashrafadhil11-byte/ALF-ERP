@@ -225,7 +225,7 @@ const FLOWS = {
         ['mawb', async (p) => { await p.click('[data-tab="mawb"]'); }],
         ['closed', async (p) => { await p.click('[data-cfilter="closed"]'); }],
         ['all', async (p) => { await p.click('[data-cfilter="all"]'); }],
-        ['new-container', async (p) => { await p.click('#newCons'); await p.waitForTimeout(300); await p.click('[data-kind="container"]'); await p.fill('#cNo', 'msku7654321'); await p.fill('#cCarrier', 'Maersk'); await p.fill('#cVoy', '12W'); }],
+        ['new-container', async (p) => { await p.click('#newCons'); await p.waitForTimeout(300); await p.click('#cMode [data-mode="sea"]'); await p.click('#consForm [data-kind="container"]'); await p.fill('#cNo', 'msku7654321'); await p.fill('#cCarrier', 'Maersk'); await p.fill('#cVoy', '12W'); }],
         ['create', async (p) => { await p.click('#consForm button.btn-dark'); }],
         ['add-awb', async (p) => { await p.fill('#dInput', 'AFC-849241'); await p.press('#dInput', 'Enter'); }],
         ['bulk-open', async (p) => { await p.click('#bulkBox summary'); }],
@@ -295,6 +295,15 @@ const FLOWS = {
         ['pick-customer', async (p) => { await p.click('#list .cust'); }],
         ['booked-template', async (p) => { await p.click('[data-tpl="booked"]'); await p.type('#awb', 'AFC-849208'); }],
         ['search', async (p) => { await p.type('#q', 'zz-nobody'); await p.waitForTimeout(700); }]
+    ],
+    stock: [
+        ['ticked', async (p) => { await p.click('[data-stock="AFC-849221"] input'); await p.fill('#stockScan', 'AFC-849222'); await p.press('#stockScan', 'Enter'); await p.waitForSelector('[data-stock-bar]'); }],
+        ['send-agent', async (p) => { await p.click('#stockSend'); await p.click('[data-kind="agent"]'); await p.fill('#soAgent', 'Eagle Freight'); await p.press('#soAgent', 'Tab'); await p.fill('#soDocket', 'EGL-20417'); }],
+        ['sent-out', async (p) => { await p.click('#soSend'); await p.waitForSelector('[data-stock="AFC-849221"]', { state: 'detached' }); }],
+        ['put-back', async (p) => { await p.fill('#stockScan', 'AFC-849221'); await p.press('#stockScan', 'Enter'); await p.click('[data-sent="AFC-849221"] button'); await p.click('[data-confirm] [data-v="1"]'); await p.waitForSelector('[data-stock="AFC-849221"]'); }],
+        ['still-here', async (p) => { await p.click('[data-old]'); await p.click('[data-stock="AFC-849225"] input'); }],
+        ['loads', async (p) => { await p.click('[data-tab="load"]'); }],
+        ['send-load', async (p) => { await p.click('[data-load="1"] [data-send-load]'); }]
     ],
     'status-update': [
         ['scan-awb', async (p) => { await p.fill('#scanInput', 'AFC-849208'); await p.press('#scanInput', 'Enter'); await p.waitForTimeout(800); }],

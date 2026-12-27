@@ -35,6 +35,7 @@ import portal from './_routes/portal.js';
 import pos from './_routes/pos.js';
 import push from './_routes/push.js';
 import status from './_routes/status.js';
+import stock from './_routes/stock.js';
 import summary from './_routes/summary.js';
 import todos from './_routes/todos.js';
 import track from './_routes/track.js';
@@ -75,6 +76,7 @@ const ROUTES = {
     profile,
     push,
     status,
+    stock,
     summary,
     todos,
     track,

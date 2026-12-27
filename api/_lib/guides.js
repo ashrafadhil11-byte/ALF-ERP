@@ -1,7 +1,7 @@
 // File: api/_lib/guides.js — the step-by-step guides the app can play (ids must match web/src/lib/guides.ts).
 // Farah adds [guide:<id>] to a "how do I…" answer; the chat turns it into a "▶ Show me" button.
 export const GUIDES = {
-    book: 'Book a shipment', status: 'Update shipment status', pay: 'Record a payment', find: 'Find a shipment',
+    book: 'Book a shipment', status: 'Update shipment status', stock: 'Send cargo out of stock', pay: 'Record a payment', find: 'Find a shipment',
     pickup: 'Add a pickup request', deliver: 'Send out and deliver', cash: "Close today's cash", expense: 'Add an expense',
     load: 'Make a load (MAWB / bag)', plan: 'Plan a load by weight', checkin: 'Check in and out', leave: 'Ask for leave'
 };

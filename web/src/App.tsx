@@ -60,6 +60,7 @@ export const router = createBrowserRouter([{
             { path: '/branches', lazy: () => import('./pages/Branches').then(m => ({ Component: m.Branches })) },
             { path: '/booking', lazy: () => import('./pages/Booking').then(m => ({ Component: m.Booking })) },
             { path: '/consolidation', lazy: () => import('./pages/Consolidation').then(m => ({ Component: m.Consolidation })) },
+            { path: '/stock', lazy: () => import('./pages/Stock').then(m => ({ Component: m.Stock })) },
             { path: '/shipments', lazy: () => import('./pages/Shipments').then(m => ({ Component: m.Shipments })) },
             { path: '/main-office', lazy: () => import('./pages/MainOffice').then(m => ({ Component: m.MainOffice })) },
             { path: '/todo', lazy: () => import('./pages/Todo').then(m => ({ Component: m.Todo })) },

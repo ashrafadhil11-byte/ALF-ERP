@@ -1,0 +1,118 @@
+// File: api/_routes/stock.js — cargo in stock at a branch, and sending it out (migration 076). Not packing materials.
+//   GET [?branch=X]            the branch's shipments (waiting · in a load · not received yet), its loads, agents, statuses to choose from
+//   GET ?view=sent[&find=AWB]  what was sent out (last 30 days, or every sending of one shipment), to put a mistake back
+//   GET ?load=N                one load: how much of it is still in stock (asked when a load is closed)
+//   POST { action:'send_out', items:[{ awb, pieces? }] | load, kind:'self'|'agent', agent?, docket?, dockets?: { AWB: '…' }, code?, at?, note?, branch? }
+//   POST { action:'put_back', id, awb }      POST { action:'still_here', awbs, branch? }
+// "Sent out" takes cargo out of stock; the status is separate and may stay as it is.
+import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
+import { cleanOrderNo } from '../_lib/booking-map.js';
+import { customerUpdates } from '../_lib/customerEmail.js';
+
+const enc = encodeURIComponent;
+const MAX = 200;
+class UserError extends Error {}
+const text = (v, n) => String(v ?? '').trim().slice(0, n) || null;
+
+export default async function handler(req, res) {
+    const session = await requireSession(req, res);
+    if (!session) return;
+    const rest = `${process.env.SUPABASE_URL}/rest/v1`;
+    const isAdmin = ADMIN_ROLES.includes(session.role);
+    const userName = session.employee?.full_name || session.user.email;
+    const get = async (path) => { const r = await fetch(`${rest}/${path}`, { headers: serviceHeaders() }); if (!r.ok) throw new Error(`read failed (${r.status})`); return r.json(); };
+    const rpc = async (fn, body) => {
+        const r = await fetch(`${rest}/rpc/${fn}`, { method: 'POST', headers: serviceHeaders(), body: JSON.stringify(body) });
+        const out = await r.json().catch(() => ({}));
+        if (!r.ok) throw new UserError(out.message || `${fn} failed.`);
+        return out;
+    };
+    // Admins can act for any branch; everyone else is fixed to their own.
+    const branchFor = (asked) => {
+        const b = isAdmin ? String(asked || session.branch || '').trim().toUpperCase() : session.branch;
+        if (!b) throw new UserError('Choose the branch you are working at.');
+        return b;
+    };
+    // the whole load may be sent by the branch it leaves from (or head office); another branch sends only its own boxes
+    const whole = (load, branch) => isAdmin || load.origin_branch === branch;
+
+    try {
+        if (req.method === 'GET') {
+            const q = req.query || {};
+            // head office opens the page without a branch: it chooses one from the list
+            const branch = isAdmin && !q.branch && !session.branch ? '' : branchFor(q.branch);
+            if (q.view === 'sent') {
+                const awb = q.find ? cleanOrderNo(q.find) : null;
+                const since = new Date(Date.now() - 30 * 864e5).toISOString();
+                const rows = await get(`stock_exits?branch_code=eq.${enc(branch)}${awb ? `&stock_exit_items.bookings.awb=eq.${enc(awb)}` : `&created_at=gte.${enc(since)}`}&select=id,kind,agent,out_at,created_by_name,consolidations(mawb),stock_exit_items!inner(pieces,back_at,bookings!inner(awb,consignee,dest_city,current_status))&order=created_at.desc&limit=100`);
+                return res.status(200).json({ branch, sent: rows.map(({ stock_exit_items: items, consolidations: c, ...x }) => ({ ...x, mawb: c?.mawb || null,
+                    items: items.map(({ bookings: b, ...i }) => ({ ...i, ...b })) })) });
+            }
+            const shape = (l) => { const all = whole(l, branch); const { shipments_here, boxes_here, weight_here, ...x } = l;
+                return { ...x, whole: all, shipments: all ? l.shipments : shipments_here, boxes: all ? l.boxes : boxes_here, weight: +(all ? l.weight : weight_here) || 0 }; };
+            // agents and statuses for the "Sent out" window: the ones that fit cargo leaving the branch
+            const choices = async () => {
+                const [agents, statuses] = await Promise.all([
+                    get('suppliers?active=is.true&kind=in.(agent,both)&select=id,name,kind,city,services&order=name'),
+                    get('statuses?active=is.true&is_exception=is.false&sort=gte.360&sort=lte.520&requires=eq.{}&select=code,label,stage&order=sort')]);
+                return { agents, statuses };
+            };
+            if (q.load) {
+                const c = (await get(`consolidations?id=eq.${enc(Number(q.load) || 0)}&select=id,origin_branch`))[0];
+                if (!c || !(isAdmin || c.origin_branch === branch)) return res.status(404).json({ error: 'Load not found.' });
+                const l = (await rpc('stock_loads', { p_branch: c.origin_branch })).find(x => x.id === c.id);
+                return res.status(200).json({ load: l ? shape(l) : null, ...(await choices()) });
+            }
+            const [rows, loads, branches, more] = await Promise.all([branch ? rpc('stock_now', { p_branch: branch }) : [], branch ? rpc('stock_loads', { p_branch: branch }) : [],
+                get('branches?select=branch_code,branch_name,branch_type,status&order=branch_name.asc'), choices()]);
+            return res.status(200).json({ branch, can_switch: isAdmin, ...more,
+                rows: rows.map(r => ({ ...r, weight: +r.weight || 0 })), loads: loads.map(shape),
+                branches: branches.filter(b => b.status !== 'Dismissed' && b.branch_type !== 'main_office').map(({ branch_code, branch_name }) => ({ branch_code, branch_name })) });
+        }
+
+        if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+        const b = req.body || {};
+        if (b.action === 'put_back') {
+            const x = (await get(`stock_exits?id=eq.${enc(Number(b.id) || 0)}&select=id,branch_code`))[0];
+            if (!x || (!isAdmin && x.branch_code !== session.branch)) throw new UserError('This was sent out by another branch.');
+            const out = await rpc('stock_put_back', { p_exit: x.id, p_awb: cleanOrderNo(b.awb), p_user_id: session.user.id, p_user_name: userName });
+            return res.status(200).json({ success: true, ...out });
+        }
+        const branch = branchFor(b.branch);
+        if (b.action === 'still_here') {
+            const awbs = [...new Set((Array.isArray(b.awbs) ? b.awbs : []).map(cleanOrderNo).filter(Boolean))];
+            if (!awbs.length || awbs.length > MAX) throw new UserError(`Tick 1 to ${MAX} shipments.`);
+            return res.status(200).json({ success: true, checked: await rpc('stock_still_here', { p_branch: branch, p_awbs: awbs }) });
+        }
+        if (b.action === 'send_out') {
+            let load = null, items = null, all = false;
+            if (b.load) {
+                load = (await get(`consolidations?id=eq.${enc(Number(b.load) || 0)}&select=id,origin_branch`))[0];
+                if (!load) throw new UserError('Load not found.');
+                all = whole(load, branch);
+            } else {
+                const by = new Map();
+                for (const i of Array.isArray(b.items) ? b.items : []) {
+                    const awb = cleanOrderNo(i?.awb);
+                    const pieces = Array.isArray(i?.pieces) ? [...new Set(i.pieces.map(Number).filter(n => Number.isInteger(n) && n > 0))] : null;
+                    if (awb) by.set(awb, pieces?.length ? { awb, pieces } : { awb });
+                }
+                items = [...by.values()];
+                if (!items.length) throw new UserError('Tick at least one shipment.');
+                if (items.length > MAX) throw new UserError(`At most ${MAX} shipments at a time.`);
+            }
+            const at = b.at ? new Date(b.at) : null;
+            if (at && Number.isNaN(at.getTime())) throw new UserError('Check the date and time.');
+            const dockets = b.dockets && typeof b.dockets === 'object' ? Object.fromEntries(Object.entries(b.dockets).map(([k, v]) => [cleanOrderNo(k), text(v, 60)]).filter(([k, v]) => k && v)) : null;
+            const out = await rpc('stock_send_out', { p_branch: branch, p_items: items, p_load: load?.id ?? null, p_whole: all, p_kind: b.kind === 'agent' ? 'agent' : b.kind === 'self' ? 'self' : '',
+                p_agent: text(b.agent, 60), p_docket: text(b.docket, 60), p_dockets: dockets, p_code: text(b.code, 40), p_at: at ? at.toISOString() : null, p_note: text(b.note, 300),
+                p_user_id: session.user.id, p_user_name: userName });
+            if (b.code) await customerUpdates(out.awbs);   // only when the status was changed, and only the updates switched on there
+            return res.status(200).json({ success: true, ...out });
+        }
+        throw new UserError('Unknown action.');
+    } catch (e) {
+        if (e instanceof UserError) return res.status(400).json({ error: e.message });
+        return res.status(500).json({ error: 'Stock could not be read or saved. Try again.' });
+    }
+}
