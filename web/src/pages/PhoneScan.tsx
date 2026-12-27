@@ -3,11 +3,12 @@
 // 2. Scanning: the camera stays on; each code goes to the computer, which runs its normal checks.
 //    Green beep + short buzz = accepted; two low buzzes + the reason = not accepted. Running count, last 5 scans.
 // Full screen, no side menu: made for one hand on the warehouse floor.
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../lib/api';
 import { scanSound } from '../lib/sounds';
 import { Icon, Svg } from '../components/Icon';
+import { CodeCamera } from '../components/fields/CodeCamera';
 import { PHONE_ICON } from '../components/fields/PhoneScan';
 
 type Waiting = { id: string; label: string; branch_code?: string; created_at: string; joined: boolean };
@@ -27,7 +28,7 @@ export function PhoneScan() {
         setPair(p); setEnded(why || null);
     };
     return (
-        <div className="min-h-[100dvh] bg-[#F4F4F6] text-[#111827] flex flex-col">
+        <div className="w-full min-h-[100dvh] bg-[#F4F4F6] text-[#111827] flex flex-col">
             {pair ? <Scanning pair={pair} onEnd={(why) => choose(null, why)} /> : <Connect ended={ended} onPick={(p) => choose(p)} />}
         </div>
     );
@@ -92,15 +93,12 @@ function Connect({ ended, onPick }: { ended: string | null; onPick: (p: Pair) =>
 }
 
 function Scanning({ pair, onEnd }: { pair: Pair; onEnd: (why?: string) => void }) {
-    const readerId = 'phone-reader-' + useId().replace(/:/g, '');
-    const [cam, setCam] = useState<string | null>('Starting camera…');
     const [recent, setRecent] = useState<Scan[]>([]);
     const [count, setCount] = useState(0);
     const [typed, setTyped] = useState('');
     const [flash, setFlash] = useState<'ok' | 'bad' | null>(null);
     const heard = useRef<Set<number>>(new Set());
     const pending = useRef<Scan[]>([]);
-    const scanner = useRef<any>(null);
     const ending = useRef(false);
 
     const end = (why?: string, tell = true) => {
@@ -126,33 +124,6 @@ function Scanning({ pair, onEnd }: { pair: Pair; onEnd: (why?: string) => void }
             if ((e as { status?: number }).status === 404 || (e as { status?: number }).status === 410) end('The computer stopped the phone scanner.', false);
         }
     };
-
-    // camera: always on while connected
-    useEffect(() => {
-        let last = '', lastAt = 0, stopped = false;
-        (async () => {
-            try {
-                const { Html5Qrcode } = await import('html5-qrcode');
-                if (stopped) return;
-                scanner.current = new Html5Qrcode(readerId, { verbose: false } as any);
-                await scanner.current.start({ facingMode: 'environment' },
-                    { fps: 12, qrbox: (w: number, h: number) => ({ width: Math.round(w * 0.86), height: Math.round(h * 0.42) }) },
-                    (text: string) => {
-                        const code = String(text).trim();
-                        if (!code || (code === last && Date.now() - lastAt < 2500)) return;   // same code held in view
-                        last = code; lastAt = Date.now();
-                        send(code);
-                    }, () => {});
-                setCam(null);
-            } catch (err) {
-                const s = String(err);
-                setCam(/permission|notallowed/i.test(s) ? 'Camera permission was denied. Allow the camera for this site, or type codes below.'
-                    : /notfound|no camera|devices/i.test(s) ? 'No camera found. Type codes below.' : ((err as Error).message || s));
-            }
-        })();
-        return () => { stopped = true; try { if (scanner.current?.isScanning) scanner.current.stop(); } catch { /* ignore */ } };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
 
     // answers from the computer, about once a second
     useEffect(() => {
@@ -200,8 +171,7 @@ function Scanning({ pair, onEnd }: { pair: Pair; onEnd: (why?: string) => void }
             </div>
 
             <div className={`relative mx-4 rounded-[2rem] overflow-hidden bg-black aspect-[3/4] max-h-[52dvh] ring-4 transition-colors ${flash === 'ok' ? 'ring-emerald-400' : flash === 'bad' ? 'ring-[#E86D58]' : 'ring-transparent'}`}>
-                <div id={readerId} className="w-full h-full"></div>
-                {cam && <p className="absolute inset-0 flex items-center justify-center px-8 text-center text-xs font-bold text-white/80 leading-relaxed">{cam}</p>}
+                <CodeCamera onCode={send} canType />
                 <div className="absolute left-3 top-3 rounded-full bg-black/50 text-white px-3 py-1.5 text-xs font-extrabold" data-count>{count} scanned</div>
             </div>
 

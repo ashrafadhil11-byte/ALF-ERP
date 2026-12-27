@@ -8,6 +8,7 @@
 //   Cash & bank   all cash and bank accounts, statements, add a bank account (Main Office or a branch)
 //   Cash closing  the daily count of Main Office Cash
 // Data: /api/main-office with the unlock token in the x-office-token header.
+import { Amount } from '../components/Amount';
 import { ExpenseShipments, linksValue } from '../components/ExpenseShipments';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
@@ -311,7 +312,7 @@ export function MainOffice() {
 
     // ---------- panes ----------
     const tile = (label: string, value: string, sub?: string, tone = '') => (
-        <div className="bg-[#F8F8FA] rounded-[1.5rem] p-4"><p className="sd-label">{label}</p><p className={`text-xl font-extrabold money ${tone}`}>{value}</p>{sub && <p className="text-[10px] text-gray-400 mt-0.5">{sub}</p>}</div>
+        <div className="bg-[#F8F8FA] rounded-[1.5rem] p-4"><p className="sd-label">{label}</p><Amount text={value} tone={tone} />{sub && <p className="text-[10px] text-gray-400 mt-0.5">{sub}</p>}</div>
     );
     const status3 = (s: string) => <span className={`pill-tag ${s === 'received' || s === 'paid' ? 'pill-green' : s === 'sent' || s === 'requested' ? 'pill-amber' : 'pill-gray'}`}>{s === 'sent' ? 'on the way' : s}</span>;
     const officeRows = (offices: any[]) => offices.filter(o => +o.owes || +o.in_transit).map(o => (
