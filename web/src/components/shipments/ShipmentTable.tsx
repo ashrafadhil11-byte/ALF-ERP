@@ -7,7 +7,7 @@ import { categoryOf, type Status } from '../../lib/shipmentCategories';
 import { modeOf } from '../../lib/loadModes';
 import { loadKind, loadNumber, loadTotals, loadTrip, money, payText, plural, shortDate, type Load, type Row } from '../../lib/shipmentRows';
 
-const DOT: Record<string, string> = { origin: '#703280', transit: '#E86D58', destination: '#D97706', lastmile: '#0E7490', delivered: '#047857', issues: '#B42318' };
+export const DOT: Record<string, string> = { origin: '#703280', transit: '#E86D58', destination: '#D97706', lastmile: '#0E7490', delivered: '#047857', issues: '#B42318' };
 const GREY = 'text-[#5F6675]';
 
 export function LoadNo({ load }: { load: Pick<Load, 'kind' | 'mawb'> }) {

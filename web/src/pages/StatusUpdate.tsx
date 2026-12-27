@@ -1,17 +1,28 @@
-// Scan & Update — same page as admin/status-update.html: scan AWBs into a batch, pick a milestone, update in one go.
-// Data: GET /api/status (milestones, saved agents) · GET /api/bookings?awb= · POST /api/status
-import { useEffect, useRef, useState } from 'react';
+// Update status, two ways: "Make a list" (collect AWBs or whole loads, check them, update all together) and
+// "Save each scan" (choose the status once, every scan saves by itself: lib/eachScan.ts). The dark bar at the bottom
+// holds the status, time, place and note for both.
+// Data: GET /api/status (statuses, saved agents) · GET /api/bookings?awb= · GET /api/consolidation?for=status&mawb= · POST /api/status
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { Modal } from '../components/Modal';
+import { CodeCamera } from '../components/fields/CodeCamera';
+import { PhoneScanButton } from '../components/fields/PhoneScan';
+import { DOT } from '../components/shipments/ShipmentTable';
+import { EachScanList } from '../components/status/EachScanList';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Icon } from '../components/Icon';
 import { PartyPick, courierOptions } from '../components/fields/PartyPick';
 import { PageLink } from '../components/PageLink';
-import { ScanInput } from '../components/fields/Scan';
+import { camera, ScanInput } from '../components/fields/Scan';
 import { api } from '../lib/api';
 import { confirm } from '../lib/dialogs';
 import { clean } from '../lib/format';
+import { useEachScan } from '../lib/eachScan';
+import { markClean } from '../lib/guard';
 import { pickBoxes } from '../lib/pickBoxes';
-import { enqueue, flushQueue, isOffline, removeQueued, useOnline, useScanQueue } from '../lib/scanQueue';
+import { enqueue, flushQueue, isOffline, removeQueued, useOnline, useScanQueue, type Queued } from '../lib/scanQueue';
+import { categoryOf } from '../lib/shipmentCategories';
+import { plural } from '../lib/shipmentRows';
 import { beep, toast } from '../lib/toast';
 import { usePhone } from '../lib/usePhone';
 
@@ -25,8 +36,8 @@ const EXTRA: Record<string, Extra[]> = {
     mawb: [{ id: 'mawb', label: 'MAWB number', kind: 'text' }],
     driver: [{ id: 'driver', label: 'Driver', kind: 'text' }]
 };
-type Status = { code: string; label: string; stage: number; is_exception?: boolean; requires: string[] };
-type Item = { awb: string; mawb?: string; consignee?: string; status?: string; error?: string; pieces?: number[] | null; total?: number; docket?: string; offline?: boolean };
+type Status = { code: string; label: string; stage: number; sort?: number; is_exception?: boolean; requires: string[] };
+type Item = { awb: string; mawb?: string; consignee?: string; city?: string; status?: string; error?: string; pieces?: number[] | null; total?: number; inLoad?: number[] | null; docket?: string; offline?: boolean };
 const STATUS_CACHE = 'alf_status_list';   // milestones kept on the phone, so a status can be chosen with no signal
 type LogLine = { status: string; awbs: string[]; at: string; waiting?: boolean };
 
@@ -47,15 +58,22 @@ export function StatusUpdate() {
     const [log, setLog] = useState<LogLine[]>([]);
     const scan = useRef<HTMLInputElement>(null);
     const phone = usePhone();
+    const [mode, setMode] = useState<'list' | 'each'>('list');
+    const [details, setDetails] = useState('');   // the details popup: the id of the field to start on
+    const [pasting, setPasting] = useState(false);
+    const [camOn, setCamOn] = useState(true);
+    const each = useEachScan();
+    const isEach = mode === 'each';
 
     const st = statuses.find(s => s.code === code);
     const req = st ? st.requires : [];
     // a status with an agent docket: one docket for all, or (several shipments) each its own
     const docketKey = req.includes('delivery_docket') ? 'delivery_docket' : req.includes('agent_docket') ? 'fwd_docket' : null;
     const [perAwb, setPerAwb] = useState(false);
-    const eachDocket = Boolean(docketKey && perAwb && batch.current.filter(b => !b.error).length > 1);
+    const eachDocket = Boolean(!isEach && docketKey && perAwb && batch.current.filter(b => !b.error).length > 1);
     const extras = req.flatMap(r => EXTRA[r] || []).filter(x => !(eachDocket && x.id === docketKey));
     const ok = batch.current.filter(b => !b.error);
+    const missing = [...extras.filter(x => !(extra[x.id] || '').trim()).map(x => ({ id: `x_${x.id}`, label: x.label })), ...(req.includes('remark') && !remark.trim() ? [{ id: 'remark', label: 'Note' }] : [])];
 
     async function addAwb(raw: string) {
         const awb = clean(raw);
@@ -63,11 +81,11 @@ export function StatusUpdate() {
         const item: Item = { awb };
         batch.current = [item, ...batch.current]; rerender();
         try {
-            const { booking } = await api<{ booking: { awb: string; consignee?: string; current_status?: string } }>('/api/bookings?awb=' + encodeURIComponent(awb));
-            item.awb = booking.awb; item.consignee = booking.consignee; item.status = booking.current_status;
+            const { booking } = await api<{ booking: { awb: string; consignee?: string; dest_city?: string; current_status?: string } }>('/api/bookings?awb=' + encodeURIComponent(awb));
+            item.awb = booking.awb; item.consignee = booking.consignee; item.city = booking.dest_city; item.status = booking.current_status;
             beep(true);
             // several boxes: all ticked, staff untick the ones not here
-            const pick = await pickBoxes(item.awb, { title: 'Boxes for this update', confirmText: 'Add to batch' });
+            const pick = await pickBoxes(item.awb, { title: 'Boxes for this update', confirmText: 'Add to list' });
             if (!pick) { batch.current = batch.current.filter(b => b !== item); rerender(); return; }
             item.pieces = pick.pieces; item.total = pick.total;
         } catch (e) {
@@ -80,38 +98,53 @@ export function StatusUpdate() {
     }
     // not a shipment: a MAWB / bag number brings every shipment in that load (only the boxes loaded in it)
     async function addMawb(raw: string, placeholder: Item) {
-        let d: { consolidation: { mawb: string }; items: { awb: string; consignee?: string; current_status?: string; boxes_in?: number[] | null; boxes_total?: number }[] };
-        try { d = await api('/api/consolidation?mawb=' + encodeURIComponent(raw.trim())); } catch { return false; }
+        let d: { consolidation: { mawb: string }; items: { awb: string; consignee?: string; dest_city?: string; current_status?: string; boxes_in?: number[] | null; boxes_total?: number }[] };
+        try { d = await api('/api/consolidation?for=status&mawb=' + encodeURIComponent(raw.trim())); } catch { return false; }
         const mawb = d.consolidation.mawb;
         batch.current = batch.current.filter(b => b !== placeholder);
         if (!d.items.length) { rerender(); toast(false, `MAWB ${mawb} has no shipments in it.`); beep(false); return true; }
         const fresh = d.items.filter(i => !batch.current.some(b => b.awb === i.awb))
-            .map(i => ({ awb: i.awb, mawb, consignee: i.consignee, status: i.current_status, pieces: i.boxes_in || null, total: i.boxes_total } as Item));
+            .map(i => ({ awb: i.awb, mawb, consignee: i.consignee, city: i.dest_city, status: i.current_status, pieces: i.boxes_in || null, inLoad: i.boxes_in || null, total: i.boxes_total } as Item));
         batch.current = [...fresh, ...batch.current];
         setExtra(x => (x.mawb ? x : { ...x, mawb }));
         rerender(); beep(true);
-        toast(true, `MAWB ${mawb}: ${fresh.length} shipment${fresh.length === 1 ? '' : 's'} added${fresh.length < d.items.length ? ` (${d.items.length - fresh.length} already in the batch)` : ''}.`);
+        toast(true, `MAWB ${mawb}: ${fresh.length} shipment${fresh.length === 1 ? '' : 's'} added${fresh.length < d.items.length ? ` (${d.items.length - fresh.length} already in the list)` : ''}.`);
         return true;
     }
     // ticked in All shipments: they come in together, whole (the boxes can still be changed on each one)
     async function addTicked(awbs: string[]) {
         try {
-            const got: { awb: string; consignee?: string; current_status?: string; pieces?: number }[] = [];
+            const got: { awb: string; consignee?: string; dest_city?: string; current_status?: string; pieces?: number }[] = [];
             for (let i = 0; i < awbs.length; i += 50) got.push(...(await api<{ bookings: typeof got }>('/api/bookings?' + new URLSearchParams({ awbs: awbs.slice(i, i + 50).join(','), for: 'pick' }))).bookings);
-            batch.current = awbs.map(awb => { const b = got.find(x => x.awb === awb); return b ? { awb, consignee: b.consignee, status: b.current_status, pieces: null, total: Number(b.pieces) || 1 } : { awb, error: 'Shipment not found.' }; });
+            batch.current = awbs.map(awb => { const b = got.find(x => x.awb === awb); return b ? { awb, consignee: b.consignee, city: b.dest_city, status: b.current_status, pieces: null, total: Number(b.pieces) || 1 } : { awb, error: 'Shipment not found.' }; });
             rerender();
         } catch (e) { toast(false, (e as Error).message); }
     }
-    const onScan = (e: React.FormEvent) => { e.preventDefault(); const el = scan.current!; const v = el.value; el.value = ''; el.focus(); addAwb(v); };
-    const addPasted = async () => { const list = paste.split(/[\s,;]+/).filter(Boolean); setPaste(''); for (const a of list) await addAwb(a); };
+    // a code from the box, the camera or a phone, in either tab
+    const take = (v: string) => { if (!isEach) return void addAwb(v); if (clean(v) && canScan()) each.scan(v, st!, eachBody()); };
+    const canScan = () => {
+        if (!st) { toast(false, 'Choose the status first.'); beep(false); return false; }
+        if (missing.length) { setDetails(missing[0].id); beep(false); toast(false, `Enter this first: ${missing.map(m => m.label.toLowerCase()).join(', ')}.`); return false; }
+        return true;
+    };
+    const eachBody = () => ({ location: locationV, remark, ...Object.fromEntries(extras.map(x => [x.id, (extra[x.id] || '').trim()])) });
+    const finish = async () => {
+        const done = await each.finish();
+        if (!done.length) return;
+        for (const label of new Set(done.map(d => d.label))) setLog(l => [{ status: label, awbs: done.filter(d => d.label === label).map(d => d.awb), at: new Date().toLocaleTimeString() }, ...l]);
+        toast(true, `Finished: ${plural(done.length, 'shipment')}.`);
+        setCode(''); setRemark('');   // the next scan must not get this status by accident
+    };
+    const onScan = (e: React.FormEvent) => { e.preventDefault(); const el = scan.current!; const v = el.value; el.value = ''; if (phone) el.blur(); else el.focus(); /* phone: the keyboard closes, so the bar shows again */ take(v); };
+    const addPasted = async () => { const list = paste.split(/[\s,;]+/).filter(Boolean); setPaste(''); setPasting(false); for (const a of list) await addAwb(a); };
     const removeItem = (b: Item) => { batch.current = batch.current.filter(x => x !== b); rerender(); };
-    const pickStatus = () => { const el = document.getElementById('statusSelect'); el?.scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => el?.focus(), 350); };
     const reBoxes = async (it: Item) => {
-        const pick = await pickBoxes(it.awb, { title: 'Boxes for this update', confirmText: 'Save' });
+        const pick = await pickBoxes(it.awb, { title: 'Boxes for this update', confirmText: 'Save', only: it.inLoad || null, mawb: it.mawb });
         if (pick) { it.pieces = pick.pieces; rerender(); }
     };
 
     async function update() {
+        if (missing.length) { setDetails(missing[0].id); toast(false, `Enter this first: ${missing.map(m => m.label.toLowerCase()).join(', ')}.`); return; }
         const awbs = ok.map(b => b.awb);
         const pieces = Object.fromEntries(ok.filter(b => b.pieces).map(b => [b.awb, b.pieces]));
         const body: Record<string, unknown> = { awbs, pieces, code: st!.code, location: locationV, remark, event_at: eventAt ? new Date(eventAt).toISOString() : undefined };
@@ -119,9 +152,11 @@ export function StatusUpdate() {
         // everything came from one MAWB: the timeline says which
         const mawbs = [...new Set(ok.map(b => b.mawb))];
         if (!body.mawb && mawbs.length === 1 && mawbs[0]) body.mawb = mawbs[0];
+        // the loads they came from: staff of any branch may update what is inside a load
+        body.mawbs = mawbs.filter(Boolean);
         if (eachDocket) {
-            const missing = ok.filter(b => !(b.docket || '').trim()).map(b => b.awb);
-            if (missing.length) { toast(false, `Enter the docket number for ${missing.slice(0, 5).join(', ')}${missing.length > 5 ? '…' : ''}`); return; }
+            const none = ok.filter(b => !(b.docket || '').trim()).map(b => b.awb);
+            if (none.length) { toast(false, `Enter the docket number for ${none.slice(0, 5).join(', ')}${none.length > 5 ? '…' : ''}`); return; }
             body.dockets = Object.fromEntries(ok.map(b => [b.awb, (b.docket || '').trim()]));
         }
         if (!await confirm({ title: `Set ${awbs.length} shipment(s) to “${st!.label}”?`, message: awbs.slice(0, 12).join(', ') + (awbs.length > 12 ? ` and ${awbs.length - 12} more` : ''), confirmText: 'Update' })) return;
@@ -167,197 +202,168 @@ export function StatusUpdate() {
     const groups: Record<string, Status[]> = {};
     statuses.forEach(s => (groups[s.is_exception ? 'Exceptions' : STAGES[s.stage]] ||= []).push(s));
 
-    const statusFields = (<>
-        <div><label className="ui-label" htmlFor="statusSelect">Milestone <span className="req">*</span></label>
-            <select id="statusSelect" className="field" value={code} onChange={e => setCode(e.target.value)}>
-                {statuses.length > 0 && <option value="">Choose milestone…</option>}
-                {Object.entries(groups).map(([g, items]) => <optgroup key={g} label={g}>{items.map(s => <option key={s.code} value={s.code}>{s.label}</option>)}</optgroup>)}
-            </select></div>
-        {docketKey && batch.current.filter(b => !b.error).length > 1 && <label className="flex items-center gap-2 text-xs font-bold text-gray-600">
-            <input type="checkbox" id="perAwbDocket" checked={perAwb} onChange={e => setPerAwb(e.target.checked)} />Different docket for each shipment (enter them in the list)</label>}
-        <div id="extraFields" className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {extras.map(x => {
-                const props = { id: `x_${x.id}`, 'data-extra': x.id, className: 'field', value: extra[x.id] || '', onChange: (e: React.ChangeEvent<HTMLInputElement>) => setExtra(v => ({ ...v, [x.id]: e.target.value })) };
-                return (
-                    <div key={x.id}><label className="ui-label" htmlFor={`x_${x.id}`}>{x.label} <span className="req">*</span></label>
-                        {x.kind === 'docket' ? <ScanInput mode="fill" inputProps={{ ...props, 'aria-label': 'agent docket number', autoComplete: 'off', placeholder: 'Scan or type' }} />
-                            : x.kind === 'agent' ? <PartyPick id={props.id} data-extra={x.id} title={x.label} placeholder="Choose or type" allowCustom value={props.value} onChange={v => setExtra(e => ({ ...e, [x.id]: v }))} options={courierOptions(agents || [], CARRIERS)} />
-                                : <input {...props} />}
-                    </div>
-                );
-            })}
+    const chooseStatus = (c: string) => {
+        setCode(c);
+        const need = statuses.find(s => s.code === c)?.requires || [];
+        if (need.length) setDetails(need[0] === 'remark' ? 'remark' : `x_${EXTRA[need[0]]?.[0]?.id}`);
+    };
+    const total = ok.reduce((n, b) => n + (b.pieces?.length || b.total || 1), 0);
+    const count = each.rows.filter(r => !['error', 'checking'].includes(r.state)).length;
+    const when = eventAt ? new Date(eventAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Now';
+    const dot = (label?: string) => DOT[categoryOf(statuses.find(s => s.label === label))] || '#6B7280';
+    const round = 'grid place-items-center w-11 h-11 rounded-full bg-[#F7F6F9] hover:bg-[#ECEAF0] flex-none';
+    const scanName = isEach ? 'Scan the next one' : 'Scan AWB or MAWB';
+    const openCamera = () => { if (isEach && !canScan()) return; camera({ title: isEach ? `Scan: ${st!.label}` : 'Scan AWB or MAWB', continuous: true, onScan: take }); };
+    const eachReady = Boolean(st && !missing.length);
+
+    const tabs = <div className="flex items-center gap-[22px]" role="group" aria-label="How to update">
+        {([['list', 'Make a list'], ['each', 'Save each scan']] as const).map(([m, name]) => <button key={m} type="button" data-mode={m} aria-pressed={mode === m} onClick={() => { setMode(m); setPasting(false); setTimeout(() => { if (!phone) scan.current?.focus(); }, 0); }}
+            className={`text-[15px] lg:text-[14px] font-bold min-h-[44px] lg:min-h-0 py-2 border-b-[3px] ${mode === m ? 'text-[#111827] border-coral-500' : 'text-[#5F6675] border-transparent hover:text-[#111827]'}`}>{name}</button>)}
+    </div>;
+    const line = <form id="scanForm" onSubmit={onScan} className="flex items-center gap-3 border-b-2 border-[#111827] mt-1.5 lg:mt-2 pt-1 pb-2.5">
+        <Icon name="barcode" cls="w-[22px] h-[22px] lg:w-[26px] lg:h-[26px] flex-none" />
+        <input ref={scan} id="scanInput" autoComplete="off" enterKeyHint="go" placeholder={scanName} aria-label={isEach ? 'AWB' : 'AWB or MAWB'}
+            className="flex-1 min-w-0 bg-transparent border-0 outline-none text-[20px] lg:text-[25px] font-bold tracking-[-.02em] uppercase placeholder:normal-case placeholder:text-[#767C89]" />
+        {!phone && !isEach && <button type="button" aria-expanded={pasting} onClick={() => setPasting(v => !v)} className="min-h-[44px] px-2 text-[13px] font-bold whitespace-nowrap hover:text-[#B5432F]">Paste a list</button>}
+        {!phone && <PhoneScanButton label="AWB" onCode={take} place="flex flex-none w-11 h-11" />}
+        {phone && isEach
+            ? <button type="button" aria-pressed={camOn} aria-label={camOn ? 'Turn the camera off' : 'Turn the camera on'} onClick={() => setCamOn(v => !v)} className={`${round} ${camOn ? '!bg-[#111827] text-white' : ''}`}><Icon name="camera" cls="w-[18px] h-[18px]" /></button>
+            : <button type="button" aria-label="Scan with the camera" title="Scan with the camera" onClick={openCamera} className={`${round} ${phone ? '!bg-[#111827] text-white' : ''}`}><Icon name="camera" cls="w-[18px] h-[18px]" /></button>}
+    </form>;
+    const pasteBox = pasting && !isEach && <div className="flex flex-col sm:flex-row gap-2 mt-3" data-nodirty>
+        <textarea id="pasteInput" rows={3} autoFocus className="field" aria-label="AWB numbers" placeholder="One per line or with commas" value={paste} onChange={e => setPaste(e.target.value)}></textarea>
+        <button id="pasteBtn" type="button" className="btn btn-dark self-start" onClick={addPasted}>Add all</button></div>;
+
+    const boxText = (b: Item) => (b.total || 0) > 1 ? (b.pieces ? `Boxes ${b.pieces.join(', ')} of ${b.total}` : `All ${b.total} boxes`) : b.total === 1 ? '1 box' : '';
+    const boxBtn = (b: Item) => (b.total || 0) > 1
+        ? <button type="button" onClick={() => reBoxes(b)} title="Choose boxes" aria-label={`${boxText(b)}, change the boxes of ${b.awb}`} className={`relative after:absolute after:-inset-x-2 after:-inset-y-3 whitespace-nowrap underline underline-offset-[3px] decoration-[#C9CCD3] hover:decoration-[#111827] ${b.pieces ? 'font-bold text-[#B5432F]' : ''}`}>{boxText(b)}</button>
+        : <span className="whitespace-nowrap">{boxText(b)}</span>;
+    const rows = <>
+        <div className="flex items-center gap-2.5 pt-3 pb-1 min-h-[44px]">
+            <h2 className="text-[17px] font-extrabold tracking-[-.02em]"><span id="batchCount">{ok.length}</span>{ok.length === 1 ? ' shipment' : ' shipments'}</h2>
+            {ok.length > 0 && !ok.some(b => b.offline) && <span className="text-[12px] text-[#5F6675]">{plural(total, 'box', 'boxes')}</span>}
+            {batch.current.length > 0 && <button type="button" onClick={() => { batch.current = []; rerender(); }} className="ml-auto min-h-[44px] px-1 text-[12px] font-bold text-[#5F6675] hover:text-[#111827]">Clear</button>}
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div><label className="ui-label" htmlFor="eventAt">Date &amp; time</label><input id="eventAt" type="datetime-local" className="field" value={eventAt} onChange={e => setEventAt(e.target.value)} /></div>
-            <div><label className="ui-label" htmlFor="location">Location</label><input id="location" className="field" placeholder="Defaults to your branch" value={locationV} onChange={e => setLocationV(e.target.value)} /></div>
-        </div>
-        <div><label className="ui-label" htmlFor="remark">Note <span id="remarkReq" className={`req${req.includes('remark') ? '' : ' hidden'}`}>*</span></label><input id="remark" className="field" placeholder="Optional note for the timeline" value={remark} onChange={e => setRemark(e.target.value)} /></div>
-        <button id="updateBtn" type="button" disabled={busy || !ok.length || !code} className="btn btn-coral !py-4 !text-sm mt-auto max-lg:!hidden" onClick={update}>{busy ? 'Updating…' : `Update ${ok.length} shipment${ok.length === 1 ? '' : 's'}`}</button>
-        <p className="text-[10px] text-gray-400 leading-relaxed">Statuses only move forward. Managers can move one back. Exceptions (hold, failed delivery…) need a remark.</p>
-    </>);
+        <ul id="batchRows">
+            {batch.current.length ? batch.current.map(b => {
+                const status = b.error ? <span className="font-bold text-[#B42318] break-words">{b.error}</span>
+                    : <span className="inline-flex items-baseline gap-2"><i className="w-2 h-2 rounded-full flex-none" style={{ background: dot(b.status) }} />{b.offline ? 'No signal, checked when it is sent' : b.status || (b.status === undefined ? 'Looking up…' : 'New')}</span>;
+                const load = b.mawb && <span className="font-semibold text-[#703280]">{`MAWB ${b.mawb}`}</span>;
+                const docket = eachDocket && !b.error && <input className="field !py-2 lg:!w-40" data-docket={b.awb} value={b.docket || ''} placeholder="Docket / LR no." aria-label={`Docket number for ${b.awb}`} onChange={e => { b.docket = e.target.value; rerender(); }} />;
+                const remove = <button type="button" onClick={() => removeItem(b)} aria-label={`Remove ${b.awb}`} className="grid place-items-center w-11 h-11 -mr-3 rounded-full text-[#737988] hover:text-[#111827] hover:bg-[#F7F6F9] flex-none"><Icon name="x" cls="w-4 h-4" /></button>;
+                const awb = <PageLink page="shipments.html" search={`?awb=${encodeURIComponent(b.awb)}`} className="font-extrabold tabular-nums tracking-[-.01em] text-[18px] lg:text-[16px] hover:text-[#B5432F] truncate">{b.awb}</PageLink>;
+                return <li key={b.awb} data-batch={b.awb} className={`border-b border-[#ECECF0] text-[13px] ${b.error ? 'bg-[#FEF5F2] -mx-2 px-2 rounded-lg' : ''}`}>{phone
+                    ? <div className="flex items-center gap-2 py-2.5"><div className="flex-1 min-w-0">
+                        <div className="flex items-baseline justify-between gap-3">{awb}<span className="text-[12px] text-[#5F6675]">{!b.error && boxBtn(b)}</span></div>
+                        <p className={`text-[12px] ${b.error ? '' : 'text-[#5F6675]'} leading-snug mt-0.5`}>{status}</p>
+                        {(b.consignee || load) && <p className="text-[12px] text-[#5F6675] truncate">{b.consignee}{b.consignee && load && ' · '}{load}</p>}
+                        {docket && <div className="mt-2">{docket}</div>}</div>{remove}</div>
+                    : <div className="flex items-center gap-4 py-2">
+                        <span className="w-[140px] flex-none flex">{awb}</span>
+                        <span className="flex-1 min-w-0 leading-[1.45]"><b className="block truncate font-bold">{b.consignee || (b.error || b.offline ? '' : '—')}</b><span className="block truncate text-[12px] text-[#5F6675]">{b.city}{b.city && boxText(b) && ', '}{!b.error && boxBtn(b)}{load && <>{' · '}{load}</>}</span></span>
+                        <span className="flex-1 min-w-0">{status}</span>{docket}{remove}</div>}</li>;
+            }) : <li className="py-10 text-center text-[14px] text-[#5F6675]">Scan or type a shipment. A MAWB number adds everything in that load.</li>}
+        </ul>
+    </>;
+
+    // ---------- the dark bar: status, time, place, note, and the button ----------
+    const pick = (id: string, text: ReactNode, name: string, need = false) => <button key={id} type="button" data-pick={id} aria-label={`${name}: ${need ? 'needed' : typeof text === 'string' ? text : ''}`} onClick={() => setDetails(id)}
+        className={`min-h-[44px] text-[13px] font-bold ${need ? 'text-[#FFB4A6]' : ''}`}><span className={`block truncate ${need ? '' : 'max-w-[130px]'} border-b-[1.5px] border-white/35 pb-0.5`}>{need ? `${name} needed` : text}</span></button>;
+    const picks = <>
+        {extras.map(x => pick(`x_${x.id}`, extra[x.id], x.label, !(extra[x.id] || '').trim()))}
+        {!isEach && pick('eventAt', when, 'Date and time')}
+        {pick('location', locationV.trim() || 'Your branch', 'Location')}
+        {pick('remark', remark.trim() || (phone ? 'Note' : 'Add a note'), 'Note', req.includes('remark') && !remark.trim())}
+    </>;
+    const chooser = <label className="relative block min-w-0 rounded-xl focus-within:outline focus-within:outline-2 focus-within:outline-offset-4 focus-within:outline-white">
+        <span className="block text-[12px] text-[#C5CAD4]">{isEach ? 'Every scan becomes' : ok.length ? `Set ${plural(ok.length, 'shipment')} to` : 'New status'}</span>
+        <span className="flex items-center gap-2 text-[19px] font-extrabold tracking-[-.02em] leading-snug"><span className="truncate">{st ? st.label : 'Choose status'}</span><Icon name="chevDown" cls="w-4 h-4 flex-none" /></span>
+        <select id="statusSelect" aria-label="New status" className="absolute inset-0 w-full h-full opacity-0 cursor-pointer text-[16px] text-[#111827]" value={code} onChange={e => chooseStatus(e.target.value)}>
+            <option value="">Choose status…</option>
+            {Object.entries(groups).map(([g, items]) => <optgroup key={g} label={g}>{items.map(s => <option key={s.code} value={s.code}>{s.label}</option>)}</optgroup>)}
+        </select></label>;
+    const action = isEach
+        ? <button id="finishBtn" type="button" className="btn btn-coral flex-none" disabled={!each.rows.length || each.rows.some(r => ['checking', 'saving'].includes(r.state))} onClick={finish}>{each.rows.length && !count ? 'Clear' : 'Finish'}</button>
+        : <button id="updateBtn" type="button" className="btn btn-coral flex-none" disabled={busy || !ok.length || !code} onClick={update}>{busy ? 'Updating…' : `Update ${ok.length || ''}`.trim()}</button>;
+    const tally = isEach && <span data-each-count className="flex items-baseline gap-2 flex-none" aria-live="polite"><b className="text-[38px] leading-none font-extrabold tabular-nums tracking-[-.025em]">{count}</b><span className="text-[12px] text-[#C5CAD4] max-lg:sr-only">{count === 1 ? 'shipment' : 'shipments'}</span></span>;
+    const bar = phone
+        ? <div data-step-bar data-status-bar className="fixed inset-x-3 z-40 bg-[#111827] text-white rounded-[24px] px-4 py-3 shadow-[0_18px_40px_-16px_rgba(17,24,39,.55)]" style={{ bottom: 'calc(5.25rem + env(safe-area-inset-bottom, 0px))' }}>
+            <div className="flex items-center gap-3"><div className="flex-1 min-w-0">{chooser}</div>{tally}</div>
+            <div className="flex items-end gap-3 mt-1"><div className="flex-1 min-w-0 flex flex-wrap gap-x-4">{picks}</div>{action}</div></div>
+        : <div data-status-bar role="region" aria-label="New status" className="absolute bottom-4 inset-x-0 z-10 flex items-center gap-5 bg-[#111827] text-white rounded-[24px] pl-6 pr-3.5 py-2.5 shadow-[0_8px_16px_-10px_rgba(17,24,39,.5)]">
+            <div className="min-w-[190px] max-w-[380px]">{chooser}</div><div className="ml-auto flex flex-wrap justify-end gap-x-5 min-w-0">{picks}</div>{tally}{action}</div>;
+
+    const history = <>
+        <Waiting onRemoved={each.forget} />
+        {log.length > 0 && <section className="mt-6">
+            <h2 className="text-[13px] font-extrabold mb-1">Updated this session</h2>
+            <ul id="log">{log.map((l, i) => (
+                <li key={log.length - i} className="border-b border-[#ECECF0] py-2.5 flex justify-between gap-3 text-[12px]">
+                    <span className="min-w-0 break-words"><b>{l.status}</b>{': ' + l.awbs.join(', ')}{l.waiting && <b className="text-[#B45309]"> Waiting for signal</b>}</span><span className="text-[#5F6675] whitespace-nowrap">{l.at}</span></li>))}</ul>
+        </section>}
+    </>;
+    const body = <>{isEach ? <EachScanList rows={each.rows} ready={eachReady} onUndo={each.undo} /> : rows}{history}</>;
 
     return (
-        <AppFrame>
-            <div className="flex-1 overflow-y-auto pr-1 custom-scrollbar max-lg:pb-40">
-                <section className="flex flex-col sm:flex-row sm:items-center justify-between pb-6 mb-6 border-b border-gray-100 gap-4">
-                    <div className="page-badge flex items-center gap-3.5 bg-[#F8F8FA] p-1.5 pr-5 rounded-full border border-gray-200/70 shadow-sm self-start">
-                        <div className="w-10 h-10 rounded-full bg-[#111827] text-white flex items-center justify-center">
-                            <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"></path></svg>
+        <AppFrame after={<Details {...{ open: details, onClose: () => setDetails(''), title: st?.label || 'Details' }}>
+            {extras.length > 0 && <div id="extraFields" className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {extras.map(x => {
+                    const props = { id: `x_${x.id}`, 'data-extra': x.id, className: 'field', value: extra[x.id] || '', onChange: (e: React.ChangeEvent<HTMLInputElement>) => setExtra(v => ({ ...v, [x.id]: e.target.value })) };
+                    return (
+                        <div key={x.id}><label className="ui-label" htmlFor={`x_${x.id}`}>{x.label} <span className="req">*</span></label>
+                            {x.kind === 'docket' ? <ScanInput mode="fill" inputProps={{ ...props, 'aria-label': 'agent docket number', autoComplete: 'off', placeholder: 'Scan or type' }} />
+                                : x.kind === 'agent' ? <PartyPick id={props.id} data-extra={x.id} title={x.label} placeholder="Choose or type" allowCustom value={props.value} onChange={v => setExtra(e => ({ ...e, [x.id]: v }))} options={courierOptions(agents || [], CARRIERS)} />
+                                    : <input {...props} />}
                         </div>
-                        <div>
-                            <div className="flex items-center gap-2"><span className="text-xs font-extrabold tracking-tight">Scan &amp; Update Status</span><span className="w-1.5 h-1.5 rounded-full bg-coral-500"></span></div>
-                            <p className="text-[10px] font-medium text-gray-400 leading-tight mt-0.5">Scan AWBs • pick a milestone • update in one go</p>
-                        </div>
-                    </div>
-                    <PageLink page="shipments.html" className="page-back btn btn-light self-start sm:self-auto"><Icon name="arrowLeft" />Shipments</PageLink>
-                </section>
-
-                {phone ? (<>
-                    {/* Scan */}
-                    <section className="relative overflow-hidden rounded-[2rem] bg-[#111827] text-white p-5 shadow-[0_24px_50px_-20px_rgba(17,24,39,0.6)]" data-scan-card>
-                        <span className="absolute -right-16 -top-20 w-56 h-56 rounded-full bg-[#E86D58]/30 blur-3xl" aria-hidden="true"></span>
-                        <div className="relative flex flex-col gap-3">
-                            <div className="flex items-end justify-between gap-3">
-                                <div className="min-w-0">
-                                    <p className="text-[11px] font-bold text-white/60">Step 1</p>
-                                    <h2 className="text-[22px] font-extrabold tracking-tight leading-tight">Scan shipments</h2>
-                                </div>
-                                <div className="text-right flex-shrink-0">
-                                    <span id="batchCount" className="block text-[28px] font-extrabold leading-none tabular-nums">{ok.length}</span>
-                                    <span className="block text-[10px] font-bold text-white/50 mt-1">in batch</span>
-                                </div>
-                            </div>
-                            <form id="scanForm" onSubmit={onScan}>
-                                <ScanInput ref={scan} mode="submit" continuous inputProps={{ id: 'scanInput', className: 'field scan !h-12 !rounded-2xl !border-0 !bg-white !text-gray-900 font-mono uppercase placeholder:normal-case placeholder:font-sans placeholder:text-gray-400', placeholder: 'Scan or type AWB or MAWB', autoComplete: 'off', 'aria-label': 'AWB', enterKeyHint: 'go' }} />
-                            </form>
-                            <div className="flex flex-wrap gap-2">
-                                <details className="group open:w-full">
-                                    <summary className="list-none inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-extrabold cursor-pointer"><Icon name="plus" cls="w-3.5 h-3.5" />Paste a list</summary>
-                                    <div className="flex flex-col gap-2 mt-2">
-                                        <textarea id="pasteInput" rows={3} className="field !bg-white !text-gray-900 !border-0" placeholder="One per line or comma separated" value={paste} onChange={e => setPaste(e.target.value)}></textarea>
-                                        <button id="pasteBtn" type="button" className="btn !bg-white/10 !text-white" onClick={addPasted}>Add all</button>
-                                    </div>
-                                </details>
-                                <Link to="/phone-scan" className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-extrabold"><Icon name="barcode" cls="w-3.5 h-3.5" />Scan for a computer</Link>
-                            </div>
-                        </div>
-                    </section>
-
-                    {/* Batch */}
-                    <section className="mt-5">
-                        <div className="flex items-center justify-between px-1 mb-2.5">
-                            <h2 className="text-[13px] font-extrabold text-gray-900">In this batch</h2>
-                            {batch.current.length > 0 && <button type="button" onClick={() => { batch.current = []; rerender(); }} className="text-[11px] font-extrabold text-[#E86D58]">Clear all</button>}
-                        </div>
-                        <ul id="batchRows" className="flex flex-col gap-2.5">
-                            {batch.current.length ? batch.current.map(b => (
-                                <li key={b.awb} data-batch={b.awb} className={`flex items-start gap-3 rounded-[1.5rem] p-3.5 shadow-[0_10px_30px_-18px_rgba(17,24,39,0.35)] ${b.error ? 'bg-[#FFF5F3]' : 'bg-white'}`}>
-                                    <span className={`w-10 h-10 rounded-2xl flex items-center justify-center flex-shrink-0 text-xs font-extrabold ${b.error ? 'bg-[#E86D58] text-white' : 'bg-[#F4F4F6] text-gray-600'}`}>{b.error ? '!' : (b.consignee || b.awb).trim().charAt(0).toUpperCase()}</span>
-                                    <div className="min-w-0 flex-1">
-                                        <PageLink page="shipments.html" search={`?awb=${encodeURIComponent(b.awb)}`} className="block font-mono text-[14px] font-extrabold truncate">{b.awb}</PageLink>
-                                        {b.error ? <p className="text-[11px] font-bold text-coral-600 leading-snug break-words">{b.error}</p> : <>
-                                            <p className="text-[11px] text-gray-500 truncate">{b.offline ? 'No signal · checked when it is sent' : b.consignee || (b.status === undefined ? 'Looking up…' : '—')}</p>
-                                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5">
-                                                {b.status && <span className="pill-tag pill-coral !whitespace-normal !text-left leading-tight max-w-full">{b.status}</span>}
-                                                {b.mawb && <span className="pill-tag pill-gray">{`MAWB ${b.mawb}`}</span>}
-                                                {(b.total || 0) > 1 && <button type="button" onClick={() => reBoxes(b)} className={`text-[10px] font-extrabold ${b.pieces ? 'text-[#D55C48]' : 'text-gray-400'}`}>{(b.pieces ? `Boxes ${b.pieces.join(', ')} of ${b.total}` : `All ${b.total} boxes`) + ' · change'}</button>}
-                                            </div>
-                                            {eachDocket && <input className="field !py-2 mt-2" data-docket={b.awb} value={b.docket || ''} placeholder="Docket / LR no." aria-label={`Docket number for ${b.awb}`} onChange={e => { b.docket = e.target.value; rerender(); }} />}
-                                        </>}
-                                    </div>
-                                    <button type="button" onClick={() => removeItem(b)} aria-label={`Remove ${b.awb}`} className="icon-btn !w-8 !h-8 bg-[#F8F8FA] flex-shrink-0"><Icon name="x" cls="w-3.5 h-3.5" /></button>
-                                </li>
-                            )) : <li className="cell-empty rounded-[1.5rem] border-2 border-dashed border-gray-200 p-6 text-center text-xs text-gray-400">Scan AWBs to build the batch.</li>}
-                        </ul>
-                    </section>
-
-                    {/* Status */}
-                    <section className="mt-5 bg-[#F8F8FA] rounded-[2rem] p-5 flex flex-col gap-4">
-                        <div><p className="text-[11px] font-bold text-gray-400">Step 2</p><h2 className="text-lg font-extrabold tracking-tight leading-tight">New status</h2></div>
-                        {statusFields}
-                    </section>
-                </>) : (
-                <section className="grid grid-cols-1 xl:grid-cols-5 gap-5">
-                    {/* 1. Scan batch */}
-                    <div className="xl:col-span-3 bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 flex flex-col gap-4">
-                        <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2"><span className="w-6 h-6 rounded-full bg-[#111827] text-white text-[11px] font-extrabold flex items-center justify-center">1</span><span className="font-extrabold text-xs uppercase tracking-wider">Scan shipments</span></div>
-                            <span id="batchCount" className="pill-tag pill-dark">{`${ok.length} in batch`}</span>
-                        </div>
-                        <form id="scanForm" className="flex flex-col sm:flex-row gap-2" onSubmit={onScan}>
-                            <ScanInput ref={scan} mode="submit" continuous inputProps={{ id: 'scanInput', className: 'field scan', placeholder: 'Scan or type AWB or MAWB, press Enter', autoComplete: 'off', 'aria-label': 'AWB' }} />
-                            <button className="btn btn-dark">Add</button>
-                        </form>
-                        <details>
-                            <summary className="cursor-pointer text-[11px] font-bold text-gray-500">Paste a list of AWBs</summary>
-                            <div className="flex flex-col sm:flex-row gap-2 mt-2">
-                                <textarea id="pasteInput" rows={3} className="field" placeholder="One per line or comma separated" value={paste} onChange={e => setPaste(e.target.value)}></textarea>
-                                <button id="pasteBtn" type="button" className="btn btn-light self-start" onClick={addPasted}>Add all</button>
-                            </div>
-                        </details>
-                        <div className="bg-white rounded-[1.5rem] border border-gray-100 overflow-hidden">
-                            <table className="rtable w-full text-xs">
-                                <thead><tr className="text-[10px] text-gray-400 uppercase text-left border-b border-gray-100">
-                                    <th className="p-3 pl-4 font-extrabold">AWB</th><th className="p-3 font-extrabold">Receiver</th><th className="p-3 font-extrabold">Current status</th>{eachDocket && <th className="p-3 font-extrabold">Docket / LR no.</th>}<th className="p-3 w-10"></th>
-                                </tr></thead>
-                                <tbody id="batchRows" className="divide-y divide-gray-100">
-                                    {batch.current.length ? batch.current.map(b => (
-                                        <tr key={b.awb} className={b.error ? 'bg-[#FFF5F3]' : ''}>
-                                            <td className="cell-main p-3 pl-4 font-extrabold"><PageLink page="shipments.html" search={`?awb=${encodeURIComponent(b.awb)}`} className="hover:text-coral-500">{b.awb}</PageLink></td>
-                                            <td className="p-3 truncate max-w-[180px]" data-label="Consignee">{b.error ? <span className="text-coral-600 font-bold">{b.error}</span> : b.consignee || '—'}
-                                                {b.mawb && <span className="block text-[10px] text-gray-400 font-mono">{`MAWB ${b.mawb}`}</span>}
-                                                {!b.error && (b.total || 0) > 1 && <button type="button" onClick={() => reBoxes(b)} className={`block text-[10px] font-extrabold ${b.pieces ? 'text-[#D55C48]' : 'text-gray-400'} hover:underline`}>{(b.pieces ? `Boxes ${b.pieces.join(', ')} of ${b.total}` : `All ${b.total} boxes`) + ' · change'}</button>}</td>
-                                            <td className="p-3" data-label="Status">{b.error ? '' : b.offline ? <span className="pill-tag">No signal</span> : <span className="pill-tag pill-coral">{b.status || 'New'}</span>}</td>
-                                            {eachDocket && <td className="p-2" data-label="Docket / LR no.">{!b.error && <input className="field !py-1.5 !w-36" data-docket={b.awb} value={b.docket || ''} placeholder="Docket / LR" aria-label={`Docket number for ${b.awb}`}
-                                                onChange={e => { b.docket = e.target.value; rerender(); }} />}</td>}
-                                            <td className="cell-menu p-3"><button type="button" onClick={() => removeItem(b)} aria-label={`Remove ${b.awb}`} className="icon-btn !w-7 !h-7 hover:!text-coral-600"><Icon name="x" cls="w-3.5 h-3.5" /></button></td>
-                                        </tr>
-                                    )) : <tr><td colSpan={eachDocket ? 5 : 4} className="cell-empty p-6 text-center text-gray-400">Scan AWBs to build the batch.</td></tr>}
-                                </tbody>
-                            </table>
-                        </div>
-                        <button type="button" onClick={() => { batch.current = []; rerender(); }} className="text-[11px] font-bold text-gray-400 hover:text-gray-900 underline self-start">Clear batch</button>
-                    </div>
-
-                    {/* 2. Status */}
-                    <div className="xl:col-span-2 bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 flex flex-col gap-4">
-                        <div className="flex items-center gap-2"><span className="w-6 h-6 rounded-full bg-[#111827] text-white text-[11px] font-extrabold flex items-center justify-center">2</span><span className="font-extrabold text-xs uppercase tracking-wider">New status</span></div>
-                        {statusFields}
-                    </div>
-                </section>)}
-
-                <Waiting />
-
-                {/* Session log */}
-                <section className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 mt-5">
-                    <div className="flex items-center gap-2 mb-3"><span className="font-extrabold text-xs uppercase tracking-wider">Updated this session</span><span className="w-2 h-2 rounded-full bg-coral-500"></span></div>
-                    <ul id="log" className="space-y-2">
-                        {log.length ? log.map((l, i) => (
-                            <li key={log.length - i} className="bg-white rounded-2xl px-4 py-3 border border-gray-100 flex flex-wrap justify-between gap-2 text-xs">
-                                <span><b>{l.status}</b>{' • ' + l.awbs.join(', ')}{l.waiting && <span className="pill-tag ml-2">Waiting for signal</span>}</span><span className="text-gray-400">{l.at}</span></li>
-                        )) : <li className="text-xs text-gray-400">Nothing yet.</li>}
-                    </ul>
-                </section>
-                {phone && (
-                    <div className="fixed inset-x-0 z-40 px-4 pt-3 pb-3 bg-white/95 backdrop-blur border-t border-gray-100 shadow-[0_-12px_30px_-16px_rgba(0,0,0,0.2)]"
-                        style={{ bottom: 'calc(4rem + env(safe-area-inset-bottom, 0px))' }} data-step-bar>
-                        <div className="flex items-center gap-3 max-w-lg mx-auto">
-                            <div className="min-w-0 flex-1">
-                                <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">{`${ok.length} shipment${ok.length === 1 ? '' : 's'}`}</p>
-                                <p className="text-sm font-extrabold text-gray-900 truncate leading-normal">{st ? st.label : 'No status chosen'}</p>
-                            </div>
-                            {code
-                                ? <button type="button" className="btn btn-coral !px-6 flex-shrink-0" disabled={busy || !ok.length} onClick={update}>{busy ? 'Updating…' : `Update ${ok.length || ''}`.trim()}</button>
-                                : <button type="button" className="btn btn-dark !px-6 flex-shrink-0" onClick={pickStatus}>Choose status</button>}
-                        </div>
-                    </div>)}
+                    );
+                })}
+            </div>}
+            {docketKey && isEach && <p className="text-[12px] text-[#5F6675]">Every scan gets this docket number. For a different one on each shipment, use “Make a list”.</p>}
+            {docketKey && !isEach && ok.length > 1 && <label className="flex items-center gap-2 min-h-[44px] text-[13px] font-bold">
+                <input type="checkbox" id="perAwbDocket" className="w-[18px] h-[18px] accent-[#111827]" checked={perAwb} onChange={e => setPerAwb(e.target.checked)} />Different docket for each shipment (enter them in the list)</label>}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {!isEach && <div><label className="ui-label" htmlFor="eventAt">Date &amp; time</label><input id="eventAt" type="datetime-local" className="field" value={eventAt} onChange={e => setEventAt(e.target.value)} /></div>}
+                <div><label className="ui-label" htmlFor="location">Location</label><input id="location" className="field" placeholder="Defaults to your branch" value={locationV} onChange={e => setLocationV(e.target.value)} /></div>
             </div>
+            <div><label className="ui-label" htmlFor="remark">Note {req.includes('remark') && <span className="req">*</span>}</label><input id="remark" className="field" placeholder="Optional note for the timeline" value={remark} onChange={e => setRemark(e.target.value)} /></div>
+            <p className="text-[12px] text-[#5F6675] leading-relaxed">{isEach ? 'Statuses only move forward here. Holds, failed delivery and other problems need a note.' : 'Statuses only move forward. Managers can move one back. Holds, failed delivery and other problems need a note.'}</p>
+        </Details>}>
+            {phone ? <div className="flex-1 overflow-y-auto pr-1 custom-scrollbar" data-status-page>
+                <div className="pb-44">
+                    {tabs}{line}
+                    {isEach && camOn && (eachReady && !details
+                        ? <div className="relative h-[184px] rounded-[24px] overflow-hidden bg-black mt-3" data-each-camera><CodeCamera canType onCode={c => { navigator.vibrate?.(60); take(c); }} /></div>
+                        : null)}
+                    {!isEach && <div className="flex gap-5"><button type="button" aria-expanded={pasting} onClick={() => setPasting(v => !v)} className="min-h-[44px] text-[13px] font-bold text-[#5F6675]">Paste a list</button>
+                        <Link to="/phone-scan" className="inline-flex items-center min-h-[44px] text-[13px] font-bold text-[#5F6675]">Scan for a computer</Link></div>}
+                    {pasteBox}{body}
+                </div>{bar}</div>
+                : <div className="flex-1 min-h-0 flex flex-col [&>*]:shrink-0 overflow-auto custom-scrollbar" data-status-page>
+                    {tabs}{line}{pasteBox}
+                    <div className="relative flex-1 min-h-[260px]"><div tabIndex={0} role="region" aria-label={isEach ? 'Scanned shipments' : 'Shipments to update'} className="absolute inset-0 overflow-auto custom-scrollbar pr-1 pb-28">{body}</div>{bar}</div></div>}
         </AppFrame>
     );
 }
 
+/** agent, docket, time, place and note. What is typed stays when it closes, so closing never asks. */
+function Details({ open, onClose, title, children }: { open: string; onClose: () => void; title: string; children: ReactNode }) {
+    const box = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (open) { const t = setTimeout(() => document.getElementById(open)?.focus(), 60); return () => clearTimeout(t); }
+        markClean(box.current);
+    }, [open]);
+    return <Modal id="detailsModal" open={Boolean(open)} onClose={onClose} panelClassName="max-w-lg" labelledBy="detailsTitle">
+        <div ref={box} data-guard data-nodirty><form className="flex flex-col gap-4" onSubmit={e => { e.preventDefault(); onClose(); }}>
+            <div className="flex items-center justify-between gap-3"><h3 id="detailsTitle" className="text-lg font-extrabold">{title}</h3>
+                <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><Icon name="x" /></button></div>
+            {children}
+            <button id="detailsDone" className="btn btn-dark self-end">Done</button>
+        </form></div>
+    </Modal>;
+}
+
 /** updates saved with no signal: they go out by themselves; one the server refused shows why, to send again or remove */
-function Waiting() {
+function Waiting({ onRemoved }: { onRemoved: (q: Queued) => void }) {
     const list = useScanQueue();
     const online = useOnline();
     const [sending, setSending] = useState(false);
@@ -387,7 +393,7 @@ function Waiting() {
                             {q.error && <p className="text-[11px] font-bold text-coral-600 mt-1 break-words">{`Not updated: ${q.error}`}</p>}
                         </div>
                         <button type="button" aria-label={`Remove the waiting update for ${q.awbs.join(', ')}`} className="icon-btn !w-8 !h-8 bg-[#F8F8FA] flex-shrink-0"
-                            onClick={async () => { if (await confirm({ title: 'Remove this saved update?', message: `${q.status}: ${q.awbs.join(', ')}. These shipments will not be updated.`, confirmText: 'Remove' })) removeQueued(q.id); }}><Icon name="x" cls="w-3.5 h-3.5" /></button>
+                            onClick={async () => { if (await confirm({ title: 'Remove this saved update?', message: `${q.status}: ${q.awbs.join(', ')}. These shipments will not be updated.`, confirmText: 'Remove' })) { onRemoved(q); removeQueued(q.id); } }}><Icon name="x" cls="w-3.5 h-3.5" /></button>
                     </li>
                 ))}
             </ul>

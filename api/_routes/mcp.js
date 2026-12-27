@@ -78,7 +78,7 @@ async function updateStatus(args, session) {
         const mawb = String(a.mawb || '').trim();
         if (mawb) {
             // every shipment in that MAWB / bag / container (as this user may see it)
-            const r = await callRoute('consolidation', consolidationRoute, { query: { mawb } }, auth);
+            const r = await callRoute('consolidation', consolidationRoute, { query: { mawb, for: 'status' } }, auth);
             if (r.status >= 400) throw new Error(r.body?.error || `No consolidation with MAWB ${mawb}.`);
             const inIt = (r.body?.items || []).map(i => i.awb || i.bookings?.awb).filter(Boolean);
             if (!inIt.length) throw new Error(`MAWB ${mawb} has no shipments.`);

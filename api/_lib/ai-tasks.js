@@ -9,6 +9,7 @@
 // Farah chat (a chat thread of kind 'assistant'), so they get the chime and the phone notification.
 import { serviceHeaders, ADMIN_ROLES } from './auth.js';
 import { withAudit } from './audit.js';
+import { insideLoads } from './loadAccess.js';
 import { totalOf } from './summary-total.js';
 import statusRoute from '../_routes/status.js';
 import pickupsRoute from '../_routes/pickups.js';
@@ -145,7 +146,9 @@ export async function propose(kind, a = {}, session) {
             const notFound = awbs.filter(x => !found.some(f => f.awb === x));
             if (notFound.length) throw new TaskError(`Not found: ${notFound.slice(0, 10).join(', ')}.`);
             if (!isAdmin) {
-                const other = found.filter(f => f.branch_code !== session.branch).map(f => f.awb);
+                const held = found.filter(f => f.branch_code !== session.branch).map(f => f.awb);
+                const inside = held.length && st.code !== 'CANCELLED' ? await insideLoads(get, a.mawb, held) : {};   // any branch may update a load (MAWB)
+                const other = held.filter(x => !(x in inside));
                 if (other.length) throw new TaskError(`Held by another branch, so this user cannot update: ${other.slice(0, 10).join(', ')}.`);
             }
             const bx = await boxesOf(a, awbs);

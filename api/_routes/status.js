@@ -2,10 +2,12 @@
 //   GET                      active statuses for dropdowns
 //   GET  ?boxes=AWB          the shipment's boxes (for ticking which ones the update is for)
 //   POST { awbs:[...], code, location?, remark?, event_at?, fwd_agent?, fwd_docket?, delivery_agent?, delivery_docket?,
-//          dockets?: { AWB: 'docket' } (each shipment its own docket / LR), to_branch?, mawb?, driver?, pieces?: { AWB: [1,2] } }
+//          dockets?: { AWB: 'docket' } (each shipment its own docket / LR), to_branch?, mawb?, driver?, pieces?: { AWB: [1,2] },
+//          mawbs?: ['176-…'] (the loads these came from: staff of any branch may update what is inside a load) }
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { cleanOrderNo } from '../_lib/booking-map.js';
 import { customerUpdates } from '../_lib/customerEmail.js';
+import { insideLoads } from '../_lib/loadAccess.js';
 
 const MAX_AWBS = 200;
 const CAN_GO_BACK = ['super_admin', 'head_office', 'branch_manager'];
@@ -15,14 +17,19 @@ export default async function handler(req, res) {
     const session = await requireSession(req, res);
     if (!session) return;
     const rest = `${process.env.SUPABASE_URL}/rest/v1`;
+    const get = async (path) => { const r = await fetch(`${rest}/${path}`, { headers: serviceHeaders() }); return r.ok ? r.json() : []; };
 
     try {
         if (req.method === 'GET' && req.query?.boxes) {
             const awb = cleanOrderNo(req.query.boxes);
             const br = await fetch(`${rest}/bookings?or=(awb.eq.${enc(awb)},external_ref.eq.${enc(awb)})&select=id,awb,consignee,dest_city,dest_country,branch_code,booked_branch,current_status,pieces,booking_pieces(piece_no,weight,l,w,h,commodity,status)&limit=1`, { headers: serviceHeaders() });
             const bk = (br.ok ? await br.json() : [])[0];
-            if (!bk || (!ADMIN_ROLES.includes(session.role) && bk.branch_code !== session.branch && bk.booked_branch !== session.branch)) return res.status(404).json({ error: `Shipment ${awb} not found.` });
-            const { booking_pieces: boxes = [], ...booking } = bk;
+            const mine = bk && (ADMIN_ROLES.includes(session.role) || bk.branch_code === session.branch || bk.booked_branch === session.branch);
+            // another branch's shipment: only its boxes inside the load it was opened from
+            const inside = bk && !mine && req.query.mawb ? await insideLoads(get, req.query.mawb, [bk.awb]) : {};
+            if (!bk || (!mine && !(bk.awb in inside))) return res.status(404).json({ error: `Shipment ${awb} not found.` });
+            const { booking_pieces: all = [], ...booking } = bk;
+            const boxes = inside[bk.awb] ? all.filter(x => inside[bk.awb].includes(x.piece_no)) : all;
             return res.status(200).json({ booking, boxes: boxes.sort((a, b) => a.piece_no - b.piece_no) });
         }
         if (req.method === 'GET') {
@@ -63,7 +70,8 @@ export default async function handler(req, res) {
         need('mawb', 'mawb');
         need('driver', 'driver');
 
-        // Non-admins may only update shipments held by their own branch.
+        // Non-admins may only update shipments held by their own branch, or inside a load (MAWB) they are updating.
+        const picked = b.pieces && typeof b.pieces === 'object' ? { ...b.pieces } : {};
         const list = awbs.map(a => `"${a.replace(/"/g, '')}"`).join(',');
         const br = await fetch(`${rest}/bookings?awb=in.(${enc(list)})&select=awb,branch_code,booked_branch,fwd_agent,fwd_docket`, { headers: serviceHeaders() });
         const found = br.ok ? await br.json() : [];
@@ -71,7 +79,16 @@ export default async function handler(req, res) {
         if (missing.length) return res.status(400).json({ error: `Not found: ${missing.slice(0, 10).join(', ')}${missing.length > 10 ? '…' : ''}` });
         if (!ADMIN_ROLES.includes(session.role)) {
             const other = found.filter(f => f.branch_code !== session.branch && f.booked_branch !== session.branch).map(f => f.awb);   // held or booked here
-            if (other.length) return res.status(403).json({ error: `Held by another branch: ${other.slice(0, 10).join(', ')}` });
+            // cancelling stays with the branch that holds the shipment
+            const inside = other.length && status.code !== 'CANCELLED' ? await insideLoads(get, [b.mawb, ...(Array.isArray(b.mawbs) ? b.mawbs : [])], other) : {};
+            const blocked = other.filter(a => {
+                if (!(a in inside)) return true;
+                if (!inside[a]) return false;                      // the whole shipment is in the load
+                const asked = Array.isArray(picked[a]) && picked[a].length ? picked[a].map(Number) : inside[a];
+                picked[a] = asked.filter(n => inside[a].includes(n));   // only its boxes in this load
+                return !picked[a].length;
+            });
+            if (blocked.length) return res.status(403).json({ error: `Held by another branch: ${blocked.slice(0, 10).join(', ')}` });
         }
 
         // "Handed to Forwarding Agent" uses the agent + docket chosen at "Assigned Forwarding Agent"
@@ -90,7 +107,6 @@ export default async function handler(req, res) {
         const remark = [String(b.remark || '').trim(), ...extras].filter(Boolean).join(' • ') || null;
 
         // Boxes: shipments where only some boxes were ticked go one by one; the rest in one batch.
-        const picked = b.pieces && typeof b.pieces === 'object' ? b.pieces : {};
         const partial = awbs.filter(a => Array.isArray(picked[a]) && picked[a].length);
         for (const a of partial) {
             const rp = await fetch(`${rest}/rpc/set_status_pieces`, {

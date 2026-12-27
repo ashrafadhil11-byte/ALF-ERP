@@ -14,6 +14,7 @@
 import { packingSummaries } from './packing.js';
 import { planLoad, compactLabels } from '../_lib/loadPlan.js';
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
+import { cleanMawb, findLoad } from '../_lib/loadAccess.js';
 import { cleanOrderNo } from '../_lib/booking-map.js';
 import { canOperations, operationsOf, pinAction } from '../_lib/pin.js';
 
@@ -71,6 +72,13 @@ export default async function handler(req, res) {
                 const dest = String(q.dest || '').trim();
                 if (!dest) throw new UserError('Choose the destination.');
                 return res.status(200).json({ dest, branches, ...planLoad(await candidates(branches, dest), q.max_kg) });
+            }
+            // Update status, any branch: what is in this load, nothing more (no costs, senders or phone numbers)
+            if (q.for === 'status') {
+                const hit = await findLoad(get, q.mawb);
+                if (!hit) throw new UserError(`No consolidation with MAWB ${cleanMawb(q.mawb)}.`, 404);
+                const inIt = await get(`consolidation_items?consolidation_id=eq.${enc(hit.id)}&select=pieces,bookings(awb,consignee,dest_city,current_status,pieces,booking_pieces(piece_no))&order=added_at`);
+                return res.status(200).json({ consolidation: { mawb: hit.mawb }, items: inIt.filter(i => i.bookings).map(({ pieces, bookings: { booking_pieces: bx = [], pieces: n, ...bk } }) => ({ ...bk, boxes_in: pieces?.length ? pieces : null, boxes_total: bx.length || Number(n) || 1 })) });
             }
             // ?mawb=… opens the same as ?id= (newest with that MAWB); typographic dashes count as "-"
             if (!q.id && q.mawb) {

@@ -299,16 +299,18 @@ const FLOWS = {
     'status-update': [
         ['scan-awb', async (p) => { await p.fill('#scanInput', 'AFC-849208'); await p.press('#scanInput', 'Enter'); await p.waitForTimeout(800); }],
         ['boxes-ok', async (p) => { if (await p.locator('.ui-modal.open [aria-labelledby="pbTitle"], .ui-modal.open #pbTitle').count()) await p.click('.ui-modal.open .btn-dark'); }],
-        ['milestone-with-agent', async (p) => {
-            const v = await p.$eval('#statusSelect', (s) => [...s.options].find(o => /assign/i.test(o.text))?.value || [...s.options].find(o => o.value)?.value);
-            await p.selectOption('#statusSelect', v);
-        }],
-        ['bad-awb', async (p) => { await p.fill('#scanInput', 'NOPE-0000'); await p.press('#scanInput', 'Enter'); await p.waitForTimeout(800); }],
-        ['submit', async (p) => {
-            if (await p.locator('.ui-modal.open .btn-dark').count()) await p.click('.ui-modal.open .btn-dark');
+        ['status-with-agent', async (p) => {
+            const v = await p.$eval('#statusSelect', (s) => [...s.options].find(o => /agent/i.test(o.text)).value);
+            await p.selectOption('#statusSelect', v); await p.waitForSelector('#detailsModal.open');
             for (const el of await p.$$('[data-extra]')) await el.fill((await el.getAttribute('data-extra')) === 'fwd_docket' ? '290012345' : 'SMSA');
             await p.fill('#remark', 'Handed at counter');
-            await p.click('#updateBtn'); await p.waitForTimeout(300); await p.click('[data-confirm] [data-v="1"]'); await p.waitForTimeout(800);
+        }],
+        ['details-done', async (p) => { await p.click('#detailsDone'); }],
+        ['bad-awb', async (p) => { await p.fill('#scanInput', '176-NOPE'); await p.press('#scanInput', 'Enter'); await p.waitForTimeout(800); }],
+        ['submit', async (p) => { await p.click('#updateBtn'); await p.waitForTimeout(300); await p.click('[data-confirm] [data-v="1"]'); await p.waitForTimeout(800); }],
+        ['each-scan', async (p) => {
+            await p.click('[data-mode="each"]'); await p.selectOption('#statusSelect', 'IN_TRANSIT');
+            await p.fill('#scanInput', 'AFC-849208'); await p.press('#scanInput', 'Enter'); await p.waitForSelector('[data-undo]');
         }]
     ],
     integrations: [

@@ -631,7 +631,7 @@ export function Shipments() {
             </form>
         </PhoneHero>
 
-        <PhoneShipmentList rows={list ? shown as Row[] : null} statuses={statusInfo.current} showBranch={isAdmin} onDetails={openDrawer} onWhatsApp={whatsapp} onMenu={rowMenu} empty={emptyText} />
+        <PhoneShipmentList rows={list ? shown as Row[] : null} statuses={statusInfo.current} onDetails={openDrawer} onWhatsApp={whatsapp} onMenu={rowMenu} empty={emptyText} />
         {list?.length === 100 && <p className="text-[11px] text-gray-400 text-center mt-3">Showing the latest 100. Search to find older ones.</p>}
         {!searching && view === 'delivered' && <p className="text-[11px] text-gray-400 text-center mt-3">Delivered shipments leave this list 30 days after delivery. Search to find older ones.</p>}
 
