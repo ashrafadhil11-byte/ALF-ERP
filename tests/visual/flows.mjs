@@ -299,6 +299,8 @@ const FLOWS = {
     stock: [
         ['all-branches', async (p) => { await p.waitForSelector('[data-branch="ALFSNY"]'); await p.click('[data-stock="AFC-849221"] input'); await p.click('[data-stock="AFC-849223"] input'); await p.waitForSelector('[data-one-branch]'); }],
         ['one-branch', async (p) => { await p.selectOption('#stockBranch', 'ALFSLL'); await p.waitForSelector('[data-stock="AFC-849223"]', { state: 'detached' }); }],
+        ['filter', async (p) => { await p.selectOption('#fCountry', 'United Arab Emirates'); await p.waitForSelector('[data-stock="AFC-849221"]', { state: 'detached' }); }],
+        ['filter-clear', async (p) => { await p.click('[data-nofilter]'); await p.waitForSelector('[data-stock="AFC-849221"]'); }],
         ['ticked', async (p) => { await p.click('[data-stock="AFC-849221"] input'); await p.fill('#stockScan', 'AFC-849222'); await p.press('#stockScan', 'Enter'); await p.waitForSelector('[data-stock-bar]'); }],
         ['send-agent', async (p) => { await p.click('#stockSend'); await p.click('[data-kind="agent"]'); await p.fill('#soAgent', 'Eagle Freight'); await p.press('#soAgent', 'Tab'); await p.fill('#soDocket', 'EGL-20417'); }],
         ['sent-out', async (p) => { await p.click('#soSend'); await p.waitForSelector('[data-stock="AFC-849221"]', { state: 'detached' }); }],
