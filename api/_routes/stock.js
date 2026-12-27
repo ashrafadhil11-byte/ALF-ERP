@@ -1,5 +1,6 @@
 // File: api/_routes/stock.js — cargo in stock at a branch, and sending it out (migration 076). Not packing materials.
 //   GET [?branch=X]            the branch's shipments (waiting · in a load · not received yet), its loads, agents, statuses to choose from
+//                              head office: branch=ALL (also when it names none) = every branch, each row with its branch; only to look, actions name one
 //   GET ?view=sent[&find=AWB]  what was sent out (last 30 days, or every sending of one shipment), to put a mistake back
 //   GET ?load=N                one load: how much of it is still in stock (asked when a load is closed)
 //   POST { action:'send_out', items:[{ awb, pieces? }] | load, kind:'self'|'agent', agent?, docket?, dockets?: { AWB: '…' }, code?, at?, note?, branch? }
@@ -10,7 +11,7 @@ import { cleanOrderNo } from '../_lib/booking-map.js';
 import { customerUpdates } from '../_lib/customerEmail.js';
 
 const enc = encodeURIComponent;
-const MAX = 200;
+const MAX = 200, ALL = 'ALL';
 class UserError extends Error {}
 const text = (v, n) => String(v ?? '').trim().slice(0, n) || null;
 
@@ -30,7 +31,7 @@ export default async function handler(req, res) {
     // Admins can act for any branch; everyone else is fixed to their own.
     const branchFor = (asked) => {
         const b = isAdmin ? String(asked || session.branch || '').trim().toUpperCase() : session.branch;
-        if (!b) throw new UserError('Choose the branch you are working at.');
+        if (!b || b === ALL) throw new UserError('Choose the branch you are working at.');
         return b;
     };
     // the whole load may be sent by the branch it leaves from (or head office); another branch sends only its own boxes
@@ -39,12 +40,12 @@ export default async function handler(req, res) {
     try {
         if (req.method === 'GET') {
             const q = req.query || {};
-            // head office opens the page without a branch: it chooses one from the list
-            const branch = isAdmin && !q.branch && !session.branch ? '' : branchFor(q.branch);
+            const every = isAdmin && String(q.branch || session.branch || ALL).trim().toUpperCase() === ALL;
+            const branch = every ? ALL : branchFor(q.branch);
             if (q.view === 'sent') {
                 const awb = q.find ? cleanOrderNo(q.find) : null;
                 const since = new Date(Date.now() - 30 * 864e5).toISOString();
-                const rows = await get(`stock_exits?branch_code=eq.${enc(branch)}${awb ? `&stock_exit_items.bookings.awb=eq.${enc(awb)}` : `&created_at=gte.${enc(since)}`}&select=id,kind,agent,out_at,created_by_name,consolidations(mawb),stock_exit_items!inner(pieces,back_at,bookings!inner(awb,consignee,dest_city,current_status))&order=created_at.desc&limit=100`);
+                const rows = await get(`stock_exits?${every ? '' : `branch_code=eq.${enc(branch)}&`}${awb ? `stock_exit_items.bookings.awb=eq.${enc(awb)}` : `created_at=gte.${enc(since)}`}&select=id,branch_code,kind,agent,out_at,created_by_name,consolidations(mawb),stock_exit_items!inner(pieces,back_at,bookings!inner(awb,consignee,dest_city,current_status))&order=created_at.desc&limit=100`);
                 return res.status(200).json({ branch, sent: rows.map(({ stock_exit_items: items, consolidations: c, ...x }) => ({ ...x, mawb: c?.mawb || null,
                     items: items.map(({ bookings: b, ...i }) => ({ ...i, ...b })) })) });
             }
@@ -63,8 +64,12 @@ export default async function handler(req, res) {
                 const l = (await rpc('stock_loads', { p_branch: c.origin_branch })).find(x => x.id === c.id);
                 return res.status(200).json({ load: l ? shape(l) : null, ...(await choices()) });
             }
-            const [rows, loads, branches, more] = await Promise.all([branch ? rpc('stock_now', { p_branch: branch }) : [], branch ? rpc('stock_loads', { p_branch: branch }) : [],
-                get('branches?select=branch_code,branch_name,branch_type,status&order=branch_name.asc'), choices()]);
+            const names = get('branches?select=branch_code,branch_name,branch_type,status&order=branch_name.asc');
+            const of = every ? (await names).map(b => b.branch_code) : [branch];
+            const [stock, inLoads, branches, more] = await Promise.all([
+                Promise.all(of.map(async b => (await rpc('stock_now', { p_branch: b })).map(r => ({ ...r, branch: b })))),
+                Promise.all(of.map(b => rpc('stock_loads', { p_branch: b }))), names, choices()]);
+            const rows = stock.flat(), loads = [...new Map(inLoads.flat().map(l => [l.id, l])).values()];   // a load with cargo of two branches: once
             return res.status(200).json({ branch, can_switch: isAdmin, ...more,
                 rows: rows.map(r => ({ ...r, weight: +r.weight || 0 })), loads: loads.map(shape),
                 branches: branches.filter(b => b.status !== 'Dismissed' && b.branch_type !== 'main_office').map(({ branch_code, branch_name }) => ({ branch_code, branch_name })) });

@@ -36,12 +36,25 @@ test('stock: staff see only their own branch, and only their own boxes of anothe
     assert.deepEqual(r.body.loads.map(l => [l.id, l.whole, l.shipments, l.boxes, l.weight]), [[5, false, 1, 2, 15.5], [6, true, 4, 9, 80]]);
 });
 
-test('stock: head office without a branch gets the branch list first; it must name one to send out', async () => {
-    const calls = fake(ADMIN, { '/rest/v1/branches?': () => [{ branch_code: 'ALFSLL' }, { branch_code: 'X', status: 'Dismissed' }, { branch_code: 'HO', branch_type: 'main_office' }] });
-    const r = await run('GET');
-    assert.equal(r.code, 200);
-    assert.deepEqual([r.body.branch, r.body.rows, r.body.branches.map(b => b.branch_code)], ['', [], ['ALFSLL']]);
-    assert.ok(!calls.some(c => c.url.includes('/rpc/')));
+test('stock: head office sees every branch at once, a shared load once; it must name one branch to send out', async () => {
+    const routes = { '/rest/v1/branches?': () => [{ branch_code: 'ALFSLL' }, { branch_code: 'ALFSNY' }, { branch_code: 'HO', branch_type: 'main_office' }],
+        'rpc/stock_now': (u, b) => (b.p_branch === 'HO' ? [] : [{ awb: 'A1', grp: 'load', load_id: 5, boxes: [1], boxes_total: 2, weight: '3' }]), 'rpc/stock_loads': (u, b) => (b.p_branch === 'HO' ? [] : [LOAD]) };
+    for (const query of [{}, { branch: 'ALL' }]) {
+        fake(ADMIN, routes);
+        const r = await run('GET', { query });
+        assert.deepEqual([r.code, r.body.branch, r.body.rows.map(x => [x.branch, x.awb]), r.body.branches.map(b => b.branch_code)], [200, 'ALL', [['ALFSLL', 'A1'], ['ALFSNY', 'A1']], ['ALFSLL', 'ALFSNY']]);
+        assert.deepEqual(r.body.loads.map(l => [l.id, l.whole, l.boxes]), [[5, true, 9]]);
+    }
+    let calls = fake(ADMIN, routes);
+    await run('GET', { query: { view: 'sent', branch: 'ALL' } });
+    assert.ok(calls.some(c => c.url.includes('stock_exits?created_at=')));
+    calls = fake(STAFF, routes);   // staff asking for all still get only their own
+    assert.equal((await run('GET', { query: { branch: 'ALL' } })).body.branch, 'ALFSNY');
+    await run('GET', { query: { view: 'sent', branch: 'ALL' } });
+    assert.ok(calls.some(c => c.url.includes('stock_exits?branch_code=eq.ALFSNY&created_at=')));
+    assert.deepEqual(calls.filter(c => c.url.includes('/rpc/')).map(c => c.body.p_branch), ['ALFSNY', 'ALFSNY']);
+    calls = fake(ADMIN, routes);
+    assert.match((await run('POST', { body: { action: 'send_out', branch: 'ALL', kind: 'self', items: [{ awb: 'A1' }] } })).body.error, /branch you are working at/);
     assert.match((await run('POST', { body: { action: 'send_out', kind: 'self', items: [{ awb: 'A1' }] } })).body.error, /branch you are working at/);
 });
 
