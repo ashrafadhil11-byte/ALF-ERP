@@ -14,7 +14,7 @@ import { api } from '../../lib/api';
 import { clean } from '../../lib/format';
 import { useLive } from '../../lib/live';
 import { MODES, MODE_NAME, modeOf, type Mode } from '../../lib/loadModes';
-import { ALL_LANDS, cargoMode, landOf, landTabs, leaves, mismatch, shortLand, waitingRows, type StockRow } from '../../lib/loadBoard';
+import { ALL_LANDS, branchLabel, cargoMode, landOf, landTabs, leaves, mismatch, shortLand, waitingRows, type StockRow } from '../../lib/loadBoard';
 import { pickBoxes } from '../../lib/pickBoxes';
 import { loadTrip, plural, type Load } from '../../lib/shipmentRows';
 import { beep, toast } from '../../lib/toast';
@@ -52,11 +52,12 @@ export function useStock(place: string, on: boolean) {
 type Props = {
     cons: BoardLoad[] | null; stock: StockData | null; error: string; showFrom: boolean;
     want: number | null; onWanted: () => void;                // a load to bring in front (a link, or just made)
+    place: string; onPlace: (branch: string) => void;         // head office: the cargo of one branch, or 'ALL'
     toAdd: string[]; onAdded: () => void;                     // shipments ticked in All shipments
     onNew: (land: string, mode?: Mode) => void; onPlan?: () => void; onOpen: (id: number) => void; onClose: (c: BoardLoad, shipments: number) => void;
 };
 
-export function LoadBoard({ cons, stock, error, showFrom, want, onWanted, toAdd, onAdded, onNew, onPlan, onOpen, onClose }: Props) {
+export function LoadBoard({ cons, stock, error, showFrom, want, onWanted, place, onPlace, toAdd, onAdded, onNew, onPlan, onOpen, onClose }: Props) {
     const phone = usePhone();
     const [land, setLand] = useState<string | null>(null);    // null until the first list is here
     const [cargo, setCargo] = useState<Mode | ''>('');         // '' = every cargo type
@@ -123,7 +124,7 @@ export function LoadBoard({ cons, stock, error, showFrom, want, onWanted, toAdd,
     const weightOf = (r: StockRow) => (r.weight * boxesOf(r).length) / r.boxes.length;
     const ships = new Set(chosen.map(r => r.awb)).size, boxCount = chosen.reduce((n, r) => n + boxesOf(r).length, 0), weight = chosen.reduce((n, r) => n + weightOf(r), 0);
     const every = stock?.branch === 'ALL';
-    const nameOf = (code: string) => (stock?.branches.find(b => b.branch_code === code)?.branch_name || code).replace(/^al[- ]farha (cargo )?/i, '');
+    const nameOf = (code: string) => branchLabel(stock?.branches.find(b => b.branch_code === code)?.branch_name || code);
     const toggle = (keys: string[], on: boolean) => setTicked(t => { const x = new Set(t); keys.forEach(k => (on ? x.add(k) : x.delete(k))); return x; });
     const boxes = async (r: StockRow) => {
         const p = await pickBoxes(r.awb, { title: 'Which boxes?', confirmText: 'Save', only: r.boxes });
@@ -216,7 +217,7 @@ export function LoadBoard({ cons, stock, error, showFrom, want, onWanted, toAdd,
                 <span className="text-right text-[12px] whitespace-nowrap">{age}{every && <span className="block text-[#5F6675] max-w-full truncate" title={nameOf(r.branch)}>{nameOf(r.branch)}</span>}</span></div>}</li>;
     };
     const first = shown.slice(0, MOST), keys = first.map(keyOf);
-    const nothing = error || (!stock ? 'Loading…' : words.length ? 'Nothing matches here.' : cargo ? `No ${MODE_NAME[cargo]} cargo is waiting${land && land !== ALL_LANDS ? ` for ${shortLand(land)}` : ''}.` : land && land !== ALL_LANDS ? `Nothing is waiting for ${shortLand(land)}.` : 'Nothing is waiting for a load.');
+    const nothing = error || (place !== 'ALL' && stock && !words.length ? `Nothing here is waiting at ${nameOf(place)}.` : !stock ? 'Loading…' : words.length ? 'Nothing matches here.' : cargo ? `No ${MODE_NAME[cargo]} cargo is waiting${land && land !== ALL_LANDS ? ` for ${shortLand(land)}` : ''}.` : land && land !== ALL_LANDS ? `Nothing is waiting for ${shortLand(land)}.` : 'Nothing is waiting for a load.');
     const go = !current && cons ? <button type="button" id="boardNew" className="btn btn-coral flex-none" onClick={() => onNew(landOf(chosen[0]?.dest_country), cargoMode(chosen[0]?.cargo) || undefined)}>Make a load for them</button>
         : <button type="button" id="boardPut" className="btn btn-coral flex-none" disabled={busy || !chosen.length || !current} onClick={putTicked}>{busy ? 'Saving…' : 'Put in the load'}<Icon name="arrowRight" cls="w-4 h-4" /></button>;
     const sums = `${plural(boxCount, 'box', 'boxes')}, ${kgText(weight)} kg`;
@@ -238,6 +239,8 @@ export function LoadBoard({ cons, stock, error, showFrom, want, onWanted, toAdd,
             {first.length > 0 && <input type="checkbox" id="boardAll" className={box} aria-label={first.length < shown.length ? `Select the first ${MOST}` : `Select all ${first.length}`} title="Select all" checked={keys.every(k => ticked.has(k))} onChange={e => toggle(keys, e.target.checked)} />}
             <Icon name="search" cls="w-4 h-4 flex-none text-[#5F6675]" />
             <input id="boardFind" value={find} onChange={e => setFind(e.target.value)} autoComplete="off" enterKeyHint="search" aria-label="Find in waiting" placeholder="Find" className="flex-1 min-w-0 h-11 bg-transparent border-0 outline-none text-[14px] max-lg:text-[16px] font-bold placeholder:text-[#767C89]" />
+            {stock?.can_switch && <label className={`relative flex-none flex items-center gap-1 min-h-[44px] max-w-[45%] text-[12px] rounded-lg focus-within:outline focus-within:outline-2 ${place === 'ALL' ? 'text-[#5F6675] hover:text-[#111827]' : 'font-bold text-[#B5432F]'}`}><span className="truncate">{place === 'ALL' ? 'All branches' : nameOf(place)}</span><Icon name="chevDown" cls="w-3.5 h-3.5 flex-none" />
+                <select id="boardBranch" aria-label="Cargo at" className="absolute inset-0 w-full h-full opacity-0 cursor-pointer text-[16px]" value={place} onChange={e => { clear(); onPlace(e.target.value); }}><option value="ALL">All branches</option>{stock.branches.map(b => <option key={b.branch_code} value={b.branch_code}>{b.branch_name}</option>)}</select></label>}
         </form>
         <div tabIndex={phone ? undefined : 0} role="region" aria-label="Shipments waiting" className="lg:flex-1 lg:min-h-0 lg:overflow-auto custom-scrollbar">
             <ul id="boardList" aria-busy={!stock && !error}>{shown.length ? shown.map(line) : <li className="py-14 text-center text-[14px] text-[#5F6675]">{nothing}</li>}</ul>

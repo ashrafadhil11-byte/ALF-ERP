@@ -8,7 +8,6 @@ import { hrefFor } from '../lib/pages';
 import { markClean } from '../lib/guard';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Modal, useDismiss } from '../components/Modal';
-import { EmptyRow } from '../components/Empty';
 import { Icon } from '../components/Icon';
 import { PartyPick, courierOptions, partyOptions } from '../components/fields/PartyPick';
 import { Combobox, type ComboboxHandle } from '../components/fields/Combobox';
@@ -21,6 +20,8 @@ import { countryItems } from '../lib/geo';
 import { printManifest } from '../lib/manifest';
 import { ManifestExport } from '../components/ManifestExport';
 import { LoadBoard, ClosedLoads, useStock } from '../components/loads/LoadBoard';
+import { ReceiveBoard, SendBoard, SentManifests, type TransferData } from '../components/loads/Transfers';
+import { branchLabel } from '../lib/loadBoard';
 import { LoadPlanner } from '../components/LoadPlanner';
 import { pickBoxes } from '../lib/pickBoxes';
 import { session } from '../lib/session';
@@ -33,11 +34,6 @@ import { MODES, KINDS, KIND_NAME, MODE_NAME, modeOf, numberLabel, numberHint, ca
 
 type Tab = 'outbound' | 'inbound' | 'mawb';
 const fmt = (v?: string) => v ? new Date(v).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
-const RESULT: Record<string, [boolean, string]> = {
-    received: [true, 'Received'], received_short: [true, 'Received — boxes missing'], no_boxes: [false, 'No boxes ticked'], already_here: [false, 'Already at this branch'], not_found: [false, 'AWB not found'],
-    not_expected: [false, 'Not on any manifest to this branch'], wrong_branch: [false, 'Going to another branch']
-};
-
 function CloseX() {
     const dismiss = useDismiss();
     return <button type="button" onClick={dismiss} aria-label="Close" className="w-9 h-9 rounded-full bg-gray-50 hover:bg-gray-100 flex items-center justify-center text-gray-500 flex-shrink-0"><Icon name="x" /></button>;
@@ -50,12 +46,11 @@ function CancelBtn() {
 export function Consolidation() {
     const [params, setParams] = useSearchParams();
     const [tab, setTabState] = useState<Tab>(() => { const t = params.get('tab') as Tab; return ['outbound', 'inbound', 'mawb'].includes(t) ? t : 'mawb'; });
-    const [fade, setFade] = useState(0);
-    const showTab = (t: Tab) => { setTabState(t); setFade(n => n + 1); setParams({ tab: t }, { replace: true }); };
+    const showTab = (t: Tab) => { setTabState(t); setParams({ tab: t }, { replace: true }); };
     // A link to another tab (a notification, a quick action) while already on this page: follow it.
     const urlTab = params.get('tab') as Tab | null;
-    useEffect(() => { if (urlTab && urlTab !== tab && ['outbound', 'inbound', 'mawb'].includes(urlTab)) { setTabState(urlTab); setFade(n => n + 1); } }, [urlTab]);   // eslint-disable-line react-hooks/exhaustive-deps
-    const [T, setT] = useState<any>({ held: [], incoming: [], outgoing: [], branches: [] });
+    useEffect(() => { if (urlTab && urlTab !== tab && ['outbound', 'inbound', 'mawb'].includes(urlTab)) { setTabState(urlTab); } }, [urlTab]);   // eslint-disable-line react-hooks/exhaustive-deps
+    const [T, setT] = useState<TransferData>({ held: [], incoming: [], outgoing: [], branches: [] });
     const [actBranch, setActBranch] = useState('');
     const [cons, setCons] = useState<any[] | null>(null);
     const [fromBranches, setFromBranches] = useState<{ code: string; name: string; main_office: boolean }[]>([]);   // admins: where a new load leaves from
@@ -66,15 +61,8 @@ export function Consolidation() {
     const { stock, error: stockError } = useStock(place, tab === 'mawb');
     const [want, setWant] = useState<number | null>(null);    // the load to bring in front on the board
     const [closedOpen, setClosedOpen] = useState(false);
-    const [batch, setBatch] = useState<Set<string>>(new Set());
-    const [obPieces, setObPieces] = useState<Record<string, number[]>>({});
-    const [obFilter, setObFilter] = useState('');
-    const [ob, setOb] = useState({ to: '', vehicle: '', driver: '', seal: '', notes: '' });
-    const [obBusy, setObBusy] = useState(false);
-    const [ibNote, setIbNote] = useState('');
-    const [ibLast, setIbLast] = useState<{ k: number; awb: string; ok: boolean; text: string }[]>([]);
-    const ibKey = useRef(0);
-    const obInput = useRef<HTMLInputElement>(null), ibInput = useRef<HTMLInputElement>(null), dInput = useRef<HTMLInputElement>(null);
+    const [sentOpen, setSentOpen] = useState(false);          // what was sent to other branches before
+    const dInput = useRef<HTMLInputElement>(null);
     const bname = (c?: string) => (T.branches.find((b: any) => b.branch_code === c) || {}).branch_name || c;
 
     useLive(() => { loadCons(); loadTransfers(); });   // reload when data changes (here, by Farah, another tab) — lib/live.ts
@@ -82,7 +70,6 @@ export function Consolidation() {
         let d: any;
         try { d = await api('/api/transfers' + (want ? `?branch=${encodeURIComponent(want)}` : '')); } catch (e) { toast(false, (e as Error).message); return; }
         setT(d); setActBranch(d.branch);
-        setBatch(b => new Set([...b].filter(a => d.held.some((h: any) => h.awb === a))));
     }
     async function loadCons() {
         try { const d = await api('/api/consolidation'); setCons(d.consolidations); setFromBranches(d.branches || []); } catch (e) { toast(false, (e as Error).message); }
@@ -92,83 +79,8 @@ export function Consolidation() {
         catch { setStatuses([]); }
     }
     useEffect(() => { loadTransfers(''); loadCons(); loadStatuses(); /* eslint-disable-next-line */ }, []);
-    const pendingIn = T.incoming.reduce((s: number, m: any) => s + m.transfers.filter((t: any) => t.status === 'pending').length, 0);
-
-    // ---------- outbound ----------
-    async function addOutbound(awb: string) {
-        const h = T.held.find((x: any) => x.awb === awb);
-        const here = (x: any) => x && x.boxes && x.boxes.length < +x.boxes_total ? x.boxes : null;   // only the boxes at this branch
-        if (h && +h.pieces > 1) {
-            const pick = await pickBoxes(awb, { title: 'Boxes to send', confirmText: 'Add', only: here(h) });
-            if (!pick) return false;
-            setObPieces(p => { const x = { ...p }; if (pick.pieces) x[awb] = pick.pieces; else delete x[awb]; return x; });
-        }
-        setBatch(b => new Set(b).add(awb)); return true;
-    }
-    const reBoxOut = async (awb: string) => {
-        const h = T.held.find((x: any) => x.awb === awb);
-        const pick = await pickBoxes(awb, { title: 'Boxes to send', confirmText: 'Save', only: h && h.boxes && h.boxes.length < +h.boxes_total ? h.boxes : null });
-        if (pick) setObPieces(p => { const x = { ...p }; if (pick.pieces) x[awb] = pick.pieces; else delete x[awb]; return x; });
-    };
-    const q = obFilter.trim().toLowerCase();
-    const obRows = T.held.filter((b: any) => !q || [b.awb, b.consignee, b.dest_city, b.dest_country].some(v => String(v || '').toLowerCase().includes(q)));
-    const obScan = async (e: React.FormEvent) => {
-        e.preventDefault();
-        const a = clean(obInput.current!.value); obInput.current!.value = '';
-        if (!a) return;
-        if (T.held.some((h: any) => h.awb === a)) { if (await addOutbound(a)) { beep(true); toast(true, `${a} added`); } }
-        else { beep(false); toast(false, `${a} is not held at ${bname(T.branch)} (or is already in transit).`); }
-    };
-    const obSend = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!ob.to) return toast(false, 'Choose the branch to send to.');
-        if (!await confirm({ title: `Send ${batch.size} shipment(s) to ${bname(ob.to)}?`, message: 'A transfer manifest is created. The receiving branch scans them in on arrival.', confirmText: 'Send' })) return;
-        setObBusy(true);
-        try {
-            const r = await api('/api/transfers', { method: 'POST', body: { action: 'outbound', branch: T.branch, awbs: [...batch], pieces: Object.fromEntries([...batch].filter(a => obPieces[a]).map(a => [a, obPieces[a]])), to_branch: ob.to, vehicle: ob.vehicle, driver: ob.driver, seal: ob.seal, notes: ob.notes } });
-            toast(true, `${r.manifest_no}: ${r.count} shipment(s) sent.`);
-            setBatch(new Set()); setObPieces({}); setOb(o => ({ ...o, vehicle: '', driver: '', seal: '', notes: '' }));
-            await loadTransfers();
-            printTransfer(r.id);
-        } catch (err) { toast(false, (err as Error).message); }
-        setObBusy(false);
-    };
-
-    // ---------- inbound ----------
-    async function receive(awbs: string[], pieces: Record<string, number[]> = {}) {
-        try {
-            const r = await api('/api/transfers', { method: 'POST', body: { action: 'inbound', branch: T.branch, awbs, pieces, note: ibNote } });
-            const lines = r.results.map((x: any) => {
-                const [ok, label] = RESULT[x.result] || [false, x.result];
-                beep(ok);
-                if (x.result === 'received_short') toast(false, `${x.awb}: box ${x.missing.join(', ')} not received — recorded as missing.`);
-                return { k: ++ibKey.current, awb: x.awb, ok, text: label + (x.result === 'wrong_branch' && x.to_branch ? ' (' + bname(x.to_branch) + ')' : '') + (x.missing ? ': box ' + x.missing.join(', ') : '') };
-            });
-            setIbLast(l => [...lines.reverse(), ...l]);
-            const got = r.results.filter((x: any) => x.result === 'received' || x.result === 'received_short').length;
-            if (awbs.length > 1) toast(got > 0, `${got} of ${awbs.length} received.`);
-            await loadTransfers();
-        } catch (err) { beep(false); toast(false, (err as Error).message); }
-    }
-    // scanned / typed AWB: show the boxes that were sent, all ticked; untick what did not arrive
-    const ibScan = async (e: React.FormEvent) => {
-        e.preventDefault();
-        const a = clean(ibInput.current!.value); ibInput.current!.value = '';
-        if (!a) return;
-        const t = T.incoming.flatMap((m: any) => m.transfers).find((x: any) => x.status === 'pending' && x.bookings?.awb === a);
-        const sent: number[] | null = t ? (t.pieces || (+t.bookings.pieces > 1 ? Array.from({ length: +t.bookings.pieces }, (_, i) => i + 1) : null)) : null;
-        if (sent && sent.length > 1) {
-            const pick = await pickBoxes(a, { title: 'Boxes that arrived', confirmText: 'Receive', only: sent });
-            if (!pick) return;
-            const got = pick.pieces || sent;
-            return receive([a], got.length < sent.length ? { [a]: got } : {});
-        }
-        receive([a]);
-    };
-    const receiveAll = async (m: any) => {
-        const left = m.transfers.filter((t: any) => t.status === 'pending').map((t: any) => t.bookings.awb);
-        if (await confirm({ title: `Receive all ${left.length} on ${m.manifest_no}?`, message: 'Only do this after counting the boxes. Scanning each one is safer.', confirmText: 'Receive all' })) receive(left);
-    };
+    const pendingIn = T.incoming.reduce((s, m) => s + m.transfers.filter(t => t.status === 'pending').length, 0);
+    const onTheWay = T.outgoing.filter(m => m.status !== 'received').length;
 
     // ---------- new consolidation ----------
     const [cOpen, setCOpen] = useState(false);
@@ -386,6 +298,7 @@ export function Consolidation() {
     const isSea = kind === 'container';
 
     const popups = <>
+        <SentManifests open={sentOpen} onClose={() => setSentOpen(false)} data={T} onPrint={printTransfer} onExport={exportTransfer} />
         <ClosedLoads open={closedOpen} cons={cons || []} stock={stock} onClose={() => setClosedOpen(false)} onOpen={openDetail} onSend={id => askLeft(id, false)} />
         <Modal id="consModal" open={cOpen} onClose={() => setCOpen(false)} panelClassName="max-w-lg" form={{ id: 'consForm', onSubmit: createCons }}>
             <div className="flex justify-between items-start pb-4 border-b border-gray-100 gap-4">
@@ -533,141 +446,22 @@ export function Consolidation() {
 
     const board = tab === 'mawb';
     const pageTab = (t: Tab, name: string, n = 0) => <button type="button" className={`flex-none min-h-[44px] -mb-px border-b-[3px] text-[14px] font-bold whitespace-nowrap ${tab === t ? 'border-coral-500 text-[#111827]' : 'border-transparent text-[#5F6675] hover:text-[#111827]'}`} data-tab={t} role="tab" aria-selected={tab === t} onClick={() => showTab(t)}>{name}{n > 0 && <span data-count={t} className="ml-2 text-[#B5432F] tabular-nums">{n}</span>}</button>;
-    const branchName = board ? (place === 'ALL' ? 'All branches' : bname(place)) : bname(actBranch) || 'Choose the branch';
     return (
         <AppFrame after={popups}>
-            <div data-loads-page className={`flex-1 min-h-0 pr-1 custom-scrollbar ${board ? 'overflow-auto max-lg:pb-28 lg:flex lg:flex-col [&>*]:shrink-0' : 'overflow-y-auto pb-24 lg:pb-4'}`}>
+            <div data-loads-page className={`flex-1 min-h-0 pr-1 custom-scrollbar overflow-auto max-lg:pb-28 lg:flex lg:flex-col [&>*]:shrink-0`}>
                 <div className="flex flex-wrap items-end gap-x-6 border-b border-[#ECECF0] mb-1"><div role="tablist" aria-label="Loads" className="flex gap-8 max-lg:gap-5">{pageTab('mawb', 'Loads')}{pageTab('outbound', 'Send to a branch')}{pageTab('inbound', 'Receive', pendingIn)}</div>
                     {board && <button type="button" id="closedOpen" onClick={() => setClosedOpen(true)} className="ml-auto max-lg:order-last flex-none min-h-[44px] text-[13px] font-bold text-[#5F6675] hover:text-[#111827] whitespace-nowrap">Closed loads</button>}
-                    {T.can_switch && <label id="branchPick" className={`${board ? '' : 'lg:ml-auto '}relative flex items-center gap-1.5 min-h-[44px] min-w-0 text-[14px] font-extrabold rounded-xl focus-within:outline focus-within:outline-2`}><span className="truncate">{branchName}</span><Icon name="chevDown" cls="w-4 h-4 flex-none" />
-                        <select id="actBranch" aria-label="Working at" className="absolute inset-0 w-full h-full opacity-0 cursor-pointer text-[16px]" value={board ? place : actBranch} onChange={e => { if (board) { setPlace(e.target.value); return; } setBatch(new Set()); setActBranch(e.target.value); loadTransfers(e.target.value); }}>
-                            {board && <option value="ALL">All branches</option>}{T.branches.map((b: any) => <option key={b.branch_code} value={b.branch_code}>{`${b.branch_name} (${b.branch_code})`}</option>)}
+                    {tab === 'outbound' && <button type="button" id="sentOpen" onClick={() => setSentOpen(true)} className="ml-auto max-lg:order-last flex-none min-h-[44px] text-[13px] font-bold text-[#5F6675] hover:text-[#111827] whitespace-nowrap">Sent manifests{onTheWay > 0 && <span className="ml-2 font-normal">{`${onTheWay} on the way`}</span>}</button>}
+                    {T.can_switch && !board && <label id="branchPick" className={`${tab === 'inbound' ? 'lg:ml-auto ' : ''}relative flex items-center gap-1.5 min-h-[44px] min-w-0 text-[14px] font-extrabold rounded-xl focus-within:outline focus-within:outline-2`}><span className="truncate">{branchLabel(bname(actBranch) || 'Choose the branch')}</span><Icon name="chevDown" cls="w-4 h-4 flex-none" />
+                        <select id="actBranch" aria-label="Working at" className="absolute inset-0 w-full h-full opacity-0 cursor-pointer text-[16px]" value={actBranch} onChange={e => { setActBranch(e.target.value); loadTransfers(e.target.value); }}>
+                            {T.branches.map(b => <option key={b.branch_code} value={b.branch_code}>{`${b.branch_name} (${b.branch_code})`}</option>)}
                         </select></label>}</div>
 
-                {(() => {   // cargo stock at this location, box level: on hand, on the way in, on the way out
-                    const boxesOf = (t: any) => t.pieces ? t.pieces.length : +t.bookings?.pieces || 1;
-                    const onHand = T.held.reduce((n: number, h: any) => n + (+h.pieces || 0), 0), kg = T.held.reduce((n: number, h: any) => n + (+h.weight || 0), 0);
-                    const inBoxes = T.incoming.reduce((n: number, m: any) => n + (m.transfers || []).filter((t: any) => t.status === 'pending').reduce((k: number, t: any) => k + boxesOf(t), 0), 0);
-                    const outShip = T.outgoing.reduce((n: number, m: any) => n + (m.transfers || []).filter((t: any) => t.status === 'pending').length, 0);
-                    const cell = (label: string, value: string, sub: string) => <div className="bg-white rounded-2xl border border-gray-100 px-4 py-3"><p className="sd-label">{label}</p><p className="text-xl font-extrabold tabular-nums">{value}</p><p className="text-[11px] text-gray-400">{sub}</p></div>;
-                    return <div id="cargoStock" className={`${board ? 'hidden ' : ''}grid grid-cols-1 sm:grid-cols-3 gap-3 my-5`}>
-                        {cell(`Cargo on hand · ${bname(T.branch) || T.branch || ''}`, `${onHand} box${onHand === 1 ? '' : 'es'}`, `${T.held.length} shipment${T.held.length === 1 ? '' : 's'} · ${Math.round(kg * 100) / 100} kg`)}
-                        {cell('Coming in', `${inBoxes} box${inBoxes === 1 ? '' : 'es'}`, `${T.incoming.length} manifest${T.incoming.length === 1 ? '' : 's'} on the way here`)}
-                        {cell('Sent, not yet received', `${outShip} shipment${outShip === 1 ? '' : 's'}`, 'Left this stock when sent')}
-                    </div>;
-                })()}
                 <OpsUnlock onChange={(on) => { if (on !== opsOn) { setOpsOn(on); loadCons(); } }} />
-                <section key={'o' + (tab === 'outbound' ? fade : '')} data-panel="outbound" className={`${tab === 'outbound' ? '' : 'hidden '}grid grid-cols-1 xl:grid-cols-5 gap-5 ui-fade`}>
-                    <div className="xl:col-span-3 space-y-4">
-                        <div className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
-                            <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-2"><span className="w-6 h-6 rounded-full bg-[#111827] text-white text-[11px] font-extrabold flex items-center justify-center">1</span><span className="font-extrabold text-xs uppercase tracking-wider">Scan shipments to send</span></div>
-                                <span id="obCount" className="pill-tag pill-dark">{`${batch.size} selected`}</span>
-                            </div>
-                            <form id="obScan" className="flex flex-col sm:flex-row gap-2" onSubmit={obScan}>
-                                <ScanInput ref={obInput} mode="submit" continuous inputProps={{ id: 'obInput', className: 'field scan', placeholder: 'Scan or type AWB', autoComplete: 'off', 'aria-label': 'AWB', enterKeyHint: 'go' }} />
-                                <button className="btn btn-dark">Add</button>
-                            </form>
-                            <div className="bg-white rounded-[1.5rem] border border-gray-100 overflow-hidden">
-                                <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
-                                    <span className="sd-label">Held at this branch</span>
-                                    <input id="obFilter" className="field !py-1.5 !w-44 text-xs" placeholder="Filter…" aria-label="Filter" value={obFilter} onChange={e => setObFilter(e.target.value)} />
-                                </div>
-                                <div className="max-h-[420px] overflow-y-auto custom-scrollbar">
-                                    <table className="rtable w-full text-xs">
-                                        <thead><tr className="text-[10px] text-gray-400 uppercase text-left border-b border-gray-100">
-                                            <th className="p-3 pl-4 w-10"><input id="obAll" type="checkbox" className="w-4 h-4" aria-label="Select all" checked={obRows.length > 0 && obRows.every((b: any) => batch.has(b.awb))}
-                                                onChange={e => { const on = e.target.checked; setBatch(s => { const x = new Set(s); obRows.forEach((b: any) => on ? x.add(b.awb) : x.delete(b.awb)); return x; }); }} /></th>
-                                            <th className="p-3 font-extrabold">AWB</th><th className="p-3 font-extrabold">Receiver</th><th className="p-3 font-extrabold">Destination</th><th className="p-3 font-extrabold">Status</th>
-                                        </tr></thead>
-                                        <tbody id="obRows" className="divide-y divide-gray-100">
-                                            {obRows.length ? obRows.map((b: any) => (
-                                                <tr key={b.awb} className={batch.has(b.awb) ? 'bg-[#FFF5F3]' : ''}>
-                                                    <td className="p-3 pl-4" data-label=""><input type="checkbox" className="w-4 h-4" data-ob={b.awb} checked={batch.has(b.awb)} aria-label={`Select ${b.awb}`}
-                                                        onChange={async e => { if (e.target.checked) await addOutbound(b.awb); else { setBatch(s => { const x = new Set(s); x.delete(b.awb); return x; }); setObPieces(p => { const x = { ...p }; delete x[b.awb]; return x; }); } }} /></td>
-                                                    <td className="p-3 font-extrabold font-mono" data-label="AWB">{b.awb}</td>
-                                                    <td className="p-3" data-label="Receiver">{b.consignee || '—'}{+b.pieces > 1 && <button type="button" onClick={() => reBoxOut(b.awb)} className={`block text-[10px] font-extrabold ${obPieces[b.awb] ? 'text-[#D55C48]' : 'text-gray-400'} hover:underline`}>{(obPieces[b.awb] ? `Boxes ${obPieces[b.awb].join(', ')} of ${b.boxes_total || b.pieces}` : +b.boxes_total > +b.pieces ? `Boxes ${b.boxes.join(', ')} here (of ${b.boxes_total})` : `${b.pieces} boxes`) + (batch.has(b.awb) ? ' · change' : '')}</button>}</td>
-                                                    <td className="p-3" data-label="Destination">{[b.dest_city, b.dest_country].filter(Boolean).join(', ') || '—'}</td>
-                                                    <td className="p-3" data-label="Status"><span className="pill-tag pill-gray">{b.current_status || ''}</span></td></tr>
-                                            )) : <EmptyRow cols={5} icon="box" title={q ? 'No match.' : 'No shipments at this branch right now.'} hint={q ? 'Check the number or clear the search.' : 'Booked shipments wait here until they go into a load or a transfer.'} />}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                    <div className="xl:col-span-2 space-y-4">
-                        <form id="obForm" className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4" onSubmit={obSend}>
-                            <div className="flex items-center gap-2"><span className="w-6 h-6 rounded-full bg-[#111827] text-white text-[11px] font-extrabold flex items-center justify-center">2</span><span className="font-extrabold text-xs uppercase tracking-wider">Manifest details</span></div>
-                            <div><label className="ui-label" htmlFor="obTo">Send to branch <span className="req">*</span></label><select id="obTo" className="field" value={ob.to} onChange={e => setOb({ ...ob, to: e.target.value })}>
-                                {T.branch && <><option value="">Choose branch…</option>{T.branches.filter((b: any) => b.branch_code !== T.branch).map((b: any) => <option key={b.branch_code} value={b.branch_code}>{b.branch_name + (b.is_hub ? ' · hub' : '')}</option>)}</>}</select></div>
-                            <div className="grid grid-cols-2 gap-3">
-                                <div><label className="ui-label" htmlFor="obVehicle">Vehicle</label><input id="obVehicle" className="field" placeholder="e.g. Van 12" value={ob.vehicle} onChange={e => setOb({ ...ob, vehicle: e.target.value })} /></div>
-                                <div><label className="ui-label" htmlFor="obDriver">Driver / courier</label><input id="obDriver" className="field" placeholder="Name" value={ob.driver} onChange={e => setOb({ ...ob, driver: e.target.value })} /></div>
-                            </div>
-                            <div><label className="ui-label" htmlFor="obSeal">Seal no.</label><input id="obSeal" className="field" placeholder="Optional" value={ob.seal} onChange={e => setOb({ ...ob, seal: e.target.value })} /></div>
-                            <div><label className="ui-label" htmlFor="obNotes">Notes</label><textarea id="obNotes" rows={2} className="field" placeholder="Optional" value={ob.notes} onChange={e => setOb({ ...ob, notes: e.target.value })}></textarea></div>
-                            <button id="obSend" className="btn btn-coral w-full" disabled={obBusy || !batch.size}><Icon name="truck" />{`Send ${batch.size} shipment${batch.size === 1 ? '' : 's'}`}</button>
-                        </form>
-                        <div className="bg-white rounded-[2rem] border border-gray-100 p-5">
-                            <div className="flex items-center justify-between mb-3"><span className="sd-label">Sent in the last 30 days</span></div>
-                            <div id="obRecent" className="space-y-2">
-                                {T.outgoing.length ? T.outgoing.map((m: any) => {
-                                    const total = m.transfers.length, got = m.transfers.filter((t: any) => t.status === 'received').length;
-                                    const pill = m.status === 'received' ? 'pill-green' : m.status === 'partial' ? 'pill-amber' : 'pill-dark';
-                                    return (
-                                        <div key={m.id} className="flex items-center gap-1"><button type="button" data-print-tr={m.id} onClick={() => printTransfer(m.id)} className="flex-1 min-w-0 flex items-center justify-between gap-3 p-3 rounded-2xl hover:bg-[#F8F8FA] text-left">
-                                            <span className="min-w-0"><span className="block text-xs font-extrabold font-mono truncate">{m.manifest_no}</span>
-                                                <span className="block text-[10px] text-gray-400">{`→ ${bname(m.to_branch)} · ${fmt(m.created_at)}`}</span></span>
-                                            <span className="text-right"><span className={`pill-tag ${pill}`}>{`${got}/${total} ${m.status === 'in_transit' ? 'in transit' : m.status}`}</span>{m.transfers.some((t: any) => t.missing_pieces) && <span className="block pill-tag pill-coral mt-1">boxes missing</span>}</span></button><button type="button" className="icon-btn flex-shrink-0" aria-label={`Export ${m.manifest_no}`} title="Export with chosen columns" data-export-tr={m.id} onClick={() => exportTransfer(m.id)}><Icon name="download" cls="w-4 h-4" /></button></div>
-                                    );
-                                }) : <p className="text-xs text-gray-400 text-center py-4">Nothing sent yet.</p>}
-                            </div>
-                        </div>
-                    </div>
-                </section>
-
-                <section key={'i' + (tab === 'inbound' ? fade : '')} data-panel="inbound" className={`${tab === 'inbound' ? '' : 'hidden '}grid grid-cols-1 xl:grid-cols-5 gap-5 ui-fade`}>
-                    <div className="xl:col-span-2 space-y-4">
-                        <div className="bg-[#111827] text-white rounded-[2rem] p-5 lg:p-6 space-y-4">
-                            <p className="font-extrabold text-xs uppercase tracking-wider text-white/60">Receive at <span id="ibBranch" className="text-white">{T.branch ? bname(T.branch) : ''}</span></p>
-                            <form id="ibScan" className="flex flex-col sm:flex-row gap-2" onSubmit={ibScan}>
-                                <ScanInput ref={ibInput} mode="submit" continuous inputProps={{ id: 'ibInput', className: 'field scan !bg-white/10 !text-white !border-white/10 placeholder:!text-white/40', placeholder: 'Scan arriving AWB', autoComplete: 'off', 'aria-label': 'AWB' }} />
-                                <button className="btn btn-coral">Receive</button>
-                            </form>
-                            <input id="ibNote" className="field !bg-white/10 !text-white !border-white/10 placeholder:!text-white/40 text-xs" placeholder="Note for this scan (e.g. box damaged) — optional" aria-label="Note" value={ibNote} onChange={e => setIbNote(e.target.value)} />
-                            <div id="ibLast" className="space-y-1.5 max-h-60 overflow-y-auto custom-scrollbar">
-                                {ibLast.map(x => (
-                                    <div key={x.k} className={`ui-fade flex items-center justify-between gap-2 rounded-xl px-3 py-2 ${x.ok ? 'bg-emerald-500/15' : 'bg-coral-500/20'}`}>
-                                        <span className="font-mono text-xs font-extrabold">{x.awb}</span><span className={`text-[11px] font-bold ${x.ok ? 'text-emerald-300' : 'text-coral-200'}`}>{x.text}</span></div>
-                                ))}
-                            </div>
-                        </div>
-                    </div>
-                    <div className="xl:col-span-3"><div id="ibManifests" className="space-y-4">
-                        {T.incoming.length ? T.incoming.map((m: any) => {
-                            const its = m.transfers || [], left = its.filter((t: any) => t.status === 'pending');
-                            return (
-                                <article key={m.id} className="bg-[#F8F8FA] rounded-[2rem] p-5">
-                                    <div className="flex flex-wrap items-start justify-between gap-2">
-                                        <div><p className="font-extrabold font-mono">{m.manifest_no}</p>
-                                            <p className="text-[11px] text-gray-500">From <b>{bname(m.from_branch)}</b>{` · ${fmt(m.created_at)}${m.vehicle ? ' · ' + m.vehicle : ''}${m.driver ? ' · ' + m.driver : ''}${m.seal_no ? ' · seal ' + m.seal_no : ''}`}</p></div>
-                                        <span className={`pill-tag ${left.length ? 'pill-amber' : 'pill-green'}`}>{`${its.length - left.length}/${its.length} received`}</span>
-                                    </div>
-                                    <div className="w-full h-1.5 bg-white rounded-full mt-3 overflow-hidden"><div className="h-full bg-coral-500 rounded-full transition-all duration-500" style={{ width: `${its.length ? Math.round((its.length - left.length) / its.length * 100) : 0}%` }}></div></div>
-                                    <div className="flex flex-wrap gap-1.5 mt-3">{its.map((t: any, i: number) => <span key={i} className={`pill-tag ${t.missing_pieces ? 'pill-coral' : t.status === 'received' ? 'pill-green' : 'pill-gray'} font-mono`}>
-                                        {`${t.status === 'received' ? '✓ ' : ''}${t.bookings?.awb ?? ''}${t.pieces ? ` · box ${t.pieces.join(',')}` : +t.bookings?.pieces > 1 ? ` · ${t.bookings.pieces} boxes` : ''}${t.missing_pieces ? ` · missing ${t.missing_pieces.join(',')}` : ''}`}</span>)}</div>
-                                    <div className="flex flex-wrap gap-2 mt-4">
-                                        {left.length > 0 && <button type="button" className="btn btn-dark btn-sm" data-recv-all={m.id} onClick={() => receiveAll(m)}><Icon name="checkCircle" />{`Receive all ${left.length}`}</button>}
-                                        <button type="button" className="btn btn-light btn-sm" data-print-tr={m.id} onClick={() => printTransfer(m.id)}><Icon name="clipboard" />Manifest</button>
-                                        <button type="button" className="btn btn-light btn-sm" data-export-tr={m.id} onClick={() => exportTransfer(m.id)}><Icon name="download" />Export</button>
-                                    </div></article>
-                            );
-                        }) : T.branch ? <p className="p-10 text-center text-xs text-gray-400 bg-[#F8F8FA] rounded-[2rem]">Nothing on the way to this branch.</p> : null}
-                    </div></div>
-                </section>
-
-                {board && <LoadBoard cons={cons} stock={stock} error={stockError} showFrom={fromBranches.length > 0} want={want} onWanted={() => setWant(null)} toAdd={toAdd} onAdded={() => setToAdd([])}
+                {/* kept while another tab is open: what is ticked and what was scanned stays */}
+                <div className={tab === 'outbound' ? 'contents' : 'hidden'}><SendBoard key={T.branch || ''} data={T} reload={loadTransfers} onPrint={printTransfer} /></div>
+                <div className={tab === 'inbound' ? 'contents' : 'hidden'}><ReceiveBoard key={T.branch || ''} data={T} reload={loadTransfers} onPrint={printTransfer} onExport={exportTransfer} /></div>
+                {board && <LoadBoard cons={cons} stock={stock} error={stockError} showFrom={fromBranches.length > 0} want={want} onWanted={() => setWant(null)} place={place} onPlace={setPlace} toAdd={toAdd} onAdded={() => setToAdd([])}
                     onNew={newLoad} onPlan={isHO ? () => setPlanOpen(true) : undefined} onOpen={openDetail} onClose={(x, n) => closeToggle(x, n)} />}
             </div>
         </AppFrame>

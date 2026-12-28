@@ -16,6 +16,9 @@ export function landOf(v?: string | null): string {
 }
 export const shortLand = (land: string) => SHORT[land] || land;
 
+/** "Al-Farha Cargo Salalah" → "Salalah" */
+export const branchLabel = (name: string) => name.replace(/^al[- ]farha (cargo )?/i, '');
+
 /** what can go into a load: waiting here, longest first */
 export const waitingRows = (rows: StockRow[]) => rows.filter(r => r.grp === 'waiting' && r.boxes.length).sort((a, b) => a.seen_at.localeCompare(b.seen_at));
 
