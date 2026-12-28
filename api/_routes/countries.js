@@ -1,11 +1,11 @@
 // File: api/countries.js
 const REGIONAL_CITIES = {
     OM: ['Salalah', 'Sanaiya (Salalah Industrial)', 'Muscat', 'Seeb', 'Sohar', 'Nizwa', 'Sur', 'Barka', 'Ibri', 'Duqm', 'Khasab'],
-    SA: ['Riyadh', 'Jeddah', 'Dammam', 'Al Khobar', 'Mecca', 'Medina', 'Jubail', 'Tabuk', 'Abha'],
-    AE: ['Dubai', 'Sharjah', 'Abu Dhabi', 'Ajman', 'Ras Al Khaimah', 'Fujairah', 'Al Ain'],
-    QA: ['Doha', 'Al Wakrah', 'Al Khor', 'Al Rayyan', 'Lusail'],
-    KW: ['Kuwait City', 'Farwaniya', 'Hawalli', 'Ahmadi', 'Salmiya', 'Jahra'],
-    BH: ['Manama', 'Muharraq', 'Riffa', 'Sitra', 'Isa Town'],
+    SA: ['Riyadh', 'Jeddah', 'Mecca', 'Medina', 'Dammam', 'Al Khobar', 'Hofuf', 'Taif', 'Buraydah', 'Tabuk', 'Khamis Mushait', 'Jubail', 'Hail', 'Najran', 'Abha', 'Yanbu', 'Jazan'],
+    AE: ['Dubai', 'Abu Dhabi', 'Sharjah', 'Ajman', 'Umm Al Quwain', 'Ras Al Khaimah', 'Fujairah', 'Al Ain', 'Khor Fakkan', 'Kalba'],
+    QA: ['Doha', 'Al Rayyan', 'Al Wakrah', 'Al Khor', 'Umm Salal Mohammed', 'Lusail', 'Mesaieed', 'Dukhan'],
+    KW: ['Kuwait City', 'Hawalli', 'Salmiya', 'Farwaniya', 'Al Ahmadi', 'Fahaheel', 'Al Jahra', 'Sabah Al Salem'],
+    BH: ['Manama', 'Muharraq', 'Riffa', 'Hamad Town', 'Isa Town', 'Sitra', "A'ali"],
     IN: ['Kozhikode', 'Kochi', 'Kannur', 'Thiruvananthapuram', 'Thrissur', 'Malappuram', 'Kasaragod', 'Mangaluru', 'Bengaluru', 'Chennai', 'Mumbai', 'Delhi'],
     PK: ['Karachi', 'Lahore', 'Islamabad', 'Rawalpindi', 'Sialkot', 'Faisalabad', 'Peshawar'],
     BD: ['Dhaka', 'Chittagong', 'Sylhet', 'Khulna', 'Rajshahi'],

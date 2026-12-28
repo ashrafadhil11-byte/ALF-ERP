@@ -1,6 +1,8 @@
 // Countries, dial codes, states and cities — same sources and rules as admin/components/ui.js.
 // Country list: admin/components/countries.js (window.ALF_COUNTRIES). Oman: admin/components/oman-places.js (window.ALF_OMAN).
-// Other countries' states / cities: countriesnow.space, cached for the browser session.
+// UAE, Saudi Arabia, Qatar, Kuwait, Bahrain: ./gulfPlaces.ts. Other countries' states / cities: countriesnow.space, cached for the browser session.
+
+import { allGulfPlaces, gulfPlaces, gulfRegions } from './gulfPlaces';
 
 export type Country = { c: string; n: string; d: string };
 export type Item = { value: string; label: string; sub?: string; img?: string; dial?: string; postalCode?: string; wilayat?: string; custom?: boolean };
@@ -31,6 +33,8 @@ const omanGov = (state: string) => (window.ALF_OMAN || []).find(g => g.name.toLo
 
 export async function statesOf(iso2: string): Promise<Item[]> {
     if (iso2 === 'OM' && window.ALF_OMAN) return window.ALF_OMAN.map(g => ({ value: g.name, label: g.name, sub: `${g.wilayats.length} wilayats` }));
+    const gulf = gulfRegions(iso2);
+    if (gulf) return gulf.map(n => ({ value: n, label: n }));
     return ((await geo(`${GEO}/states/q?iso2=${encodeURIComponent(iso2)}`))?.states || [])
         .map((s: any) => ({ value: s.name, label: s.name.replace(/ (Governorate|Region|Province|District)$/i, ''), sub: s.state_code || '' }));
 }
@@ -42,6 +46,8 @@ export async function citiesOf(countryName: string, state: string): Promise<Item
             value: t.name, label: t.name, sub: [t.name !== w.name && w.name, t.code].filter(Boolean).join(' · '), postalCode: t.code, wilayat: w.name
         })));
     }
+    const gulf = gulfPlaces(countryName, state);
+    if (gulf) return gulf.map(p => ({ value: p.name, label: p.name, sub: p.also }));
     return ((await geo(`${GEO}/state/cities/q?country=${encodeURIComponent(countryName)}&state=${encodeURIComponent(state)}`)) || [])
         .map((c: string) => ({ value: c, label: c }));
 }
@@ -54,6 +60,8 @@ export async function citiesOfCountry(countryName: string): Promise<Item[]> {
             value: t.name, label: t.name, sub: [w.name !== t.name && w.name, g.name, t.code].filter(Boolean).join(' · '), postalCode: t.code
         }))));
     }
+    const gulf = allGulfPlaces(countryName);
+    if (gulf) return gulf.map(p => ({ value: p.name, label: p.name, sub: [p.also, p.region !== p.name && p.region !== p.also && p.region].filter(Boolean).join(' · ') }));
     return ((await geo(`${GEO}/cities/q?country=${encodeURIComponent(countryName)}`)) || []).map((c: string) => ({ value: c, label: c }));
 }
 
