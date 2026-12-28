@@ -9,6 +9,7 @@
 //   POST { action:'boxes', id, box_start, renumber? }   box numbers: where they start (401, D1, A-001…); renumber = start again
 //   GET  ?view=plan_options                       head office: branches + destinations with stock waiting
 //   GET  ?view=plan&max_kg=399&dest=India&branches=A,B   head office: the load plan (first come first go, AWBs never split)
+//   GET  ?view=match&awbs=A,B                    country and cargo type of these shipments, to compare with a load before adding
 //   create / add / remove also take care of the box numbers (box_start on create)
 // Status for everything inside: the page sends the AWB list to /api/status (same rules as Scan & Update).
 import { packingSummaries } from './packing.js';
@@ -16,6 +17,7 @@ import { planLoad, compactLabels } from '../_lib/loadPlan.js';
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { cleanMawb, findLoad } from '../_lib/loadAccess.js';
 import { cleanOrderNo } from '../_lib/booking-map.js';
+import { cargoOf } from '../_lib/cargoType.js';
 import { canOperations, operationsOf, pinAction } from '../_lib/pin.js';
 
 const enc = encodeURIComponent;
@@ -57,6 +59,12 @@ export default async function handler(req, res) {
                 const e = session.employee || {};
                 return res.status(200).json({ is_operations: opsStaff, unlocked: Boolean(opsStaff && isAdmin), has_pin: Boolean(e.wh_pin_hash),
                     locked_until: e.wh_pin_locked_until && new Date(e.wh_pin_locked_until) > new Date() ? e.wh_pin_locked_until : null });
+            }
+            if (q.view === 'match') {
+                const awbs = [...new Set(String(q.awbs || '').split(',').map(cleanOrderNo).filter(Boolean))].slice(0, MAX);
+                if (!awbs.length) return res.status(200).json({ bookings: [] });
+                const [types, found] = await Promise.all([get('cargo_types?select=code,name'), get(`bookings?awb=in.(${enc(awbs.map(a => `"${a.replace(/"/g, '')}"`).join(','))})&select=awb,dest_country,cargo_type_code,package_type`)]);
+                return res.status(200).json({ bookings: found.map(b => ({ awb: b.awb, dest_country: b.dest_country || null, cargo: cargoOf(b, types) })) });
             }
             if (q.view === 'plan_options' || q.view === 'plan') {
                 if (!isAdmin) throw new UserError('The load planner is for head office.');

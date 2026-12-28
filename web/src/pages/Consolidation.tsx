@@ -1,6 +1,6 @@
-// Consolidation & Bulk — same page as admin/consolidation.html: Outbound (scan / select held shipments, manifest to
-// another branch), Inbound (scan arrivals, receive all, box checks), MAWB / container / bag (create, add shipments,
-// bulk or single status update, costs split per shipment, close / reopen, print manifest).
+// Loads: the board (cargo waiting, and the load it goes into: components/loads/LoadBoard.tsx), Send to a branch (scan /
+// select held shipments, manifest to another branch), Receive (scan arrivals, receive all, box checks). A load's own window:
+// bulk or single status update, costs split per shipment, box numbers, close / reopen, print manifest.
 // Data: /api/transfers, /api/consolidation, /api/status, /api/accounts (parties, cost_bill)
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -20,6 +20,7 @@ import { clean } from '../lib/format';
 import { countryItems } from '../lib/geo';
 import { printManifest } from '../lib/manifest';
 import { ManifestExport } from '../components/ManifestExport';
+import { LoadBoard, ClosedLoads, useStock } from '../components/loads/LoadBoard';
 import { LoadPlanner } from '../components/LoadPlanner';
 import { pickBoxes } from '../lib/pickBoxes';
 import { session } from '../lib/session';
@@ -48,7 +49,7 @@ function CancelBtn() {
 
 export function Consolidation() {
     const [params, setParams] = useSearchParams();
-    const [tab, setTabState] = useState<Tab>(() => { const t = params.get('tab') as Tab; return ['outbound', 'inbound', 'mawb'].includes(t) ? t : 'outbound'; });
+    const [tab, setTabState] = useState<Tab>(() => { const t = params.get('tab') as Tab; return ['outbound', 'inbound', 'mawb'].includes(t) ? t : 'mawb'; });
     const [fade, setFade] = useState(0);
     const showTab = (t: Tab) => { setTabState(t); setFade(n => n + 1); setParams({ tab: t }, { replace: true }); };
     // A link to another tab (a notification, a quick action) while already on this page: follow it.
@@ -61,7 +62,10 @@ export function Consolidation() {
     const navigate = useNavigate();
     const [statuses, setStatuses] = useState<any[]>([]);
     const [agents, setAgents] = useState<any[]>([]);
-    const [cfilter, setCfilter] = useState('open');
+    const [place, setPlace] = useState('ALL');                // Loads: the branch whose waiting cargo is listed (head office: every branch)
+    const { stock, error: stockError } = useStock(place, tab === 'mawb');
+    const [want, setWant] = useState<number | null>(null);    // the load to bring in front on the board
+    const [closedOpen, setClosedOpen] = useState(false);
     const [batch, setBatch] = useState<Set<string>>(new Set());
     const [obPieces, setObPieces] = useState<Record<string, number[]>>({});
     const [obFilter, setObFilter] = useState('');
@@ -89,7 +93,6 @@ export function Consolidation() {
     }
     useEffect(() => { loadTransfers(''); loadCons(); loadStatuses(); /* eslint-disable-next-line */ }, []);
     const pendingIn = T.incoming.reduce((s: number, m: any) => s + m.transfers.filter((t: any) => t.status === 'pending').length, 0);
-    const openCons = (cons || []).filter(c => !c.closed).length;
 
     // ---------- outbound ----------
     async function addOutbound(awb: string) {
@@ -187,14 +190,16 @@ export function Consolidation() {
     const [cf, setCf] = useState(blankC);
     const cDest = useRef<ComboboxHandle>(null);
     const setC = (k: keyof typeof cf) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setCf(v => ({ ...v, [k]: e.target.value }));
+    const newLoad = (land = '', m: Mode = mode) => { setCf(blankC); if (m !== mode) pickMode(m); setCOpen(true); void (land ? cDest.current?.setValue(land) : cDest.current?.clear()); };
     const createCons = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (!cDest.current?.text.trim()) { toast(false, 'Choose the destination country.'); document.getElementById('cDest')?.focus(); return; }
         try {
             const origin = cf.origin || fromBranches.find(x => x.main_office)?.code || '';
             const r = await api('/api/consolidation', { method: 'POST', body: { action: 'create', ...(fromBranches.length && origin ? { origin_branch: origin } : {}), mode, kind, mawb: cf.no, box_start: cf.boxStart || undefined, carrier: cf.carrier, flight_no: cf.flight, departure_date: cf.date || null, dest_country: cDest.current?.text || '', notes: cf.notes,
                 ...(kind === 'container' ? { container_size: cf.size, seal_no: cf.seal, vessel: cf.flight, voyage: cf.voy, bl_no: cf.bl, eta: cf.eta || null } : {}) } });
-            setCOpen(false); toast(true, `${r.consolidation.mawb} created — scan shipments into it.`);
-            await loadCons(); openDetail(r.consolidation.id);
+            setCOpen(false); toast(true, `${r.consolidation.mawb} created. Tick or scan shipments into it.`);
+            await loadCons(); setWant(r.consolidation.id);
         } catch (err) { toast(false, (err as Error).message); }
     };
 
@@ -203,7 +208,7 @@ export function Consolidation() {
     const [adding, setAdding] = useState(false);
     useEffect(() => {
         const id = params.get('load'), add = params.get('add');
-        if (id) openDetail(id);
+        if (id) setWant(Number(id));
         if (add) setToAdd([...new Set(add.split(',').map(clean).filter(Boolean))]);
         if (id || add) setParams({ tab: 'mawb' }, { replace: true });
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -256,21 +261,21 @@ export function Consolidation() {
         try { await api('/api/consolidation', { method: 'POST', body: { action: 'remove', id: detail.consolidation.id, awb } }); await openDetail(detail.consolidation.id, true); loadCons(); }
         catch (err) { toast(false, (err as Error).message); }
     };
-    const closeToggle = async () => {
-        const c = detail.consolidation, closing = !c.closed;
-        if (closing && !await confirm({ title: `Close ${c.mawb}?`, message: `${detail.items.length} shipment(s). Nothing can be added or removed until it is reopened.`, confirmText: 'Close' })) return;
-        try { await api('/api/consolidation', { method: 'POST', body: { action: closing ? 'close' : 'reopen', id: c.id } }); await openDetail(c.id, true); loadCons(); toast(true, closing ? 'Closed.' : 'Reopened.'); }
+    const closeToggle = async (c: { id: number; mawb: string; closed?: boolean } = detail.consolidation, count: number = detail.items.length) => {
+        const closing = !c.closed;
+        if (closing && !await confirm({ title: `Close ${c.mawb}?`, message: `${plural(count, 'shipment')}. Nothing can be added or removed until it is reopened.`, confirmText: 'Close' })) return;
+        try { await api('/api/consolidation', { method: 'POST', body: { action: closing ? 'close' : 'reopen', id: c.id } }); if (dOpen) await openDetail(c.id, true); loadCons(); toast(true, closing ? 'Closed.' : 'Reopened.'); }
         catch (err) { return toast(false, (err as Error).message); }
         if (closing) askLeft(c.id);
     };
     // closing only stops adding: the boxes stay in stock until the load is sent out
     const [leaving, setLeaving] = useState<SendJob | null>(null);
     const [choices, setChoices] = useState<SendChoices>({ agents: [], statuses: [] });
-    const askLeft = async (id: number) => {
+    const askLeft = async (id: number, ask = true) => {
         let r: SendChoices & { load: (SendLoad & { origin_branch?: string }) | null };
         try { r = await api(`/api/stock?load=${id}`); } catch { return; }   // the load is closed; it can be sent out from Stock
         if (!r.load) return;
-        if (!await confirm({ title: 'Has it left?', message: `${r.load.mawb} is still in stock: ${plural(r.load.shipments, 'shipment')}, ${plural(r.load.boxes, 'box', 'boxes')}.`, confirmText: 'Sent out', cancelText: 'Not yet' })) return;
+        if (ask && !await confirm({ title: 'Has it left?', message: `${r.load.mawb} is still in stock: ${plural(r.load.shipments, 'shipment')}, ${plural(r.load.boxes, 'box', 'boxes')}.`, confirmText: 'Sent out', cancelText: 'Not yet' })) return;
         setChoices(r); setLeaving({ branch: r.load.origin_branch, load: r.load });
     };
     // box numbers: where they start (401, D1…); boxes loaded get the next numbers. Renumber only before they are written on.
@@ -381,6 +386,7 @@ export function Consolidation() {
     const isSea = kind === 'container';
 
     const popups = <>
+        <ClosedLoads open={closedOpen} cons={cons || []} stock={stock} onClose={() => setClosedOpen(false)} onOpen={openDetail} onSend={id => askLeft(id, false)} />
         <Modal id="consModal" open={cOpen} onClose={() => setCOpen(false)} panelClassName="max-w-lg" form={{ id: 'consForm', onSubmit: createCons }}>
             <div className="flex justify-between items-start pb-4 border-b border-gray-100 gap-4">
                 <div><h3 className="text-lg font-extrabold">New load</h3><p className="text-xs text-gray-400 mt-0.5">Group shipments under one MAWB, container, truck or bag.</p></div>
@@ -413,7 +419,7 @@ export function Consolidation() {
                 <div data-sea="" className={isSea ? '' : 'hidden'}><label className="ui-label" htmlFor="cBl">B/L no.</label><input id="cBl" className="field" value={cf.bl} onChange={setC('bl')} /></div>
                 <div data-sea="" className={isSea ? '' : 'hidden'}><label className="ui-label" htmlFor="cEta">ETA</label><input id="cEta" type="date" className="field" value={cf.eta} onChange={setC('eta')} /></div>
                 <div><label className="ui-label" htmlFor="cDate">Departure</label><input id="cDate" type="date" className="field" value={cf.date} onChange={setC('date')} /></div>
-                <div><label className="ui-label" htmlFor="cDest">Destination country</label><Combobox ref={cDest} load={countryItems} inputProps={{ id: 'cDest', className: 'field', placeholder: 'Select' }} /></div>
+                <div><label className="ui-label" htmlFor="cDest">Destination country <span className="req">*</span></label><Combobox ref={cDest} load={countryItems} inputProps={{ id: 'cDest', className: 'field', placeholder: 'Select' }} /></div>
                 <div className="sm:col-span-2"><label className="ui-label" htmlFor="cNotes">Notes</label><input id="cNotes" className="field" placeholder="Optional" value={cf.notes} onChange={setC('notes')} /></div>
             </div>
             <div className="flex justify-end gap-2 pt-4 border-t border-gray-100">
@@ -515,35 +521,28 @@ export function Consolidation() {
             <div className="flex flex-wrap justify-between gap-2 pt-4 border-t border-gray-100">
                 <button id="dPrint" type="button" className="btn btn-light" onClick={printDetail}><Icon name="clipboard" />Print manifest</button>
                 <button id="dExport" type="button" className="btn btn-light" onClick={exportDetail}><Icon name="download" />Export</button>
-                <button id="dClose" type="button" className="btn btn-dark" onClick={closeToggle}>{c && (c.closed ? <><Icon name="refresh" />Reopen</> : <><Icon name="check" />{`Close ${(KIND_NAME[c.kind] || 'MAWB').toLowerCase()}`}</>)}</button>
+                <button id="dClose" type="button" className="btn btn-dark" onClick={() => closeToggle()}>{c && (c.closed ? <><Icon name="refresh" />Reopen</> : <><Icon name="check" />{`Close ${(KIND_NAME[c.kind] || 'MAWB').toLowerCase()}`}</>)}</button>
             </div>
         </Modal>
         
-        {isHO && <LoadPlanner open={planOpen} onClose={() => setPlanOpen(false)} onCreated={async (id) => { await loadCons(); openDetail(id); }} />}
+        {isHO && <LoadPlanner open={planOpen} onClose={() => setPlanOpen(false)} onCreated={async (id) => { await loadCons(); setWant(id); }} />}
         {/* last, so it opens above the consolidation window */}
         {exp && <ManifestExport open onClose={() => setExp(null)} title={exp.title} fileName={exp.fileName} meta={exp.meta} rows={exp.rows} />}
-        <SendOut job={leaving} {...choices} onClose={() => setLeaving(null)} onDone={() => { setLeaving(null); if (detail) openDetail(detail.consolidation.id, true); loadCons(); }} />
+        <SendOut job={leaving} {...choices} onClose={() => setLeaving(null)} onDone={() => { setLeaving(null); if (dOpen && detail) openDetail(detail.consolidation.id, true); loadCons(); }} />
     </>;
 
-    const consList = (cons || []).filter(x => cfilter === 'all' || (cfilter === 'open' ? !x.closed : x.closed));
+    const board = tab === 'mawb';
+    const pageTab = (t: Tab, name: string, n = 0) => <button type="button" className={`flex-none min-h-[44px] -mb-px border-b-[3px] text-[14px] font-bold whitespace-nowrap ${tab === t ? 'border-coral-500 text-[#111827]' : 'border-transparent text-[#5F6675] hover:text-[#111827]'}`} data-tab={t} role="tab" aria-selected={tab === t} onClick={() => showTab(t)}>{name}{n > 0 && <span data-count={t} className="ml-2 text-[#B5432F] tabular-nums">{n}</span>}</button>;
+    const branchName = board ? (place === 'ALL' ? 'All branches' : bname(place)) : bname(actBranch) || 'Choose the branch';
     return (
         <AppFrame after={popups}>
-            <div className="flex-1 overflow-y-auto pr-1 custom-scrollbar pb-24 lg:pb-4">
-                <section className="flex flex-col sm:flex-row sm:items-center justify-between pb-6 mb-6 border-b border-gray-100 gap-4">
-                    <div className="page-badge flex items-center gap-3.5 bg-[#F8F8FA] p-1.5 pr-5 rounded-full border border-gray-200/70 shadow-sm self-start">
-                        <div className="w-10 h-10 rounded-full bg-[#111827] text-white flex items-center justify-center"><Icon name="layers" /></div>
-                        <div>
-                            <div className="flex items-center gap-2"><span className="text-xs font-extrabold tracking-tight">Consolidation &amp; Bulk</span><span className="w-1.5 h-1.5 rounded-full bg-coral-500"></span></div>
-                            <p className="text-[10px] font-medium text-gray-400 leading-tight mt-0.5">Branch outbound / inbound • MAWB &amp; bags • bulk status</p>
-                        </div>
-                    </div>
-                    <div id="branchPick" className={`${T.can_switch ? 'flex' : 'hidden'} items-center gap-2 self-start sm:self-auto`}>
-                        <label htmlFor="actBranch" className="text-[11px] font-bold text-gray-500 whitespace-nowrap">Working at</label>
-                        <select id="actBranch" className="field !py-2 !w-56" value={actBranch} onChange={e => { setBatch(new Set()); setActBranch(e.target.value); loadTransfers(e.target.value); }}>
-                            {T.can_switch && T.branches.map((b: any) => <option key={b.branch_code} value={b.branch_code}>{`${b.branch_name} (${b.branch_code})`}</option>)}
-                        </select>
-                    </div>
-                </section>
+            <div data-loads-page className={`flex-1 min-h-0 pr-1 custom-scrollbar ${board ? 'overflow-auto max-lg:pb-28 lg:flex lg:flex-col [&>*]:shrink-0' : 'overflow-y-auto pb-24 lg:pb-4'}`}>
+                <div className="flex flex-wrap items-end gap-x-6 border-b border-[#ECECF0] mb-1"><div role="tablist" aria-label="Loads" className="flex gap-8 max-lg:gap-5">{pageTab('mawb', 'Loads')}{pageTab('outbound', 'Send to a branch')}{pageTab('inbound', 'Receive', pendingIn)}</div>
+                    {board && <button type="button" id="closedOpen" onClick={() => setClosedOpen(true)} className="ml-auto max-lg:order-last flex-none min-h-[44px] text-[13px] font-bold text-[#5F6675] hover:text-[#111827] whitespace-nowrap">Closed loads</button>}
+                    {T.can_switch && <label id="branchPick" className={`${board ? '' : 'lg:ml-auto '}relative flex items-center gap-1.5 min-h-[44px] min-w-0 text-[14px] font-extrabold rounded-xl focus-within:outline focus-within:outline-2`}><span className="truncate">{branchName}</span><Icon name="chevDown" cls="w-4 h-4 flex-none" />
+                        <select id="actBranch" aria-label="Working at" className="absolute inset-0 w-full h-full opacity-0 cursor-pointer text-[16px]" value={board ? place : actBranch} onChange={e => { if (board) { setPlace(e.target.value); return; } setBatch(new Set()); setActBranch(e.target.value); loadTransfers(e.target.value); }}>
+                            {board && <option value="ALL">All branches</option>}{T.branches.map((b: any) => <option key={b.branch_code} value={b.branch_code}>{`${b.branch_name} (${b.branch_code})`}</option>)}
+                        </select></label>}</div>
 
                 {(() => {   // cargo stock at this location, box level: on hand, on the way in, on the way out
                     const boxesOf = (t: any) => t.pieces ? t.pieces.length : +t.bookings?.pieces || 1;
@@ -551,19 +550,13 @@ export function Consolidation() {
                     const inBoxes = T.incoming.reduce((n: number, m: any) => n + (m.transfers || []).filter((t: any) => t.status === 'pending').reduce((k: number, t: any) => k + boxesOf(t), 0), 0);
                     const outShip = T.outgoing.reduce((n: number, m: any) => n + (m.transfers || []).filter((t: any) => t.status === 'pending').length, 0);
                     const cell = (label: string, value: string, sub: string) => <div className="bg-white rounded-2xl border border-gray-100 px-4 py-3"><p className="sd-label">{label}</p><p className="text-xl font-extrabold tabular-nums">{value}</p><p className="text-[11px] text-gray-400">{sub}</p></div>;
-                    return <div id="cargoStock" className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
+                    return <div id="cargoStock" className={`${board ? 'hidden ' : ''}grid grid-cols-1 sm:grid-cols-3 gap-3 my-5`}>
                         {cell(`Cargo on hand · ${bname(T.branch) || T.branch || ''}`, `${onHand} box${onHand === 1 ? '' : 'es'}`, `${T.held.length} shipment${T.held.length === 1 ? '' : 's'} · ${Math.round(kg * 100) / 100} kg`)}
                         {cell('Coming in', `${inBoxes} box${inBoxes === 1 ? '' : 'es'}`, `${T.incoming.length} manifest${T.incoming.length === 1 ? '' : 's'} on the way here`)}
                         {cell('Sent, not yet received', `${outShip} shipment${outShip === 1 ? '' : 's'}`, 'Left this stock when sent')}
                     </div>;
                 })()}
                 <OpsUnlock onChange={(on) => { if (on !== opsOn) { setOpsOn(on); loadCons(); } }} />
-                <div className="flex flex-wrap gap-1.5 bg-[#F8F8FA] p-1.5 rounded-full w-fit mb-5" role="tablist">
-                    <button type="button" className="tab px-4 py-2 rounded-full text-xs font-extrabold" data-tab="outbound" role="tab" aria-selected={tab === 'outbound'} onClick={() => showTab('outbound')}>Outbound</button>
-                    <button type="button" className="tab px-4 py-2 rounded-full text-xs font-extrabold" data-tab="inbound" role="tab" aria-selected={tab === 'inbound'} onClick={() => showTab('inbound')}>Inbound <span data-count="inbound">{pendingIn ? `· ${pendingIn}` : ''}</span></button>
-                    <button type="button" className="tab px-4 py-2 rounded-full text-xs font-extrabold" data-tab="mawb" role="tab" aria-selected={tab === 'mawb'} onClick={() => showTab('mawb')}>MAWB / Bags <span data-count="mawb">{openCons ? `· ${openCons}` : ''}</span></button>
-                </div>
-
                 <section key={'o' + (tab === 'outbound' ? fade : '')} data-panel="outbound" className={`${tab === 'outbound' ? '' : 'hidden '}grid grid-cols-1 xl:grid-cols-5 gap-5 ui-fade`}>
                     <div className="xl:col-span-3 space-y-4">
                         <div className="bg-[#F8F8FA] rounded-[2rem] p-5 lg:p-6 space-y-4">
@@ -674,35 +667,8 @@ export function Consolidation() {
                     </div></div>
                 </section>
 
-                <section key={'m' + (tab === 'mawb' ? fade : '')} data-panel="mawb" className={`${tab === 'mawb' ? '' : 'hidden '}space-y-4 ui-fade`}>
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex gap-1.5 bg-[#F8F8FA] p-1 rounded-full">
-                            {(['open', 'closed', 'all'] as const).map(f => <button key={f} type="button" className="opt px-3 py-1.5 rounded-full text-[11px] font-extrabold" data-cfilter={f} aria-pressed={cfilter === f} onClick={() => setCfilter(f)}>{f[0].toUpperCase() + f.slice(1)}</button>)}
-                        </div>
-                        <span className="flex flex-wrap gap-2">
-                            {isHO && <button id="planLoad" type="button" className="btn btn-dark" onClick={() => setPlanOpen(true)}><Icon name="sparkles" />Plan a load</button>}
-                            <button id="newCons" type="button" className="btn btn-coral" onClick={() => { setCf(blankC); setKind(kind); cDest.current?.clear(); setCOpen(true); }}><Icon name="plus" />New load</button>
-                        </span>
-                    </div>
-                    {toAdd.length > 0 && <div id="toAdd" className="flex items-center justify-between gap-3 bg-[#F6F1F8] rounded-2xl px-5 py-3 text-[13px]"><p><b>{`${toAdd.length} shipment${toAdd.length === 1 ? '' : 's'} ready to add.`}</b>{' Open a load, or make a new one.'}</p>
-                        <button type="button" className="icon-btn" aria-label="Do not add them" onClick={() => setToAdd([])}><Icon name="x" /></button></div>}
-                    <div id="consList" className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
-                        {cons && (consList.length ? consList.map(x => (
-                            <button key={x.id} type="button" data-cons={x.id} onClick={() => openDetail(x.id)} className="ui-lift text-left bg-[#F8F8FA] rounded-[2rem] p-5 border border-transparent hover:border-gray-200">
-                                <div className="flex items-start justify-between gap-2">
-                                    <div className="min-w-0"><p className="sd-label">{`${MODE_NAME[modeOf(x)]} · ${KIND_NAME[x.kind] || 'MAWB'}${x.container_size ? ' · ' + x.container_size : ''}`}</p><p className="font-extrabold font-mono text-base truncate">{x.mawb}</p></div>
-                                    <span className={`pill-tag ${x.closed ? 'pill-gray' : 'pill-coral'}`}>{x.closed ? 'Closed' : 'Open'}</span>
-                                </div>
-                                <p className="text-[11px] text-gray-500 mt-1 truncate">{[x.carrier, x.flight_no || x.vessel, x.dest_country].filter(Boolean).join(' · ') || 'No carrier details'}</p>
-                                <div className="grid grid-cols-3 gap-2 mt-4">
-                                    <div className="bg-white rounded-xl p-2 text-center"><p className="text-lg font-extrabold">{x.shipments}</p><p className="text-[9px] font-bold text-gray-400 uppercase">AWBs</p></div>
-                                    <div className="bg-white rounded-xl p-2 text-center"><p className="text-lg font-extrabold">{x.pieces}</p><p className="text-[9px] font-bold text-gray-400 uppercase">Pieces</p></div>
-                                    <div className="bg-white rounded-xl p-2 text-center"><p className="text-lg font-extrabold">{x.weight}</p><p className="text-[9px] font-bold text-gray-400 uppercase">kg</p></div>
-                                </div>
-                                <p className="text-[10px] text-gray-400 mt-3">{`${x.origin_branch || ''} · ${fmt(x.departure_date || x.created_at)}`}</p></button>
-                        )) : <p className="col-span-full p-10 text-center text-xs text-gray-400 bg-[#F8F8FA] rounded-[2rem]">{`No ${cfilter === 'all' ? '' : cfilter} consolidations.`}</p>)}
-                    </div>
-                </section>
+                {board && <LoadBoard cons={cons} stock={stock} error={stockError} showFrom={fromBranches.length > 0} want={want} onWanted={() => setWant(null)} toAdd={toAdd} onAdded={() => setToAdd([])}
+                    onNew={newLoad} onPlan={isHO ? () => setPlanOpen(true) : undefined} onOpen={openDetail} onClose={(x, n) => closeToggle(x, n)} />}
             </div>
         </AppFrame>
     );

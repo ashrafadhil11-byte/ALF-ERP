@@ -68,3 +68,24 @@ test('choosing boxes of another branch: only through its load, only its boxes th
     world(); r = res(); await status(req('GET', { query: { boxes: 'B2', mawb: '176-1' } }), r);
     assert.deepEqual(r.body.boxes.map(b => b.piece_no), [1, 2]);
 });
+
+test('match: country and cargo type of shipments, to compare with a load before adding', async () => {
+    const before = globalThis.fetch, urls = [];
+    globalThis.fetch = async (u) => {
+        const url = decodeURIComponent(String(u)); urls.push(url);
+        const json = (b) => ({ ok: true, status: 200, json: async () => b, text: async () => JSON.stringify(b) });
+        if (url.includes('/auth/v1/user')) return json({ id: 'u1', email: 'a@b.c' });
+        if (url.includes('/rest/v1/employees')) return json([{ id: 'u1', role: 'staff', branch: 'ALFSNY', full_name: 'Ali' }]);
+        if (url.includes('/rest/v1/cargo_types')) return json([{ code: '2', name: 'Sea' }]);
+        if (url.includes('/rest/v1/bookings')) return json([{ awb: 'B1', dest_country: 'India', cargo_type_code: '2' }, { awb: 'B2', dest_country: null, cargo_type_code: null, package_type: 'Air Freight' }]);
+        return json([]);
+    };
+    try {
+        const run = async (awbs) => { const r = { code: 200, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } }; await consolidation({ method: 'GET', query: { view: 'match', awbs }, headers: { authorization: 'Bearer t' } }, r); return r; };
+        const r = await run('b1, B2,B1');
+        assert.equal(r.code, 200);
+        assert.deepEqual(r.body, { bookings: [{ awb: 'B1', dest_country: 'India', cargo: 'Sea' }, { awb: 'B2', dest_country: null, cargo: 'Air' }] });
+        assert.match(urls.find(u => u.includes('/bookings')), /awb=in\.\("B1","B2"\)&select=awb,dest_country,cargo_type_code,package_type$/);   // no names, no phone numbers
+        assert.deepEqual((await run('')).body, { bookings: [] });
+    } finally { globalThis.fetch = before; }
+});

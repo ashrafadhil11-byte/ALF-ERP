@@ -8,13 +8,12 @@
 // "Sent out" takes cargo out of stock; the status is separate and may stay as it is.
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { cleanOrderNo } from '../_lib/booking-map.js';
+import { cargoOf } from '../_lib/cargoType.js';
 import { customerUpdates } from '../_lib/customerEmail.js';
 
 const enc = encodeURIComponent;
 const MAX = 200, ALL = 'ALL';
 class UserError extends Error {}
-// Air, Sea or Road: the cargo type of the booking; older bookings and orders from Al-Farha Online have it only as "Air Freight"
-const cargoOf = (b, types) => types.find(t => t.code === b?.cargo_type_code)?.name || String(b?.package_type || '').trim().replace(/\s+freight$/i, '') || null;
 const text = (v, n) => String(v ?? '').trim().slice(0, n) || null;
 
 export default async function handler(req, res) {

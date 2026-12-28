@@ -322,11 +322,11 @@ http.createServer((req, res) => {
     return send({ page: 0, more: false, customers: [ali, { id: 8, customer_no: 'C000008', name: 'Sara Al Balushi', phone: '+968 9555 1212', civil_id: null, tags: [], blocked: true, stats: { shipments: 2, kg: 18, last_shipment_at: new Date(Date.now() - 20 * 864e5).toISOString() }, balance: [] }] });
   }
   if (u.pathname === '/api/status' && req.method === 'GET') {
-    if (u.searchParams.get('boxes')) { const a = u.searchParams.get('boxes').toUpperCase(); const n = a.endsWith('1') ? 1 : 3;
+    if (u.searchParams.get('boxes')) { const a = u.searchParams.get('boxes').toUpperCase(), mine = cargoStock().rows.find(r => r.awb === a); if (!mine && a.startsWith('XX')) { res.statusCode = 404; return send({ error:`AWB ${a} not found.` }); } const n = mine?.boxes_total || (cargoStock().away[a] || a.endsWith('1') ? 1 : 3);
       return send({ booking: { awb: a, consignee: 'Fathima S.', branch_code: 'ALFSLL' }, boxes: Array.from({ length: n }, (_, i) => ({ piece_no: i + 1, weight: [10, 6, 4][i], l: [50, 40, 30][i], w: 40, h: 30, status: 'Received at Branch' })) }); }
     return send({ statuses: [{ code:'CONSOLIDATED', label:'Consolidated (MAWB)', stage:3, requires:[] }, { code:'DEPARTED_ORIGIN', label:'Departed Origin', stage:4, requires:[] }, { code:'ASSIGNED_TO_AGENT', label:'Assigned Forwarding Agent', stage:3, requires:['agent_docket'] }, { code:'HANDED_TO_AGENT', label:'Handed to Forwarding Agent', stage:4, requires:[] }, { code:'BOOKED', label:'Shipment Booked', stage:1, requires:[] }, { code:'RECEIVED_BRANCH', label:'Received at Branch', stage:2, requires:[] }, { code:'SORTING', label:'Sorting in Progress', stage:3, requires:[] }, { code:'EXPORT_CUSTOMS', label:'Awaiting Export Customs', stage:4, requires:[] }, { code:'IN_TRANSIT', label:'In Transit', stage:5, requires:[] }, { code:'IMPORT_CUSTOMS', label:'Awaiting Import Customs', stage:6, requires:[] }, { code:'OUT_FOR_DELIVERY', label:'Out for Delivery', stage:7, requires:[] }, { code:'DELIVERED', label:'Delivered', stage:8, requires:[] }, { code:'CUSTOMS_HOLD', label:'Customs Hold', is_exception:true, requires:['remark'] }, { code:'ON_HOLD', label:'On Hold', is_exception:true, requires:['remark'] }], agents: [{ id: 1, name: 'Gulf Express Logistics' }, { id: 2, name: 'SMSA' }] });
   }
-  if (u.pathname === '/api/consolidation' && req.method === 'GET' && u.searchParams.get('id')) {
+  if (u.pathname === '/api/consolidation' && req.method === 'GET' && u.searchParams.get('id') === '7') {
     const box = (n, st) => ({ piece_no: n, weight: [10, 6, 4][n - 1], l: [50, 40, 30][n - 1], w: 40, h: 30, status: st });
     return send({ consolidation: { id: 7, mawb: 'MSKU1234567', kind: 'container', container_size: '40HC', carrier: 'Maersk', vessel: 'Maersk Elba', voyage: '245E', bl_no: 'MAEU998877', seal_no: 'S-5521', eta: '2026-12-02', dest_country: 'India', origin_branch: 'ALFHO', origin_name: 'Al-Farha Main Office', main_office: true, closed: false },
       items: [
@@ -423,17 +423,13 @@ http.createServer((req, res) => {
       { id:'ev-2', kind:'review', title:'New review · AFC-849190', body:'5★ • Fast delivery, thank you', at:t(90), href:'shipments.html?awb=AFC-849190', unread:true },
       { id:'cr-1', kind:'carrier', title:'Carrier sync problem · AFC-849170', body:'SMSA Timed out after 8s', at:t(60*26), href:'shipments.html?awb=AFC-849170', unread:false } ] });
   }
-  if (u.pathname === '/api/stock') {   // kept while the server runs, so sending out and putting back can be tried
+  // Loads and Stock share one set of test cargo, kept while the server runs: loads can be made, filled, closed and sent out
+  if (u.pathname === '/api/consolidation' && u.searchParams.get('view') === 'match') return send({ bookings: u.searchParams.get('awbs').split(',').flatMap(a => { const x = cargoStock().rows.find(r => r.awb === a) || cargoStock().away[a]; return x ? [{ awb:a, dest_country:x.dest_country, cargo:x.cargo }] : []; }) });
+  if (u.pathname === '/api/consolidation' && !u.searchParams.get('view') && !u.searchParams.get('for')) return mockLoads(req, res, u, send);
+  if (u.pathname === '/api/stock') {
     const T = (d) => new Date(Date.now() - d * 864e5).toISOString();
-    const S = globalThis.__stock ||= { sent: [], rows: [
-      ['AFC-849221','Fathima S.','Kannur','India','Sorting in Progress','waiting',null,[1,2,3],3,126.6,1], ['AFC-849222','Mohammed Ali','Kochi','India','Sorting in Progress','waiting',null,[1],1,18.2,1],
-      ['AFC-849223','Subash Tamang','Kathmandu','Nepal','Received at Branch','waiting',null,[1,2],4,31,2], ['AFC-849224','Anil Kumar','Delhi','India','Sorting in Progress','waiting',null,[1,2],2,40.5,3],
-      ['AFC-849225','Noor Ahmed','Dubai','United Arab Emirates','Received at Branch','waiting',null,[1,2,3,4,5],5,92,16], ['AFC-849226','Ravi Patel','Ahmedabad','India','Awaiting Export Customs','waiting',null,[1],1,12.4,4],
-      ['AFC-849227','Meera Krishnan Unnithan Nair','Thiruvananthapuram','India','On Hold','waiting',null,[1],1,7,21],
-      ['AFC-849231','Fathima S.','Kochi','India','Consolidated (MAWB)','load',1,[1,2],2,12,3], ['AFC-849232','Anil Kumar','Kochi','India','Consolidated (MAWB)','load',1,[1,2],2,13,3], ['AFC-849233','Mohammed Ali','Kochi','India','Consolidated (MAWB)','load',1,[1,2],2,14,3], ['AFC-849234','Sita Rai','Kathmandu','Nepal','Consolidated (MAWB)','load',2,[1],1,9,2],
-      ['AFC-849241','Abdul Rahman','Kozhikode','India','Shipment Booked','booked',null,[1,2],2,22,0], ['AFC-849242','Sam Mathew','Kollam','India','Shipment Booked','booked',null,[1],1,5.5,15] ]
-      .map(([awb,consignee,dest_city,dest_country,current_status,grp,load_id,boxes,boxes_total,weight,d]) => ({ cargo:['AFC-849222','AFC-849224','AFC-849232'].includes(awb) ? 'Sea' : 'Air', branch:['AFC-849223','AFC-849227','AFC-849233','AFC-849242'].includes(awb) ? 'ALFSNY' : 'ALFSLL', awb,consignee,dest_city,dest_country,current_status,grp,load_id,boxes,boxes_total,weight,seen_at:T(d) })) };
-    const load = (id) => { const r = S.rows.filter(x => x.load_id === id); return r.length ? { id, ...(id === 1 ? { mawb:'176-12345675', kind:'mawb', mode:'air', carrier:'Emirates SkyCargo', flight_no:'EK 0861', departure_date:T(2).slice(0,10) } : { mawb:'BAG-SLL-0012', kind:'bag', mode:'air', carrier:'Oman Air' }), closed:false, origin_branch:'ALFSLL', whole:true, shipments:r.length, boxes:r.reduce((n,x)=>n+x.boxes.length,0), weight:r.reduce((n,x)=>n+x.weight,0) } : null; };
+    const S = cargoStock();
+    const load = (id) => { const r = S.rows.filter(x => x.load_id === id), c = S.loads.find(x => x.id === id); return r.length && c ? { ...c, whole:true, shipments:r.length, boxes:r.reduce((n,x)=>n+x.boxes.length,0), weight:r.reduce((n,x)=>n+x.weight,0) } : null; };
     const choices = { agents:[{ id:1, name:'Eagle Freight', kind:'agent', city:'Muscat' }], statuses:[['DEPARTED_HUB','Departed Hub'],['EXPORT_CUSTOMS','Awaiting Export Customs'],['HANDED_TO_AGENT','Handed to Forwarding Agent'],['CARRIER_COLLECTED','Collected by Carrier'],['DEPARTED_ORIGIN','Departed Origin'],['IN_TRANSIT','In Transit']].map(([code,label])=>({ code,label })) };
     if (req.method === 'POST') { let b=''; req.on('data',c=>b+=c); req.on('end',()=>{ const j=JSON.parse(b||'{}');
       if (j.action === 'still_here') { S.rows.forEach(r => { if (j.awbs.includes(r.awb)) r.seen_at = T(0); }); return send({ success:true, checked:j.awbs.length }); }
@@ -444,9 +440,9 @@ http.createServer((req, res) => {
       items.forEach(i => { const r = S.rows.find(x => x.awb === i.awb); r.boxes = r.boxes.filter(n => !i.pieces.includes(n)); }); S.rows = S.rows.filter(r => r.boxes.length);
       send({ success:true, id:S.sent[0].id, awbs:items.map(i => i.awb), shipments:items.length, boxes:items.reduce((n,i)=>n+i.pieces.length,0) }); }); return; }
     if (u.searchParams.get('view') === 'sent') { const f = u.searchParams.get('find'); return send({ sent:S.sent.map(s => ({ ...s, items:s.items.filter(i => !f || i.awb === f) })).filter(s => s.items.length) }); }
-    if (u.searchParams.get('load')) return send({ load:load(+u.searchParams.get('load')) || load(1), ...choices });
+    if (u.searchParams.get('load')) return send({ load:load(+u.searchParams.get('load')), ...choices });
     const at = u.searchParams.get('branch') || (role === 'staff' ? 'ALFSLL' : 'ALL');
-    return send({ branch:at, can_switch: role !== 'staff', branches:[['ALFSLL','Al-Farha Cargo Salalah'],['ALFSNY','Al-Farha Cargo Sannayya'],['AFWRSL','AL FARHA CENTRAL WAREHOUSE SLL']].map(([branch_code,branch_name])=>({ branch_code,branch_name })), rows:at === 'ALL' ? S.rows : S.rows.filter(r => r.branch === at), loads:[1,2].map(load).filter(Boolean), ...choices });
+    return send({ branch:at, can_switch: role !== 'staff', branches:[['ALFSLL','Al-Farha Cargo Salalah'],['ALFSNY','Al-Farha Cargo Sannayya'],['AFWRSL','AL FARHA CENTRAL WAREHOUSE SLL']].map(([branch_code,branch_name])=>({ branch_code,branch_name })), rows:at === 'ALL' ? S.rows : S.rows.filter(r => r.branch === at), loads:S.loads.map(l => load(l.id)).filter(Boolean), ...choices });
   }
   if (u.pathname === '/api/transfers') {
     const branches = [{branch_code:'ALFSLL',branch_name:'Salalah HQ',is_hub:true},{branch_code:'ALFSNY',branch_name:'Sannayya'},{branch_code:'ALFKNR',branch_name:'Kannur'},{branch_code:'ALFKOC',branch_name:'Kochi',is_hub:true}];
@@ -470,15 +466,6 @@ http.createServer((req, res) => {
     const picked = [], waiting = [], too_heavy = [], split = []; let used = 0;
     for (const x of all) { if (x.boxes_elsewhere) split.push({ ...x, reason: '1 more box not here — kept together' }); else if (x.weight > max) too_heavy.push({ ...x, reason: `${x.weight} kg alone is over the ${max} kg limit` }); else if (used + x.weight <= max) { picked.push(x); used += x.weight; } else waiting.push({ ...x, reason: `does not fit — ${Math.round((max - used) * 100) / 100} kg left` }); }
     return send({ dest: u.searchParams.get('dest'), branches: [], max_kg: max, total_kg: Math.round(used * 100) / 100, free_kg: Math.round((max - used) * 100) / 100, shipments: picked.length, boxes: picked.reduce((s, x) => s + x.boxes.length, 0), picked, waiting, too_heavy, split });
-  }
-  if (u.pathname === '/api/consolidation') {
-    if (req.method === 'POST') { let b=''; req.on('data',c=>b+=c); req.on('end',()=>{ const j=JSON.parse(b||'{}'); send(j.action==='create' ? { success:true, consolidation:{ id:3, mawb:String(j.mawb).toUpperCase() } } : j.action==='add' ? { success:true, added:j.awbs.length } : { success:true }); }); return; }
-    if (u.searchParams.get('id') || u.searchParams.get('mawb')) return send({ consolidation: { id:1, mawb:'176-12345675', kind:'mawb', carrier:'Emirates SkyCargo', flight_no:'EK 0861', departure_date:'2026-11-17', dest_country:'India', origin_branch:'ALFSLL', closed:false },
-      items: ['AFC-849231','AFC-849232','AFC-849233'].map((a,i)=>({ awb:a, shipper:'Abdul Rahman', consignee:['Fathima S.','Anil Kumar','Mohammed Ali'][i], dest_city:'Kochi', dest_country:'India', pieces:2, weight:12+i, current_status:'Consolidated (MAWB)' })) });
-    return send({ branches: [{ code:'ALFHO', name:'Al-Farha Main Office', main_office:true }, { code:'AFWRSL', name:'AL FARHA CENTRAL WAREHOUSE SLL', main_office:false }, { code:'ALFSLL', name:'Al-Farha Cargo Salalah', main_office:false }], consolidations: [
-      { id:1, mawb:'176-12345675', kind:'mawb', carrier:'Emirates SkyCargo', flight_no:'EK 0861', dest_country:'India', origin_branch:'ALFSLL', closed:false, created_at:new Date().toISOString(), departure_date:'2026-11-17', shipments:3, pieces:6, weight:39 },
-      { id:2, mawb:'BAG-SLL-0012', kind:'bag', carrier:'Oman Air', dest_country:'Nepal', origin_branch:'ALFSLL', closed:false, created_at:new Date().toISOString(), shipments:12, pieces:14, weight:96.5 },
-      { id:3, mawb:'910-55500016', kind:'mawb', carrier:'Oman Air', flight_no:'WY 0215', dest_country:'India', origin_branch:'ALFSLL', closed:true, created_at:new Date(Date.now()-5*864e5).toISOString(), shipments:41, pieces:58, weight:612 } ] });
   }
   if (u.pathname === '/api/accounts' && req.method === 'GET' && ['quote','booking_options','pricing','materials','purchases'].includes(u.searchParams.get('view'))) {
     const v = u.searchParams.get('view');
@@ -712,3 +699,57 @@ http.createServer((req, res) => {
   if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.statusCode = 404; return res.end('nf'); }
   res.setHeader('Content-Type', types[path.extname(f)] || 'application/octet-stream'); fs.createReadStream(f).pipe(res);
 }).listen(5178, () => console.log('ready 5178'));
+
+function cargoStock() {
+  if (globalThis.__stock) return globalThis.__stock;
+  const T = (d) => new Date(Date.now() - d * 864e5).toISOString(), day = (d) => T(-d).slice(0, 10);
+  const rows = [
+    ['AFC-849221','Fathima S.','Kannur','India','Air','Sorting in Progress','waiting',null,[1,2,3],3,126.6,1], ['AFC-849222','Mohammed Ali','Kochi','India','Sea','Sorting in Progress','waiting',null,[1],1,18.2,1],
+    ['AFC-849223','Subash Tamang','Kathmandu','Nepal','Air','Received at Branch','waiting',null,[1,2],4,31,2], ['AFC-849224','Anil Kumar','Delhi','India','Sea','Sorting in Progress','waiting',null,[1,2],2,40.5,3],
+    ['AFC-849225','Noor Ahmed','Dubai','United Arab Emirates','Road','Received at Branch','waiting',null,[1,2,3,4,5],5,92,16], ['AFC-849226','Ravi Patel','Ahmedabad','India','Air','Awaiting Export Customs','waiting',null,[1],1,12.4,4],
+    ['AFC-849227','Meera Krishnan Unnithan Nair','Thiruvananthapuram','India','Air','On Hold','waiting',null,[1],1,7,21], ['AFC-849252','Biju Thomas','Kottayam','India','Air','Received at Branch','waiting',null,[1,2],2,34.5,1],
+    ['AFC-849255','Haseena K.','Kannur','India','Air','Received at Branch','waiting',null,[1],1,14,1], ['AFC-849259','Vinod Nair','Kochi','India','Air','Received at Branch','waiting',null,[1,2,3,4],4,88.2,2],
+    ['AFC-849260','Salma B.','Hyderabad','India','Air','Received at Branch','waiting',null,[1],1,9.6,2], ['AFC-849263','Joseph P.','Thrissur','India','Sea','Received at Branch','waiting',null,[1,2,3],3,52,3],
+    ['AFC-849266','Imran Sheikh','Mumbai','India',null,'Received at Branch','waiting',null,[1],1,16.3,4], ['AFC-849271','Khalid Mansoor','Sharjah','United Arab Emirates','Road','Received at Branch','waiting',null,[1,2],2,27,2],
+    ['AFC-849274','Dil Bahadur','Pokhara','Nepal','Air','Received at Branch','waiting',null,[1],1,11.5,1], ['AFC-849277','Usman Tariq','Lahore','Pakistan','Sea','Received at Branch','waiting',null,[1,2,3],3,61,5],
+    ['AFC-849231','Fathima S.','Kochi','India','Air','Consolidated (MAWB)','load',1,[1,2],2,12,3], ['AFC-849232','Anil Kumar','Kochi','India','Air','Consolidated (MAWB)','load',1,[1,2],2,13,3], ['AFC-849233','Mohammed Ali','Kochi','India','Air','Consolidated (MAWB)','load',1,[1,2],2,14,3],
+    ['AFC-849234','Sita Rai','Kathmandu','Nepal','Air','Consolidated (MAWB)','load',2,[1],1,9,2], ['AFC-849236','George K.','Mumbai','India','Sea','Consolidated (MAWB)','load',4,[1,2],2,38,6], ['AFC-849238','Lakshmi R.','Chennai','India','Air','Consolidated (MAWB)','load',3,[1],1,22,5],
+    ['AFC-849241','Abdul Rahman','Kozhikode','India','Air','Shipment Booked','booked',null,[1,2],2,22,0], ['AFC-849242','Sam Mathew','Kollam','India','Air','Shipment Booked','booked',null,[1],1,5.5,15] ]
+    .map(([awb,consignee,dest_city,dest_country,cargo,current_status,grp,load_id,boxes,boxes_total,weight,d]) => ({ branch:['AFC-849223','AFC-849227','AFC-849233','AFC-849242','AFC-849260'].includes(awb) ? 'ALFSNY' : 'ALFSLL', awb,consignee,dest_city,dest_country,cargo,current_status,grp,load_id,boxes,boxes_total,weight,seen_at:T(d) }));
+  const base = { origin_branch:'ALFSLL', closed:false, created_at:T(0) };
+  const loads = [ { ...base, id:1, mawb:'176-12345675', kind:'mawb', mode:'air', carrier:'Emirates SkyCargo', flight_no:'EK 0863', dest_country:'India', departure_date:day(2) }, { ...base, id:4, mawb:'MSKU7204518', kind:'container', mode:'sea', container_size:'40HC', carrier:'Maersk', vessel:'Maersk Elba', dest_country:'India', departure_date:day(9) },
+    { ...base, id:2, mawb:'BAG-SLL-0012', kind:'bag', mode:'air', carrier:'Oman Air', dest_country:'Nepal' }, { ...base, id:3, mawb:'910-55500016', kind:'mawb', mode:'air', carrier:'Oman Air', flight_no:'WY 0215', dest_country:'India', closed:true, created_at:T(5), departure_date:day(-1) } ];
+  // booked elsewhere: not in this stock, but can be looked up
+  const away = { 'AFC-849301': { dest_country:'India', cargo:'Sea' }, 'AFC-849302': { dest_country:'India', cargo:'Air' } };
+  return globalThis.__stock = { sent:[], rows, loads, away };
+}
+
+function mockLoads(req, res, u, send) {
+  const S = cargoStock(), T = () => new Date().toISOString(), inside = (id) => S.rows.filter(r => r.load_id === id).sort((a, b) => (a.added_at || '').localeCompare(b.added_at || ''));
+  const no = (error) => { res.statusCode = 400; send({ error }); };
+  if (req.method === 'POST') { let b=''; req.on('data', c => b += c); req.on('end', () => {
+    const j = JSON.parse(b || '{}'), c = S.loads.find(x => x.id === +j.id);
+    if (j.action === 'create') { const mawb = String(j.mawb).toUpperCase().trim(); if (S.loads.some(x => x.mawb === mawb)) return no(`${mawb} already exists.`);
+      const { action, ...x } = j, id = Math.max(7, ...S.loads.map(l => l.id)) + 1; S.loads.unshift({ ...x, id, mawb, closed:false, origin_branch:j.origin_branch || 'ALFSLL', created_at:T() }); return send({ success:true, consolidation:{ id, mawb } }); }
+    if (!c) return send({ success:true });
+    if (j.action === 'close' || j.action === 'reopen') { c.closed = j.action === 'close'; return send({ success:true, closed:c.closed }); }
+    if (j.action === 'remove') { S.rows.filter(r => r.awb === j.awb && r.load_id === c.id).forEach(r => { r.load_id = null; r.grp = 'waiting'; }); return send({ success:true }); }
+    if (j.action === 'boxes') { c.box_start = j.box_start; return send({ success:true, numbered:0 }); }
+    if (j.action !== 'add') return send({ success:true });
+    if (c.closed) return no(`${c.mawb} is closed — reopen it to add shipments.`);
+    let added = 0;
+    for (const a of j.awbs) { if (!S.rows.some(r => r.awb === a) && !S.away[a]) return no(`Booking ${a} not found`);
+      const o = S.rows.find(r => r.awb === a && r.load_id && r.load_id !== c.id && !S.loads.find(l => l.id === r.load_id)?.closed); if (o) return no(`Booking ${a} is already in open consolidation ${S.loads.find(l => l.id === o.load_id).mawb}.`); }
+    for (const a of j.awbs) { if (S.rows.some(r => r.awb === a && r.load_id === c.id)) continue; added++;
+      const take = { load_id:c.id, grp:'load', current_status:'Consolidated (MAWB)', added_at:T() };
+      if (!S.rows.some(r => r.awb === a)) { S.rows.push({ branch:'ALFSLL', awb:a, consignee:'Test Receiver', dest_city:'Mumbai', ...S.away[a], boxes:[1], boxes_total:1, weight:10, seen_at:T(), ...take }); continue; }
+      for (const r of S.rows.filter(x => x.awb === a)) { const want = j.pieces?.[a] || r.boxes, go = r.boxes.filter(n => want.includes(n)), stay = r.boxes.filter(n => !want.includes(n)), each = r.weight / r.boxes.length;
+        if (!go.length) continue; if (stay.length) S.rows.push({ ...r, boxes:stay, weight:each * stay.length }); Object.assign(r, take, { boxes:go, weight:each * go.length }); } }
+    send({ success:true, added }); }); return; }
+  const id = u.searchParams.get('id'), mawb = u.searchParams.get('mawb');
+  if (id || mawb) { const c = S.loads.find(x => id ? x.id === +id : x.mawb === mawb); if (!c) return no('Consolidation not found.');
+    return send({ consolidation:{ ...c, origin_name:'Al-Farha Cargo Salalah' }, costs:[], allocation:[], branch_shares:[], items:inside(c.id).map(r => ({ awb:r.awb, shipper:'Abdul Rahman', consignee:r.consignee, dest_city:r.dest_city, dest_country:r.dest_country, pieces:r.boxes_total, weight:r.weight, current_status:r.current_status,
+      boxes_in:r.boxes.length < r.boxes_total ? r.boxes : null, boxes_total:r.boxes_total, in_pieces:r.boxes.length, in_weight:r.weight, boxes:Array.from({ length:r.boxes_total }, (_, i) => ({ piece_no:i + 1, status:r.current_status })) })) }); }
+  return send({ branches:[{ code:'ALFHO', name:'Al-Farha Main Office', main_office:true }, { code:'AFWRSL', name:'AL FARHA CENTRAL WAREHOUSE SLL', main_office:false }, { code:'ALFSLL', name:'Al-Farha Cargo Salalah', main_office:false }],
+    consolidations:[...S.loads].sort((a, b) => a.closed - b.closed).map(c => { const r = inside(c.id); return { ...c, shipments:r.length, pieces:r.reduce((n, x) => n + x.boxes.length, 0), weight:r.reduce((n, x) => n + x.weight, 0) }; }) });
+}

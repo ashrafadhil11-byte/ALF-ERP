@@ -87,6 +87,18 @@ main > .overflow-y-auto { padding-bottom: 6.5rem !important; }
 }
 @media (prefers-reduced-motion: reduce) { .ui-modal.cf-warn.open > .panel { animation: none !important; } }
 
+/* the wrong-load alert (components/loads/WrongLoad.tsx): the shipment slides to the load, is stopped and bounces back */
+.wl > .panel { animation: cf-pop .32s cubic-bezier(.2, .9, .3, 1.15) both; }
+.wl-box { animation: wl-box .95s .25s both; }
+.wl-load { animation: cf-shake .45s ease .62s both; }
+.wl-stop { animation: cf-bounce .38s cubic-bezier(.2, .9, .3, 1.5) .6s both; }
+.wl-ring { animation: cf-ring 1.2s ease-out .85s 2 both; }
+.wl-row { animation: wl-row .3s ease-out .8s both; }
+.wl-row + .wl-row { animation-delay: .9s; }
+@keyframes wl-box { 0% { transform: none; animation-timing-function: cubic-bezier(.5, 0, .9, .6); } 38% { transform: translateX(118px); animation-timing-function: cubic-bezier(.1, .7, .3, 1); } 68% { transform: translateX(6px) rotate(-7deg); } 85% { transform: translateX(8px) rotate(3deg); } 100% { transform: none; } }
+@keyframes wl-row { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .wl > .panel, .wl-box, .wl-load, .wl-stop, .wl-row { animation: none !important; } .wl-ring { display: none; } }
+
 /* loading skeletons (components/Skeleton.tsx) */
 .skel { background: linear-gradient(90deg, #ECECEF 0%, #F6F6F8 40%, #ECECEF 80%); background-size: 300% 100%; animation: skel 1.3s ease-in-out infinite; border-radius: 0.75rem; }
 @keyframes skel { from { background-position: 100% 0; } to { background-position: 0 0; } }
