@@ -52,12 +52,16 @@ export default async function handler(req, res) {
                 fetch(`${rest}/rpc/cargo_stock`, { method: 'POST', headers: serviceHeaders(), body: JSON.stringify({ p_branch: branch }) }).then(r => r.ok ? r.json() : []),
                 get(`branches?select=branch_code,branch_name,branch_type,is_hub,status&order=branch_name.asc`)
             ]);
+            // when each was booked, for the days on the list
+            const awbs = held.map(h => h.awb), parts = [];
+            for (let i = 0; i < awbs.length; i += 150) parts.push(awbs.slice(i, i + 150));
+            const booked = new Map((await Promise.all(parts.map(p => get(`bookings?awb=in.(${p.map(a => enc(`"${a}"`)).join(',')})&select=awb,booked_at`)))).flat().map(b => [b.awb, b.booked_at]));
             return res.status(200).json({
                 branch,
                 incoming,
                 outgoing,
                 // pieces = boxes here; boxes = which ones (fewer than boxes_total when the rest are elsewhere)
-                held: held.map(h => ({ awb: h.awb, consignee: h.consignee, dest_city: h.dest_city, dest_country: h.dest_country, current_status: h.current_status,
+                held: held.map(h => ({ awb: h.awb, booked_at: booked.get(h.awb) || null, consignee: h.consignee, dest_city: h.dest_city, dest_country: h.dest_country, current_status: h.current_status,
                                        pieces: (h.boxes || []).length, boxes: h.boxes, boxes_total: h.boxes_total, weight: +h.weight || 0, cbm: +h.cbm || 0 })),
                 // cargo goes to a branch or the warehouse, never to Main Office
                 branches: branches.filter(b => b.status !== 'Dismissed' && b.branch_type !== 'main_office'),

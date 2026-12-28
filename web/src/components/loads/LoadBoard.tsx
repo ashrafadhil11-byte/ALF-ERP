@@ -4,6 +4,7 @@
 // box numbers, taking a shipment out) is in its window: onOpen(id).
 // Data: the cargo from GET /api/stock (useStock) · the load from GET /api/consolidation?id= · POST add
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { BookedDays } from './BookedDays';
 import { LoadTabs } from './LoadTabs';
 import { wrongLoad, type Facts } from './WrongLoad';
 import { Icon } from '../Icon';
@@ -14,7 +15,7 @@ import { api } from '../../lib/api';
 import { clean } from '../../lib/format';
 import { useLive } from '../../lib/live';
 import { MODES, MODE_NAME, modeOf, type Mode } from '../../lib/loadModes';
-import { ALL_LANDS, branchLabel, cargoMode, landOf, landTabs, leaves, mismatch, shortLand, waitingRows, type StockRow } from '../../lib/loadBoard';
+import { ALL_LANDS, branchLabel, cargoMode, daysSince, landOf, landTabs, leaves, mismatch, shortLand, waitingRows, type StockRow } from '../../lib/loadBoard';
 import { pickBoxes } from '../../lib/pickBoxes';
 import { loadTrip, plural, type Load } from '../../lib/shipmentRows';
 import { beep, toast } from '../../lib/toast';
@@ -29,7 +30,6 @@ type Put = { awb: string; boxes: number[] | null };   // boxes null = all of the
 
 const MOST = 200;
 const keyOf = (r: StockRow) => `${r.branch} ${r.awb}`;   // boxes of one shipment can be in two branches
-const days = (v: string) => Math.max(0, Math.floor((Date.now() - +new Date(v)) / 864e5));
 const kgText = (n: number) => (Math.round(n * 10) / 10).toLocaleString('en-US');
 const underline = 'font-bold underline underline-offset-4 decoration-[1.5px]';
 
@@ -202,12 +202,12 @@ export function LoadBoard({ cons, stock, error, showFrom, want, onWanted, place,
         ? <button type="button" data-boxes={r.awb} title="Choose boxes" aria-label={`${boxText(r)}, choose the boxes of ${r.awb}`} onClick={() => boxes(r)} className={`relative z-[1] after:absolute after:-inset-x-2 after:-inset-y-3 underline underline-offset-[3px] decoration-[#C9CCD3] hover:decoration-[#111827] whitespace-nowrap ${some[keyOf(r)] ? 'font-bold text-[#B5432F]' : ''}`}>{boxText(r)}</button>
         : <span className="whitespace-nowrap">{boxText(r)}</span>);
     const line = (r: StockRow) => {
-        const on = ticked.has(keyOf(r)), d = days(r.seen_at);
+        const on = ticked.has(keyOf(r)), d = r.booked_at ? daysSince(r.booked_at) : null;
         const awb = <PageLink page="shipments.html" search={`?awb=${encodeURIComponent(r.awb)}`} className="relative z-[1] text-[16px] font-extrabold tabular-nums tracking-[-.01em] whitespace-nowrap hover:text-[#B5432F]">{r.awb}</PageLink>;
         const tick = <label className="flex items-center self-stretch after:absolute after:inset-0 after:cursor-pointer"><input type="checkbox" className={box} aria-label={`Tick ${r.awb}`} checked={on} onChange={e => toggle([keyOf(r)], e.target.checked)} /></label>;
         const to = land === ALL_LANDS ? [r.dest_city, shortLand(landOf(r.dest_country))].filter(Boolean).join(', ') : r.dest_city || shortLand(landOf(r.dest_country));
         const mass = `${kgText(weightOf(r))} kg${cargoMode(r.cargo) ? `, ${MODE_NAME[cargoMode(r.cargo)!]}` : ''}`;
-        const age = <span className={d >= 14 ? 'font-extrabold text-[#B5432F]' : 'text-[#5F6675]'} title="Since the last update">{d ? plural(d, 'day') : 'Today'}</span>;
+        const age = <BookedDays days={d} />;
         return <li key={keyOf(r)} data-wait={r.awb} data-at={r.branch} className={`relative border-b border-[#ECECF0] scroll-mb-40 ${on ? 'bg-[#FEF5F2]' : 'hover:bg-[#FAFAFB]'}`}>{phone
             ? <div className="flex items-center gap-3 px-2 py-2.5">{tick}<div className="flex-1 min-w-0">{awb}<p className="text-[12px] text-[#5F6675] truncate">{[r.consignee, to].filter(Boolean).join(', ')}</p></div>
                 <div className="text-right text-[12px] flex-none"><p className="font-bold">{boxCell(r)}</p><p>{mass}</p></div></div>

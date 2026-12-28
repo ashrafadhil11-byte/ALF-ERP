@@ -60,8 +60,10 @@ test('stock: head office sees every branch at once, a shared load once; it must 
 
 test('stock: each shipment has its cargo type, from the booking or from "Sea Freight"', async () => {
     fake(STAFF, { 'rpc/stock_now': () => ['A1', 'A2', 'A3', 'A4'].map(awb => ({ awb, grp: 'waiting', boxes: [1], boxes_total: 1, weight: '1' })), 'cargo_types?': () => [{ code: '1', name: 'Air' }],
-        'bookings?awb=in.("A1","A2","A3","A4")': () => [{ awb: 'A1', cargo_type_code: '1', package_type: 'Document' }, { awb: 'A2', package_type: 'Sea Freight' }, { awb: 'A3', package_type: 'Parcel' }] });
-    assert.deepEqual((await run('GET')).body.rows.map(r => r.cargo), ['Air', 'Sea', 'Parcel', null]);
+        'bookings?awb=in.("A1","A2","A3","A4")': () => [{ awb: 'A1', booked_at: '2026-12-01T08:00:00Z', cargo_type_code: '1', package_type: 'Document' }, { awb: 'A2', package_type: 'Sea Freight' }, { awb: 'A3', package_type: 'Parcel' }] });
+    const { rows } = (await run('GET')).body;
+    assert.deepEqual(rows.map(r => r.cargo), ['Air', 'Sea', 'Parcel', null]);
+    assert.deepEqual(rows.map(r => r.booked_at), ['2026-12-01T08:00:00Z', null, null, null]);
 });
 
 test('stock: sending out ticked cargo passes the boxes, the agent and one docket per shipment', async () => {

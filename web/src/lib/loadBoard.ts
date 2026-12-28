@@ -2,7 +2,7 @@
 import { countries } from './geo';
 import { MODE_NAME, modeOf, type Mode } from './loadModes';
 
-export type StockRow = { branch: string; awb: string; consignee?: string; dest_city?: string; dest_country?: string; cargo?: string | null; grp: 'waiting' | 'load' | 'booked'; load_id?: number | null; boxes: number[]; boxes_total: number; weight: number; seen_at: string };
+export type StockRow = { branch: string; awb: string; consignee?: string; dest_city?: string; dest_country?: string; cargo?: string | null; grp: 'waiting' | 'load' | 'booked'; load_id?: number | null; boxes: number[]; boxes_total: number; weight: number; seen_at: string; booked_at?: string | null };
 
 export const ALL_LANDS = '*';
 const ALSO: Record<string, string> = { uae: 'United Arab Emirates', ksa: 'Saudi Arabia', uk: 'United Kingdom', usa: 'United States' };
@@ -19,8 +19,11 @@ export const shortLand = (land: string) => SHORT[land] || land;
 /** "Al-Farha Cargo Salalah" → "Salalah" */
 export const branchLabel = (name: string) => name.replace(/^al[- ]farha (cargo )?/i, '');
 
-/** what can go into a load: waiting here, longest first */
-export const waitingRows = (rows: StockRow[]) => rows.filter(r => r.grp === 'waiting' && r.boxes.length).sort((a, b) => a.seen_at.localeCompare(b.seen_at));
+/** full days since a date */
+export const daysSince = (v: string) => Math.max(0, Math.floor((Date.now() - +new Date(v)) / 864e5));
+
+/** what can go into a load: waiting here, the oldest booking first */
+export const waitingRows = (rows: StockRow[]) => rows.filter(r => r.grp === 'waiting' && r.boxes.length).sort((a, b) => (a.booked_at || a.seen_at).localeCompare(b.booked_at || b.seen_at));
 
 /** a tab for each country with cargo waiting or a load open, the most cargo first; the one being looked at stays */
 export function landTabs(waiting: StockRow[], loads: { dest_country?: string | null }[], now: string | null): { land: string; count: number }[] {

@@ -11,8 +11,8 @@ describe('Loads page', () => {
         expect(shortLand(landOf('AE'))).toBe('UAE');
         expect(landOf(null)).toBe('');
     });
-    it('lists only what is waiting, the longest wait first', () => {
-        expect(waitingRows([row('2', 'India'), row('1', 'India', { seen_at: '2026-12-01T00:00:00Z' }), row('3', 'India', { grp: 'load' }), row('4', 'India', { grp: 'booked' })]).map(r => r.awb)).toEqual(['1', '2']);
+    it('lists only what is waiting, the oldest booking first', () => {
+        expect(waitingRows([row('2', 'India'), row('1', 'India', { seen_at: '2026-12-25T00:00:00Z', booked_at: '2026-12-01T00:00:00Z' }), row('3', 'India', { grp: 'load' }), row('4', 'India', { grp: 'booked' })]).map(r => r.awb)).toEqual(['1', '2']);
     });
     it('makes the country tabs: a shipment in two branches counts once, a load alone has a tab', () => {
         const w = [row('1', 'India'), row('1', 'IN', { branch: 'B' }), row('2', 'India'), row('3', 'UAE')];

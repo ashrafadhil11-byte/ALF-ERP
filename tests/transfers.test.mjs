@@ -29,11 +29,13 @@ const ADMIN = { id: 'u1', role: 'super_admin', branch: null, full_name: 'Boss' }
 test('transfers: staff cannot act for another branch; held list = boxes on hand here; no cargo to Main Office', async () => {
     const calls = fake(STAFF, {
         '/rpc/cargo_stock': (u, o, body) => body.p_branch === 'ALFSNY' ? [{ awb: 'A1', boxes: [1, 2], boxes_total: 2, weight: '10.5' }, { awb: 'A3', boxes: [2], boxes_total: 3, weight: 4 }] : [],
+        '/rest/v1/bookings?awb=in.("A1","A3")': () => [{ awb: 'A1', booked_at: '2026-12-01T08:00:00Z' }],
         '/rest/v1/branches?': () => [{ branch_code: 'ALFSLL', status: 'Optimal' }, { branch_code: 'ALFHO', branch_type: 'main_office' }, { branch_code: 'AFWRSL', branch_type: 'warehouse' }, { branch_code: 'X', status: 'Dismissed' }]
     });
     const r = res();
     await transfers(req('GET', { query: { branch: 'ALFSLL' } }), r);
     assert.equal(r.body.branch, 'ALFSNY');
+    assert.deepEqual(r.body.held.map(b => b.booked_at), ['2026-12-01T08:00:00Z', null]);
     assert.deepEqual(r.body.held.map(b => [b.awb, b.pieces, b.boxes_total, b.weight]), [['A1', 2, 2, 10.5], ['A3', 1, 3, 4]]);
     assert.deepEqual(r.body.branches.map(b => b.branch_code), ['ALFSLL', 'AFWRSL']);
     assert.ok(!calls.some(c => c.url.includes('ALFSLL')));

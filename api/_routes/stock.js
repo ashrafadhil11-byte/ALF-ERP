@@ -72,11 +72,11 @@ export default async function handler(req, res) {
                 Promise.all(of.map(b => rpc('stock_loads', { p_branch: b }))), names, choices()]);
             const awbs = [...new Set(stock.flat().map(r => r.awb))], parts = [];
             for (let i = 0; i < awbs.length; i += 150) parts.push(awbs.slice(i, i + 150));
-            const [types, ...found] = await Promise.all([get('cargo_types?select=code,name'), ...parts.map(p => get(`bookings?awb=in.(${p.map(a => enc(`"${a}"`)).join(',')})&select=awb,cargo_type_code,package_type`))]);
-            const cargo = new Map(found.flat().map(b => [b.awb, cargoOf(b, types)]));
+            const [types, ...found] = await Promise.all([get('cargo_types?select=code,name'), ...parts.map(p => get(`bookings?awb=in.(${p.map(a => enc(`"${a}"`)).join(',')})&select=awb,booked_at,cargo_type_code,package_type`))]);
+            const cargo = new Map(found.flat().map(b => [b.awb, { cargo: cargoOf(b, types), booked_at: b.booked_at || null }]));
             const rows = stock.flat(), loads = [...new Map(inLoads.flat().map(l => [l.id, l])).values()];   // a load with cargo of two branches: once
             return res.status(200).json({ branch, can_switch: isAdmin, ...more,
-                rows: rows.map(r => ({ ...r, weight: +r.weight || 0, cargo: cargo.get(r.awb) || null })), loads: loads.map(shape),
+                rows: rows.map(r => ({ ...r, weight: +r.weight || 0, cargo: null, booked_at: null, ...cargo.get(r.awb) })), loads: loads.map(shape),
                 branches: branches.filter(b => b.status !== 'Dismissed' && b.branch_type !== 'main_office').map(({ branch_code, branch_name }) => ({ branch_code, branch_name })) });
         }
 

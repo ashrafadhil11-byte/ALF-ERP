@@ -2,6 +2,7 @@
 // and the vehicle on the right. ReceiveBoard: what is on the way here on the left, scan it in on the right.
 // SentManifests: what left in the last 30 days, and whether it has arrived. Data: /api/transfers (the page reads it).
 import { useEffect, useRef, useState } from 'react';
+import { BookedDays } from './BookedDays';
 import { Icon } from '../Icon';
 import { Modal } from '../Modal';
 import { PageLink } from '../PageLink';
@@ -9,13 +10,13 @@ import { ScanInput } from '../fields/Scan';
 import { api } from '../../lib/api';
 import { confirm } from '../../lib/dialogs';
 import { clean } from '../../lib/format';
-import { ALL_LANDS, branchLabel, landOf, landTabs, shortLand, type StockRow } from '../../lib/loadBoard';
+import { ALL_LANDS, branchLabel, daysSince, landOf, landTabs, shortLand, type StockRow } from '../../lib/loadBoard';
 import { pickBoxes } from '../../lib/pickBoxes';
 import { plural } from '../../lib/shipmentRows';
 import { beep, toast } from '../../lib/toast';
 import { usePhone } from '../../lib/usePhone';
 
-export type Held = { awb: string; consignee?: string; dest_city?: string; dest_country?: string; current_status?: string; pieces: number; boxes: number[] | null; boxes_total: number; weight: number };
+export type Held = { awb: string; booked_at?: string | null; consignee?: string; dest_city?: string; dest_country?: string; current_status?: string; pieces: number; boxes: number[] | null; boxes_total: number; weight: number };
 type Transfer = { status: string; pieces?: number[] | null; missing_pieces?: number[] | null; bookings?: { awb: string; consignee?: string; pieces?: number | string } };
 export type Trip = { id: number; manifest_no: string; from_branch: string; to_branch: string; status: string; vehicle?: string; driver?: string; seal_no?: string; created_at: string; transfers: Transfer[] };
 export type TransferData = { branch?: string; can_switch?: boolean; held: Held[]; incoming: Trip[]; outgoing: Trip[]; branches: { branch_code: string; branch_name: string; is_hub?: boolean }[] };
@@ -48,7 +49,8 @@ export function SendBoard({ data, reload, onPrint }: Omit<Common, 'onExport'>) {
 
     const tabs = landTabs(held as unknown as StockRow[], [], land);
     const words = find.toLowerCase().split(/\s+/).filter(Boolean);
-    const rows = held.filter(h => (land === ALL_LANDS || landOf(h.dest_country) === land) && words.every(w => [h.awb, h.consignee, h.dest_city, h.dest_country].join(' ').toLowerCase().includes(w)));
+    const rows = held.filter(h => (land === ALL_LANDS || landOf(h.dest_country) === land) && words.every(w => [h.awb, h.consignee, h.dest_city, h.dest_country].join(' ').toLowerCase().includes(w)))
+        .sort((a, b) => (a.booked_at || '9').localeCompare(b.booked_at || '9'));   // the oldest booking first
     const going = ticked.flatMap(a => held.find(h => h.awb === a) || []);
     const countOf = (h: Held) => some[h.awb]?.length || +h.pieces || 1;
     const weightOf = (h: Held) => (+h.weight || 0) * countOf(h) / (+h.pieces || 1);
@@ -92,16 +94,16 @@ export function SendBoard({ data, reload, onPrint }: Omit<Common, 'onExport'>) {
 
     const box = 'relative z-[1] w-[18px] h-[18px] flex-none accent-[#111827]';
     const line = (h: Held) => {
-        const on = ticked.includes(h.awb);
+        const on = ticked.includes(h.awb), age = <BookedDays days={h.booked_at ? daysSince(h.booked_at) : null} />;
         const awb = <PageLink page="shipments.html" search={`?awb=${encodeURIComponent(h.awb)}`} className="relative z-[1] text-[16px] font-extrabold tabular-nums tracking-[-.01em] whitespace-nowrap hover:text-[#B5432F]">{h.awb}</PageLink>;
         const place = [h.dest_city, shortLand(landOf(h.dest_country))].filter(Boolean).join(', ');
         const boxes = +h.pieces > 1 ? <button type="button" data-boxes={h.awb} title="Choose boxes" aria-label={`${boxText(h)}, choose the boxes of ${h.awb}`} onClick={() => choose(h, 'Save')} className={`relative z-[1] after:absolute after:-inset-x-2 after:-inset-y-3 underline underline-offset-[3px] decoration-[#C9CCD3] hover:decoration-[#111827] whitespace-nowrap ${some[h.awb] ? 'font-bold text-[#B5432F]' : ''}`}>{boxText(h)}</button> : <span className="whitespace-nowrap">{boxText(h)}</span>;
         return <li key={h.awb} data-held={h.awb} className={`relative flex items-center gap-3 px-2 py-2 min-h-[54px] border-b border-[#ECECF0] text-[13px] leading-[1.45] ${on ? 'bg-[#FEF5F2]' : 'hover:bg-[#FAFAFB]'}`}>
             <label className="flex items-center self-stretch after:absolute after:inset-0 after:cursor-pointer"><input type="checkbox" data-ob={h.awb} className={box} aria-label={`Tick ${h.awb}`} checked={on} onChange={e => toggle([h.awb], e.target.checked)} /></label>
-            <div className="flex-1 min-w-0 xl:grid xl:grid-cols-[118px_minmax(0,1fr)_minmax(0,.8fr)] xl:gap-3 xl:items-center">{awb}
+            <div className="flex-1 min-w-0 xl:grid xl:grid-cols-[118px_minmax(0,1fr)] 2xl:grid-cols-[118px_minmax(0,1fr)_minmax(0,.8fr)] xl:gap-3 xl:items-center">{awb}
                 <span className="block min-w-0 truncate max-xl:text-[12px] max-xl:text-[#5F6675]"><b className="font-normal xl:font-bold xl:block xl:truncate" title={h.consignee}>{h.consignee || 'No name'}</b><span className="xl:hidden">{place && `, ${place}`}</span><span className="max-xl:hidden block truncate text-[12px] text-[#5F6675]">{place}</span></span>
-                <span className="max-xl:hidden text-[12px] text-[#5F6675] line-clamp-2">{h.current_status}</span></div>
-            <span className="flex-none xl:w-[92px] text-right"><span className="block">{boxes}</span><span className="block text-[12px] text-[#5F6675] whitespace-nowrap">{`${kgText(weightOf(h))} kg`}</span></span></li>;
+                <span className="max-2xl:hidden text-[12px] text-[#5F6675] line-clamp-2">{h.current_status}</span></div>
+            <span className="flex-none xl:w-[92px] text-right"><span className="block">{boxes}</span><span className="block text-[12px] text-[#5F6675] whitespace-nowrap">{`${kgText(weightOf(h))} kg`}<span className="xl:hidden">{h.booked_at && ', '}{age}</span></span></span><span className="max-xl:hidden flex-none w-[56px] text-right text-[12px]">{age}</span></li>;
     };
     const keys = rows.map(h => h.awb);
     const left = <section aria-label="Ready to send" className="min-w-0 lg:min-h-0 flex flex-col">
