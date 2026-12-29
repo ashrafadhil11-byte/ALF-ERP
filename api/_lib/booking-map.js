@@ -1,6 +1,8 @@
 // File: api/_lib/booking-map.js — shared helper for order / AWB numbers.
 // Per-API field mapping lives with each API in api/_lib/integrations/connectors.js.
 
+import { serviceOf } from './services.js';
+
 /** "'412 0431 " → "4120431" (strips the sheet apostrophe, spaces; upper-case). */
 export function cleanOrderNo(v) {
     return String(v || '').trim().replace(/^'/, '').replace(/\s+/g, '').toUpperCase();
@@ -14,7 +16,7 @@ export const EDITABLE_FIELDS = {
     // full booking form (Phase A)
     dest_country_code: 'iso2', cargo_type_code: 'cargo', receiver_whatsapp: 'text', shipper_id_no: 'text',
     shipper_whatsapp: 'text', receiver_state: 'text', receiver_district: 'text', receiver_id_no: 'text',
-    contents: 'text', notes: 'text', payment_method: 'text', chargeable_weight: 'number', boxes: 'boxes'
+    contents: 'text', notes: 'text', payment_method: 'text', chargeable_weight: 'number', boxes: 'boxes', service_type: 'service'
 };
 const properCase = (s) => s.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
 const PROPER = ['shipper', 'consignee', 'origin_city', 'origin_country', 'dest_city', 'dest_country'];
@@ -40,6 +42,9 @@ export function cleanFields(input = {}) {
         } else if (type === 'cargo') {
             if (s && !/^[0-9A-Za-z]{1,2}$/.test(s)) errors.push('Invalid cargo type.');
             else fields[k] = s ? s.toUpperCase() : null;
+        } else if (type === 'service') {
+            fields[k] = serviceOf(s);
+            if (s && !fields[k]) errors.push('Choose a service type from the list.');
         } else if (type === 'boxes') {
             const list = Array.isArray(raw) ? raw : [];
             if (list.length > 100) { errors.push('At most 100 boxes.'); continue; }

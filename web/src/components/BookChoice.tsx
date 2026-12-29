@@ -1,7 +1,6 @@
 // "Book a shipment" (bottom bar, side menu, + menu, phone home, Shipments) opens this popup first:
 //   New booking                 → the counter booking form
-//   From Al-Farha Online        → type or scan the order number, Drop-off / Pickup → Shipments fetches it and opens
-//                                 the review form (same as "Quick add from Al-Farha Online" there)
+//   From Al-Farha Online        → type or scan the order number, Drop-off / Pickup → the order on one page (booking.html?order=)
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { showDialog } from '../lib/dialogs';
@@ -39,7 +38,7 @@ function BookChoice({ close }: { close: () => void }) {
         const no = v.trim().toUpperCase();
         if (!no) return;
         close();
-        go('shipments.html', `?order=${encodeURIComponent(no)}&intake=${intake}`);
+        go('booking.html', `?order=${encodeURIComponent(no)}&intake=${intake}`);
     };
 
     const option = (tone: string, icon: Parameters<typeof Icon>[0]['name'], title: string, hint: string, onClick: () => void, id: string) => (

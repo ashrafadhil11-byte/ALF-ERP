@@ -642,3 +642,28 @@ test('parties view: admins get each party\'s opening balances', async () => {
     assert.equal(r.body.parties[1].openings.length, 0);
     assert.equal(r.body.parties[0].owed[0].balance, 55);
 });
+
+// ---------- service type ----------
+import { servicePrices } from '../api/_lib/accounts.js';
+import { cleanFields } from '../api/_lib/booking-map.js';
+
+test('pricing: a service type has its own price; without one the normal price; contents still decide first', () => {
+    const card = (id, x) => ({ id, dest_country_code: 'IN', cargo_type_code: '1', commodity: '*', service_type: '*', method: 'per_kg', rate: id, currency: 'OMR', active: true, ...x });
+    const cards = [card(1), card(2, { service_type: 'Express' }), card(3, { commodity: 'ELEC' }), card(4, { commodity: 'ELEC', service_type: 'Express', cargo_type_code: '*' }), card(5, { dest_country_code: '*', cargo_type_code: '*', service_type: 'Document' })];
+    const at = (service, commodity) => pickCard(cards, { dest: 'IN', cargo: '1', service, commodity }).id;
+    assert.deepEqual([at(), at('Express'), at('Economy'), at('Document'), at('Economy', 'ELEC'), at('Express', 'ELEC')], [1, 2, 1, 5, 3, 4]);
+    assert.equal(pickCard([cards[1]], { dest: 'IN', cargo: '1' }), null);   // an Express price is never the normal price
+    assert.equal(pickCard([{ ...cards[0], service_type: undefined }], { dest: 'IN', cargo: '1', service: 'Express' }).id, 1);   // before migration 077
+    const q = quoteShipment(cards, { dest: 'IN', cargo: '1', service: 'Express', boxes: [{ weight: 10 }] });
+    assert.equal(q.amount, 20); assert.match(q.lines[0].description, /^Freight · Express \(/);
+    const p = servicePrices(cards, { dest: 'IN', cargos: ['1', '2'] });
+    assert.deepEqual(p['1'].map(x => x.own), [false, false, true, false, true]);
+    assert.equal(p['1'][2].text, '2.000 a kg'); assert.equal(p['2'][0].text, null);
+});
+
+test('service type: only ours are saved', () => {
+    assert.equal(cleanFields({ service_type: 'door to port' }).fields.service_type, 'Door to Port');
+    assert.equal(cleanFields({ service_type: 'Document' }).fields.service_type, 'Document');
+    assert.equal(cleanFields({ service_type: 'Teleport' }).errors.length, 1);
+    assert.equal(cleanFields({ service_type: '' }).fields.service_type, null);
+});

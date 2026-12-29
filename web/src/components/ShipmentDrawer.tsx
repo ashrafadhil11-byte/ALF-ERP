@@ -264,6 +264,7 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
                             {full('Receiver', b.consignee, b.dest_city)}
                             {b.consignee_address && kv('Address', <Long key={b.awb} text={b.consignee_address} />)}
                             {kv('Booked', fmtDate(b.booked_at, { day: 'numeric', month: 'short', year: 'numeric' }))}
+                            {b.service_type && kv('Service', b.service_type)}
                             {kv('Branch', [b.branch_code, b.intake_mode === 'pickup' ? 'Pickup' : 'Drop-off'].filter(Boolean).join(', '))}
                             {kv('Source', b.source === 'alfarhaonline' ? `Al-Farha Online ${b.external_ref || ''}`.trim() : 'Manual entry')}
                         </section>

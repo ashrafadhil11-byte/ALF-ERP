@@ -106,6 +106,8 @@ export function GuideHost({ current }: { current?: string }) {
         let el: HTMLElement | null = null, tries = 0, stop = false;
         const look = () => {
             if (stop) return;
+            // a page that shows one section at a time (Book a shipment) opens the one the step is about
+            if (tries === 0 && s.target) window.dispatchEvent(new CustomEvent('alf:guide-target', { detail: s.target }));
             el = find(s.target);
             if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); track(); if (s.next === 'click') el.addEventListener('click', clicked, { once: true, capture: true }); }
             else if (s.target && tries++ < 25) setTimeout(look, 200);

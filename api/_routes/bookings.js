@@ -426,6 +426,8 @@ export default async function handler(req, res) {
                 boxes: fields.boxes || (fromApi && orderBoxes.length ? alfarhaBoxes({ order_box: orderBoxes }) : undefined)
             }, fields.intake_mode);
             if (fromApi) await applyOrderBoxes(out.awb || awb, orderBoxes);
+            // the save function does not take the service type either; on its own, so nothing else is lost with it
+            if (fields.service_type) await fetch(`${rest}/bookings?awb=eq.${enc(out.awb || awb)}`, { method: 'PATCH', headers: { ...serviceHeaders(), Prefer: 'return=minimal' }, body: JSON.stringify({ service_type: fields.service_type }) }).catch(() => {});
             // contact details the save function does not take: set them on the new shipment
             const extra = Object.fromEntries(['shipper_whatsapp', 'receiver_id_no', 'receiver_state', 'receiver_district'].filter(k => fields[k]).map(k => [k, fields[k]]));
             if (Object.keys(extra).length) await fetch(`${rest}/bookings?awb=eq.${enc(out.awb || awb)}`, { method: 'PATCH', headers: { ...serviceHeaders(), Prefer: 'return=minimal' }, body: JSON.stringify(extra) }).catch(() => {});
@@ -438,22 +440,24 @@ export default async function handler(req, res) {
             // Payment: paid in full (as before) / part paid (amount) / not paid yet — usually paid after the booking is
             // printed and approved, then recorded with "Record payment". Al-Farha Online orders get an invoice too.
             // an Al-Farha Online order: its payment as their API reports it (not sent today → not paid yet)
-            const apiPay = fromApi ? alfarhaPayment(body.raw && typeof body.raw === 'object' ? body.raw : {}) : null;
-            const payStatus = ['full', 'partial', 'unpaid'].includes(body.pay_status) ? body.pay_status
+            // staff said on the form whether it is paid: that counts, not what the order says
+            const asked = ['full', 'partial', 'unpaid'].includes(body.pay_status);
+            const apiPay = fromApi && !asked ? alfarhaPayment(body.raw && typeof body.raw === 'object' ? body.raw : {}) : null;
+            const payStatus = asked ? body.pay_status
                 : apiPay ? ({ paid: 'full', partial: 'partial' }[apiPay.status] || 'unpaid')
                 : (['cash', 'card', 'bank_transfer'].includes(fields.payment_method) ? 'full' : 'unpaid');
             const method = apiPay?.method || fields.payment_method;
             if (apiPay && payStatus === 'partial' && !(+body.paid_amount > 0)) body.paid_amount = apiPay.paid;
             // card / transfer paid in full at the counter: the bank chosen on the form (Al-Farha Online: the old lines)
             let payAccount = null;
-            if (payStatus === 'full' && !fromApi && ['card', 'bank_transfer', 'bank'].includes(method)) {
+            if (payStatus === 'full' && (!fromApi || asked) && ['card', 'bank_transfer', 'bank'].includes(method)) {
                 try { payAccount = pickPayAccount(await receiveAccounts(branch.branch_code), method, body.pay_account, false); } catch { payAccount = null; }
             }
             const acc = await autoInvoice({ awb: out.awb || awb, branch, userName, lines: fromApi ? orderLines || undefined : body.charge_lines,
-                fields: { ...fields, pay_account: payAccount, card_fee_pct: fromApi ? null : body.card_fee_pct, payment_method: payStatus === 'full' ? method : (['credit', 'pay_on_delivery'].includes(method) ? method : 'credit') } });
+                fields: { ...fields, pay_account: payAccount, card_fee_pct: fromApi && !asked ? null : body.card_fee_pct, payment_method: payStatus === 'full' ? method : (['credit', 'pay_on_delivery'].includes(method) ? method : 'credit') } });
             let payment_error = null;
             if (acc.invoice && payStatus === 'partial') {
-                try { await bookingPayment({ booking: { ...fields, awb: out.awb || awb }, branch, userName, amount: body.paid_amount, method, account: body.pay_account, required: !fromApi, cardFee: fromApi ? null : body.card_fee_pct }); }
+                try { await bookingPayment({ booking: { ...fields, awb: out.awb || awb }, branch, userName, amount: body.paid_amount, method, account: body.pay_account, required: !fromApi || asked, cardFee: fromApi && !asked ? null : body.card_fee_pct }); }
                 catch (e) { payment_error = e.message; }
             }
             await saveSenderEmail(out.awb || awb, body.shipper_email);

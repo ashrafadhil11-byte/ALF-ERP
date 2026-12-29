@@ -177,3 +177,19 @@ test('Farah: a load plan card creates the consolidation and loads exactly the pl
     assert.match(out.message, /17612345675 created with 1 shipments, 2 boxes numbered/);
     assert.ok(calls.some(c => c.url.includes('audit_log') && c.body?.route === 'consolidation'));
 });
+
+test('Al-Farha Online order saved from the booking page: the service is kept, and what staff chose about payment counts', async () => {
+    const mk = () => fake(STAFF, {
+        'branches?': () => BRANCH, 'rpc/import_booking': () => ({ result: 'created', awb: '31216416' }),
+        'bookings?awb=eq.31216416': (u, o, b, m) => m === 'PATCH' ? [] : [{ id: 'b3' }], 'bookings?or=': () => [], 'invoices?awb=': () => [],
+        'rpc/invoice_create': () => ({ id: 9, invoice_no: 'INV-9' })
+    });
+    const body = (method, pay_status) => ({ action: 'create', source: 'alfarhaonline', awb: '31216416', external_ref: '31216416', raw: {}, pay_status,
+        fields: { shipper: 'Ravi', consignee: 'Anu', dest_country: 'India', cargo_type_code: '2', service_type: 'Door to Door', amount: 20, payment_method: method } });
+    let calls = mk(), r = await call(bookings, 'POST', body('cash', 'full'));
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+    assert.ok(calls.some(c => c.body?.service_type === 'Door to Door' && Object.keys(c.body).length === 1));
+    assert.equal(calls.find(c => c.url.includes('rpc/invoice_create')).body.p_pay_method, 'cash');
+    calls = mk(); r = await call(bookings, 'POST', body('unpaid', 'unpaid'));
+    assert.equal(calls.find(c => c.url.includes('rpc/invoice_create')).body.p_pay_method, 'credit');
+});

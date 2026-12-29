@@ -489,10 +489,11 @@ http.createServer((req, res) => {
       if (u.searchParams.get('dest') !== 'IN') return send({ quote: null, missing: ['General'], message: 'No rate set for this destination. Type the freight price.' });
       let boxes = []; try { boxes = JSON.parse(u.searchParams.get('boxes') || '[]'); } catch (e) {}
       const g = {}; boxes.forEach(b => { (g[b.commodity || 'GEN'] ||= []).push(b); });
-      const lines = Object.entries(g).map(([c, l]) => { const kg = Math.max(l.reduce((s,b)=>s+(+b.weight||0),0), l.reduce((s,b)=>s+(+b.l||0)*(+b.w||0)*(+b.h||0)/5000,0)); const rate = c === 'ELEC' ? 2.5 : 1.8; return { commodity: c, description: `Freight${c==='ELEC'?' · Electronics':''} (${Math.round(kg*100)/100} kg × ${rate})`, amount: Math.round(Math.max(5, kg*rate)*1000)/1000 }; });
+      const lines = Object.entries(g).map(([c, l]) => { const kg = Math.max(l.reduce((s,b)=>s+(+b.weight||0),0), l.reduce((s,b)=>s+(+b.l||0)*(+b.w||0)*(+b.h||0)/5000,0)); const rate = c === 'ELEC' ? 2.5 : ({ 'Door to Port': 1.6, Express: 2.4 })[u.searchParams.get('service')] || 1.8; return { commodity: c, description: `Freight${u.searchParams.get('service') ? ' · ' + u.searchParams.get('service') : ''}${c==='ELEC'?' · Electronics':''} (${Math.round(kg*100)/100} kg × ${rate})`, amount: Math.round(Math.max(5, kg*rate)*1000)/1000 }; });
       return send({ quote: { amount: lines.reduce((s,l)=>s+l.amount,0), currency:'OMR', lines, unmatched:0 }, missing: [] });
     }
     if (v === 'booking_options') return send({
+      service_prices: u.searchParams.get('dest') === 'IN' ? Object.fromEntries(['1','2'].map(c => [c, ['Door to Door','Door to Port','Express','Economy','Document'].map(service => ({ service, text: `${({ 'Door to Port': '1.600', Express: '2.400' })[service] || '1.800'} a kg`, own: service === 'Express' || service === 'Door to Port' }))])) : null,
       packages: [{ id:1, name:'TV up to 55"', price:45, includes:'Wooden box, customs duty, freight', dest_country_code:'IN' }, { id:2, name:'Washing machine', price:60, includes:'Packing, customs, freight', dest_country_code:'*' }],
       charges: [{ id:1, name:'Handling', basis:'per_box', price:2, cargo_type_code:'1', dest_country_code:'*', auto_add:true }, { id:3, name:'Handling', basis:'per_box', price:2.5, cargo_type_code:'2', dest_country_code:'*', auto_add:true }, { id:2, name:'Documentation', basis:'per_shipment', price:1, cargo_type_code:'*', dest_country_code:'*', auto_add:false }, { id:4, name:'Insurance', basis:'per_shipment', price:1.5, cargo_type_code:'1', dest_country_code:'*', auto_add:false }],
       materials: [{ product_id:1, name:'Carton box — large', unit:'pcs', price:1.2, qty:186 }, { product_id:2, name:'Bubble roll', unit:'m', price:0.2, qty:null }],
@@ -500,7 +501,8 @@ http.createServer((req, res) => {
     if (v === 'pricing') return send({
       destinations:[{country_code:'IN',country_name:'India'},{country_code:'NP',country_name:'Nepal'}], cargo_types:[{code:'1',name:'Air'},{code:'2',name:'Sea'}],
       commodities:[{code:'GEN',name:'General',active:true},{code:'ELEC',name:'Electronics',active:true}],
-      cards:[{ id:1, branch_code:'ALFSLL', dest_country_code:'IN', cargo_type_code:'1', commodity:'*', method:'per_kg', currency:'OMR', rate:1.8, min_charge:5, bands:[], sizes:[], active:true },
+      cards:[{ id:1, branch_code:'ALFSLL', dest_country_code:'IN', cargo_type_code:'1', commodity:'*', service_type:'*', method:'per_kg', currency:'OMR', rate:1.8, min_charge:5, bands:[], sizes:[], active:true },
+             { id:7, branch_code:'ALFSLL', dest_country_code:'IN', cargo_type_code:'1', commodity:'*', service_type:'Express', method:'per_kg', currency:'OMR', rate:2.4, min_charge:5, bands:[], sizes:[], active:true },
              { id:4, branch_code:'ALFSLL', dest_country_code:'IN', cargo_type_code:'1', commodity:'ELEC', method:'per_kg', currency:'OMR', rate:2.5, min_charge:5, bands:[], sizes:[], active:true },
              { id:5, branch_code:'ALFSLL', dest_country_code:'IN', cargo_type_code:'2', commodity:'*', method:'per_cbm', currency:'OMR', rate:120, min_charge:0, bands:[], sizes:[], active:true },
              { id:6, branch_code:'ALFSLL', dest_country_code:'*', cargo_type_code:'*', commodity:'*', method:'box_size', currency:'OMR', rate:0, min_charge:0, bands:[], sizes:[{name:'Small',l:40,w:30,h:30,price:8},{name:'Medium',l:60,w:40,h:40,price:15}], active:true }],

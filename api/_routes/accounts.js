@@ -13,7 +13,8 @@
 // POST { action: invoice | payment | invoice_void | payment_void | expense | expense_void | cash_close | cash_reopen (admins)
 //                | rate_save | rate_delete | account_save | journal, ... }
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
-import { pickCard, priceFor, quoteShipment, cleanLines, PAY_MAP, pickPayAccount, applyCardFee } from '../_lib/accounts.js';
+import { pickCard, priceFor, quoteShipment, servicePrices, cleanLines, PAY_MAP, pickPayAccount, applyCardFee } from '../_lib/accounts.js';
+import { serviceOf } from '../_lib/services.js';
 import { addDaybooks, countDenominations, keepsMaterials, mergeClosings } from '../_lib/daybook.js';
 import { branchMaterials } from '../_lib/cartons.js';
 import { awbWeights, linkExpense, resolveLinks } from '../_lib/expenseLinks.js';
@@ -125,11 +126,11 @@ export default async function handler(req, res) {
                 let boxes = null;
                 try { boxes = q.boxes ? JSON.parse(q.boxes) : null; } catch (e) { boxes = null; }
                 if (Array.isArray(boxes) && boxes.length) {
-                    const out = quoteShipment(cards, { dest: q.dest, cargo: q.cargo, boxes: boxes.slice(0, 200), commodityNames: Object.fromEntries(coms.map(c => [c.code, c.name])) });
+                    const out = quoteShipment(cards, { dest: q.dest, cargo: q.cargo, service: serviceOf(q.service), boxes: boxes.slice(0, 200), commodityNames: Object.fromEntries(coms.map(c => [c.code, c.name])) });
                     return res.status(200).json({ quote: out.lines.length ? out : null, missing: out.missing,
                         message: out.lines.length ? null : 'No rate set for this destination. Type the freight price.' });
                 }
-                const card = pickCard(cards, { dest: q.dest, cargo: q.cargo });
+                const card = pickCard(cards, { dest: q.dest, cargo: q.cargo, service: serviceOf(q.service) });
                 if (!card) return res.status(200).json({ quote: null, message: 'No rate set for this destination. Type the freight price.' });
                 return res.status(200).json({ quote: priceFor(card, { kg: num(q.kg), pieces: num(q.pieces) || 1, boxes: num(q.boxes) || 1 }), card_id: card.id });
             }
@@ -137,14 +138,17 @@ export default async function handler(req, res) {
                 const branch = String((full ? q.branch : session.branch) || '').toUpperCase();
                 if (!branch) throw new UserError('Choose the branch.');
                 const dest = String(q.dest || '').toUpperCase();
-                const [packages, charges, materials, commodities] = await Promise.all([
+                const [packages, charges, materials, commodities, cards, cargos] = await Promise.all([
                     get(`package_rates?${forBranch(branch)}&active=is.true&dest_country_code=in.(%22*%22,%22${enc(dest || '*')}%22)&select=id,name,price,includes,dest_country_code&order=name`),
                     get(`charge_items?${forBranch(branch)}&active=is.true&dest_country_code=in.(%22*%22,%22${enc(dest || '*')}%22)&select=id,name,basis,price,cargo_type_code,dest_country_code,auto_add&order=name`),
                     branchMaterials(get, branch),
-                    get('commodities?active=is.true&select=code,name&order=sort,name')
+                    get('commodities?active=is.true&select=code,name&order=sort,name'),
+                    dest ? get(`rate_cards?${forBranch(branch)}&active=is.true&select=*`) : [],
+                    dest ? get('cargo_types?active=is.true&select=code') : []
                 ]);
                 return res.status(200).json({
-                    packages, charges, commodities, materials
+                    packages, charges, commodities, materials,
+                    service_prices: dest ? servicePrices(cards, { dest, cargos: cargos.map(c => c.code) }) : null
                 });
             }
 
@@ -601,7 +605,7 @@ export default async function handler(req, res) {
                 const dest = b.dest_country_code ? String(b.dest_country_code).toUpperCase() : '*';
                 if (dest !== '*' && !/^[A-Z]{2}$/.test(dest)) throw new UserError('Destination must be a 2-letter country code or "any".');
                 const row = {
-                    ...branches, dest_country_code: dest, cargo_type_code: b.cargo_type_code || '*', commodity: b.commodity || '*', method: b.method, sizes, slab,
+                    ...branches, dest_country_code: dest, cargo_type_code: b.cargo_type_code || '*', commodity: b.commodity || '*', service_type: serviceOf(b.service_type) || '*', method: b.method, sizes, slab,
                     currency, rate: num(b.rate) || 0, min_charge: num(b.min_charge) || 0, bands,
                     extra_per_kg: num(b.extra_per_kg) || 0, note: b.note || null, active: b.active !== false,
                     updated_at: new Date().toISOString(), updated_by_name: userName
@@ -611,7 +615,7 @@ export default async function handler(req, res) {
                     method: b.id ? 'PATCH' : 'POST', headers: { ...serviceHeaders(), Prefer: 'return=representation' }, body: JSON.stringify(row)
                 });
                 const out = await r.json().catch(() => ({}));
-                if (!r.ok) throw new UserError(/duplicate|unique/i.test(out.message || '') ? rateTaken(out.message, 'a rate card for this destination, cargo and contents') : out.message || 'Could not save.');
+                if (!r.ok) throw new UserError(/duplicate|unique/i.test(out.message || '') ? rateTaken(out.message, 'a rate card for this destination, cargo, contents and service type') : out.message || 'Could not save.');
                 return res.status(200).json({ success: true, card: out[0] });
             }
             case 'rate_delete': {

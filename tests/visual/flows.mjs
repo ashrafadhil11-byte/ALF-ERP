@@ -23,24 +23,24 @@ const only = arg('page', null);
 const FLOWS = {
     booking: [
         ['destination', async (p) => { await p.click('#destCountry'); await p.type('#destCountry', 'india'); await p.keyboard.press('Enter'); await p.waitForTimeout(600); }],
-        ['cargo-and-sender', async (p) => { await p.click('#cargoOptions label:nth-child(2)'); await p.click('#senderPhone'); await p.type('#senderPhone', '91234567'); await p.press('#senderPhone', 'Enter'); await p.waitForTimeout(700); }],
+        ['cargo-and-sender', async (p) => { await p.click('#cargoOptions button:nth-child(2)'); await p.click('[data-tab="1"]'); await p.click('#senderPhone'); await p.type('#senderPhone', '91234567'); await p.press('#senderPhone', 'Enter'); await p.waitForTimeout(700); }],
         ['receiver', async (p) => {
-            await p.fill('#senderName', 'Ali Hassan'); await p.fill('#rcvName', 'Rahul Nair'); await p.fill('#rcvPhone', '9876543210');
+            await p.fill('#senderName', 'Ali Hassan'); await p.click('[data-tab="2"]'); await p.fill('#rcvName', 'Rahul Nair'); await p.fill('#rcvPhone', '9876543210');
             await p.click('#rcvState'); await p.type('#rcvState', 'kera'); await p.waitForTimeout(500); await p.keyboard.press('Enter'); await p.waitForTimeout(500);
             await p.click('#rcvCity'); await p.type('#rcvCity', 'Kannur'); await p.keyboard.press('Enter'); await p.fill('#rcvHouse', 'Rose Villa'); await p.waitForTimeout(300);
         }],
         ['boxes-and-quote', async (p) => {
-            await p.fill('#boxRows [data-box]:nth-child(1) [data-k="weight"]', '12.5'); await p.fill('#boxRows [data-box]:nth-child(1) [data-k="l"]', '50'); await p.fill('#boxRows [data-box]:nth-child(1) [data-k="w"]', '40'); await p.fill('#boxRows [data-box]:nth-child(1) [data-k="h"]', '40');
+            await p.click('[data-tab="3"]'); await p.fill('#boxRows [data-box]:nth-child(1) [data-k="weight"]', '12.5'); await p.fill('#boxRows [data-box]:nth-child(1) [data-k="l"]', '50'); await p.fill('#boxRows [data-box]:nth-child(1) [data-k="w"]', '40'); await p.fill('#boxRows [data-box]:nth-child(1) [data-k="h"]', '40');
             await p.click('#addBox'); await p.fill('#boxRows [data-box]:nth-child(2) [data-k="weight"]', '8'); await p.waitForTimeout(1500);
         }],
         ['extras', async (p) => {
-            const pick = async (sel) => { const v = await p.$eval(sel, s => [...s.options].find(o => o.value)?.value || ''); if (v) await p.selectOption(sel, v); };
-            await pick('#addPackage'); await pick('#addCharge'); await pick('#addMaterial'); await p.click('#addOther'); await p.waitForTimeout(400);
+            await p.click('[data-tab="4"]'); const pick = async (sel) => { const v = await p.$eval(sel, s => [...s.options].find(o => o.value)?.value || ''); if (v) await p.selectOption(sel, v); };
+            await pick('#addPackage'); await pick('#addCharge'); await pick('#addMaterial'); await p.selectOption('#addCharge', '*other'); await p.waitForTimeout(400);
         }],
-        ['freight-removed', async (p) => { const f = p.locator('#chargeRows tr:has(.pill-dark) [data-cdel]'); if (await f.count()) await f.first().click(); await p.waitForTimeout(400); }],
-        ['freight-back', async (p) => { const b = p.locator('#quoteHint button'); if (await b.count()) await b.click(); await p.waitForTimeout(1500); }],
-        ['review', async (p) => { await p.fill('#declared', '120'); await p.click('#bookBtn'); await p.waitForTimeout(400); }],
-        ['booked', async (p) => { await p.click('[data-confirm] [data-v="1"]'); await p.waitForTimeout(1200); }]
+        ['freight-removed', async (p) => { const f = p.locator('#chargeRows [data-cdel]'); if (await f.count()) await f.first().click(); await p.waitForTimeout(400); }],
+        ['freight-back', async (p) => { await p.selectOption('#addCharge', '*freight'); await p.waitForTimeout(1500); }],
+        ['review', async (p) => { await p.click('[data-tab="3"]'); await p.fill('#declared', '120'); await p.click('[data-tab="5"]'); await p.waitForTimeout(400); }],
+        ['booked', async (p) => { await p.click('#bookBtn'); await p.waitForTimeout(1200); }]
     ],
     branches: [
         ['search', async (p) => { await p.selectOption('#statusFilter', ''); await p.fill('#branchSearch', 'sal'); }],

@@ -35,6 +35,9 @@ import type { Load, Row } from '../lib/shipmentRows';
 import type { PrintDoc } from '../lib/printMany';
 import { DEFAULT_TYPES, typeNames, type PackageType } from '../components/PackageTypes';
 import { PhoneHero } from '../components/PhoneHero';
+import { useNavigate } from 'react-router-dom';
+import { hrefFor } from '../lib/pages';
+import { orderExtra, type OrderBox, type OrderExtra } from '../lib/onlineOrder';
 import { welcomeMessage, customerPhone } from '../lib/welcomeMessage';
 import { statusMessage, type CustomerView } from '../lib/statusMessage';
 
@@ -134,7 +137,7 @@ export function Shipments() {
     useEffect(() => { if (firstFilters.current) return; loadList(); /* eslint-disable-next-line */ }, [statusF, branchF, cat, phone]);
 
     // ---------- shipment form ----------
-    type FormState = { mode: 'new' | 'review' | 'edit'; source: string; raw: any; external_ref: any; original: any };
+    type FormState = { mode: 'new' | 'edit'; source: string; raw: any; external_ref: any; original: any };
     const form = useRef<FormState>({ mode: 'new', source: 'manual', raw: null, external_ref: null, original: null });
     const [fOpen, setFOpen] = useState(false);
     const [mode, setMode] = useState<FormState['mode']>('new');
@@ -168,7 +171,7 @@ export function Shipments() {
         if (row.branch_code) setFBranch(row.branch_code);
     }
 
-    const dupText = (a: string, refused: boolean) => refused ? `Shipment ${a} already exists — saving will be refused. Open it from the list to edit.` : `Shipment ${a} already exists — open it from the list to edit.`;
+    const dupText = (a: string) => `Shipment ${a} already exists — open it from the list to edit.`;
     // an Al-Farha Online order on the review form: every detail it sent, in fields staff can correct before adding
     const [ox, setOx] = useState<OrderExtra | null>(null);
     const shipperWa = useRef<PhoneHandle>(null), receiverWa = useRef<PhoneHandle>(null);
@@ -201,8 +204,8 @@ export function Shipments() {
         setMode(m);
         setFormSource(form.current.source === 'alfarhaonline' ? `Source: Al-Farha Online order ${form.current.external_ref || ''}` : m === 'edit' ? '' : 'Source: manual entry');
         fillForm({ branch_code: workBranch() || branches[0]?.branch_code, ...(data.row || {}) });
-        applyOrder(form.current.source === 'alfarhaonline' && m !== 'edit' && data.row ? { ...data.row, raw: data.raw || data.row.raw } : null);
-        setDup(data.exists ? { text: dupText(data.exists, true) } : null);
+        applyOrder(null);
+        setDup(null);
         setFOpen(true);
         setTimeout(() => (m === 'new' ? fetchInput.current : weightInput.current)?.focus(), 0);
     }
@@ -218,7 +221,7 @@ export function Shipments() {
             fillForm(row);
             applyOrder(row);
             setFormSource(`Source: Al-Farha Online order ${row.external_ref}`);
-            setDup(exists ? { text: dupText(exists, false) } : null);
+            setDup(exists ? { text: dupText(exists) } : null);
             beep(true);
         } catch (e) { toast(false, (e as Error).message); beep(false); }
         setFetching(false);
@@ -287,23 +290,12 @@ export function Shipments() {
     };
 
     // ---------- quick scan → review ----------
-    // an order waiting for the admin to pick the branch: fetched as soon as one is chosen
-    const waitingOrder = useRef<{ no: string; mode: string } | null>(null);
-    const reviewOrder = async (no: string, mode = intake) => {
-        if (isAdmin && !workBranch()) {
-            if (scanInput.current) scanInput.current.value = no;
-            waitingOrder.current = { no, mode };
-            const pick = document.getElementById('workBranch');
-            pick?.scrollIntoView({ block: 'center', behavior: 'smooth' }); pick?.focus();
-            return toast(false, `Choose the branch for order ${no}. It opens for review right after.`);
-        }
-        waitingOrder.current = null;
-        if (scanInput.current) scanInput.current.value = '';
-        try {
-            const { row, exists } = await fetchPreview(no, workBranch());
-            beep(true);
-            openForm('review', { row: { ...row, intake_mode: mode }, source: 'alfarhaonline', raw: row.raw, external_ref: row.external_ref, exists });
-        } catch (err) { toast(false, (err as Error).message); beep(false); scanInput.current?.focus(); }
+    // the order on one page, to check and save (Book a shipment asks an admin for the branch when none is chosen)
+    const nav = useNavigate();
+    const reviewOrder = (no: string, mode = intake) => {
+        const to = hrefFor('booking.html'), search = `?order=${encodeURIComponent(no)}&intake=${mode}`;
+        if (!no) return;
+        if ('to' in to) nav(to.to + search); else location.href = to.href + search;
     };
     const scanSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -482,14 +474,9 @@ export function Shipments() {
             if (open) openDrawer(open);
             if (q.has('new')) openForm('new');
             scanInput.current?.focus();
-            // Book a shipment → From Al-Farha Online (components/BookChoice.tsx): fetch the order and open the review form
+            // an older link to an order
             const order = clean(q.get('order') || '');
-            if (order) {
-                const mode = q.get('intake') === 'pickup' ? 'pickup' : 'drop_off';
-                setIntake(mode);
-                history.replaceState(history.state, '', location.pathname);
-                reviewOrder(order, mode);
-            }
+            if (order) reviewOrder(order, q.get('intake') === 'pickup' ? 'pickup' : 'drop_off');
         })();
         // eslint-disable-next-line
     }, []);
@@ -515,8 +502,6 @@ export function Shipments() {
                             onChange={e => {
                                 setWorkBranchV(e.target.value); workBranchRef.current = e.target.value;
                                 try { localStorage.setItem('alfarha_work_branch', e.target.value); } catch { /* ignore */ }
-                                const w = waitingOrder.current;
-                                if (w && e.target.value) reviewOrder(w.no, w.mode);
                             }}>
                             {isAdmin && branches.length > 0 && <><option value="">{choose}</option>{branchOpts}</>}
                         </select>
@@ -741,8 +726,8 @@ export function Shipments() {
         <Modal id="formModal" open={fOpen} onClose={() => setFOpen(false)} panelClassName="max-w-3xl" form={{ id: 'shipForm', noValidate: true, onSubmit: saveForm }}>
             <div className="flex justify-between items-start pb-4 border-b border-gray-100 gap-4">
                 <div>
-                    <h3 id="formTitle" className="text-lg font-extrabold">{mode === 'edit' ? `Edit ${form.current.original?.awb ?? awb}` : mode === 'review' ? 'Review fetched order' : 'New Shipment'}</h3>
-                    <p id="formSub" className="text-xs text-gray-400 mt-0.5">{mode === 'edit' ? 'Change any detail — every change is recorded on the timeline.' : mode === 'review' ? 'Check and correct the details before adding.' : 'Enter details manually, or fetch them from Al-Farha Online.'}</p>
+                    <h3 id="formTitle" className="text-lg font-extrabold">{mode === 'edit' ? `Edit ${form.current.original?.awb ?? awb}` : 'New Shipment'}</h3>
+                    <p id="formSub" className="text-xs text-gray-400 mt-0.5">{mode === 'edit' ? 'Change any detail — every change is recorded on the timeline.' : 'Enter details manually, or fetch them from Al-Farha Online.'}</p>
                 </div>
                 <CloseBtn />
             </div>
@@ -899,24 +884,6 @@ export function Shipments() {
             </div>
         </AppFrame>
     );
-}
-
-// an Al-Farha Online order's details for the review form (each one editable there)
-type OrderBox = { weight: string; packed: string };
-type OrderExtra = { date: string; booked: string; items: string; sid: string; rid: string; house: string; street: string; landmark: string; po: string; district: string; state: string; pin: string; boxes: OrderBox[] };
-function orderExtra(row: any): OrderExtra {
-    const o = row.raw || {};
-    const t = (v: any) => { const x = String(v ?? '').trim(); return x && !/^(0+|x|-)$/i.test(x) ? x : ''; };
-    const proper = (v: string) => v.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
-    const rp = row.receiver_parts || {};
-    const packed = (v: any) => Array.isArray(v) ? v.map((x: any) => typeof x === 'object' ? `${x.qty ?? x.quantity ?? ''} ${x.item ?? x.name ?? ''}`.trim() : x).join(', ') : t(v);
-    const boxes = (Array.isArray(o.order_box) ? [...o.order_box] : []).sort((a, b) => (+a.box_num || 0) - (+b.box_num || 0))
-        .map((b: any) => ({ weight: +b.o_box_weight > 0 ? String(+b.o_box_weight) : '', packed: packed(b.o_box_packed_items) }));
-    return {
-        date: t(o.order_date), booked: proper(t(o.booking_branch)), items: t(row.contents), sid: t(row.shipper_id_no), rid: t(rp.id_no ?? row.receiver_id_no),
-        house: t(rp.house), street: t(rp.street), landmark: t(rp.landmark), po: t(rp.po), district: t(rp.district), state: t(rp.state), pin: t(rp.pin),
-        boxes: boxes.length ? boxes : Array.from({ length: Math.max(1, +row.pieces || 1) }, () => ({ weight: '', packed: '' }))
-    };
 }
 
 function CloseBtn({ noShrink = false }: { noShrink?: boolean }) {

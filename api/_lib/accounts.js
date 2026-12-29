@@ -1,5 +1,6 @@
 // File: api/_lib/accounts.js — rate-card pricing + automatic invoice for counter bookings.
 import { serviceHeaders } from './auth.js';
+import { SERVICES } from './services.js';
 
 const r3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
 const VOL_DIVISOR = 5000;   // cm³ → volumetric kg
@@ -8,16 +9,30 @@ const VOL_DIVISOR = 5000;   // cm³ → volumetric kg
  * Most specific active card wins. Commodity first (e.g. Electronics), then the general card:
  *   dest+cargo → dest+any cargo → any dest+cargo → any+any   (for the commodity, then for '*')
  */
-export function pickCard(cards, { dest, cargo, commodity }) {
+export function pickCard(cards, { dest, cargo, commodity, service }) {
     const d = String(dest || '').toUpperCase(), c = String(cargo || ''), m = String(commodity || '').toUpperCase();
     const live = (cards || []).filter(x => x.active !== false);
+    // the contents decide first, then the service: one without its own price is charged the normal price ('*')
     for (const cm of [...(m && m !== 'GEN' && m !== '*' ? [m] : []), '*']) {
-        for (const [cd, cc] of [[d, c], [d, '*'], ['*', c], ['*', '*']]) {
-            const hit = live.find(x => x.dest_country_code === cd && x.cargo_type_code === cc && String(x.commodity || '*').toUpperCase() === cm);
-            if (hit) return hit;
+        for (const sv of [...(service ? [service] : []), '*']) {
+            for (const [cd, cc] of [[d, c], [d, '*'], ['*', c], ['*', '*']]) {
+                const hit = live.find(x => x.dest_country_code === cd && x.cargo_type_code === cc && String(x.commodity || '*').toUpperCase() === cm && (x.service_type || '*') === sv);
+                if (hit) return hit;
+            }
         }
     }
     return null;
+}
+
+/** the price of each service type to one destination, per cargo type: { '1': [{ service, text, own }] } (general contents) */
+export function servicePrices(cards, { dest, cargos }) {
+    const f = (n) => (+n || 0).toFixed(3);
+    const text = (c) => ({ per_kg: `${f(c.rate)} a kg`, per_package: `${f(c.rate)} a package`, per_box: `${f(c.rate)} a box`, per_cbm: `${f(c.rate)} a CBM`,
+        vol_band: 'By weight', box_size: 'By box size', doc_slab: `${f(c.slab?.base_price)} first ${+c.slab?.base_kg || 0} kg` })[c.method] || null;
+    return Object.fromEntries((cargos || []).map(cargo => [cargo, SERVICES.map(service => {
+        const card = pickCard(cards, { dest, cargo, service });
+        return { service, text: card ? text(card) : null, own: Boolean(card && card.service_type === service) };
+    })]));
 }
 
 /** Smallest defined size the box fits in (dimensions compared largest-to-largest, so orientation doesn't matter). */
@@ -84,13 +99,13 @@ export function priceFor(card, { kg = 0, pieces = 1, boxes = 1, dims = [], actua
  * is priced with its own card. boxes: [{ weight, l, w, h, commodity }]
  * → { amount, currency, lines:[{ commodity, description, amount }], missing:[commodities with no card], missing_codes, unmatched }
  */
-export function quoteShipment(cards, { dest, cargo, boxes = [], commodityNames = {} }) {
+export function quoteShipment(cards, { service, dest, cargo, boxes = [], commodityNames = {} }) {
     const groups = {};
     boxes.forEach(b => { const c = String(b.commodity || 'GEN').toUpperCase(); (groups[c] ||= []).push(b); });
     const lines = [], missing = [], missing_codes = [];
     let currency = null, unmatched = 0;
     for (const [com, list] of Object.entries(groups)) {
-        const card = pickCard(cards, { dest, cargo, commodity: com });
+        const card = pickCard(cards, { dest, cargo, commodity: com, service });
         const name = commodityNames[com] || (com === 'GEN' ? 'General' : com);
         if (!card) { missing.push(name); missing_codes.push(com); continue; }
         const actual = list.reduce((s, b) => s + (+b.weight || 0), 0);
@@ -99,7 +114,7 @@ export function quoteShipment(cards, { dest, cargo, boxes = [], commodityNames =
         const p = priceFor(card, { kg, actualKg: Math.round(actual * 100) / 100, pieces: list.length, boxes: list.length, dims: list });
         currency = card.currency;
         unmatched += p.unmatched || 0;
-        lines.push({ commodity: com, description: `Freight${Object.keys(groups).length > 1 || com !== 'GEN' ? ' · ' + name : ''} (${p.detail})`, amount: p.amount });
+        lines.push({ commodity: com, description: `Freight${service ? ' · ' + service : ''}${Object.keys(groups).length > 1 || com !== 'GEN' ? ' · ' + name : ''} (${p.detail})`, amount: p.amount });
     }
     return { amount: r3(lines.reduce((s, l) => s + l.amount, 0)), currency, lines, missing, missing_codes, unmatched };
 }
