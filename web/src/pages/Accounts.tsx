@@ -25,7 +25,8 @@ import { usePhone } from '../lib/usePhone';
 import './accounts.css';
 import { whatsapp } from '../lib/whatsapp';
 import { BankPickFor } from '../components/fields/BankPick';
-import { RoundOffFor } from '../components/fields/RoundOff';
+import { RoundOffFor, restBody, type Rest } from '../components/fields/RoundOff';
+import { received } from '../components/PaymentDialog';
 import { PartyStatement } from '../components/PartyStatement';
 import { CashDay, CashReportDialog, cashReportOpen as buildCashReport, useCashSplit, type ReportOpen } from '../components/CashClose';
 import { SERVICES as SERVICE_TYPES } from '../lib/services';
@@ -549,7 +550,7 @@ function AccountsPage({ only }: { only?: string }) {
         setTimeout(() => $('vReason')?.focus(), 50);
     };
     async function openInvoice(id: any) {
-        const { invoice: i, payments, branch, points_used: used = [], loyalty: ly } = await api(`/api/accounts?view=invoice&id=${id}`);
+        const { invoice: i, payments, branch, points_used: used = [], loyalty: ly, discounts = [] } = await api(`/api/accounts?view=invoice&id=${id}`);
         cache.current.invoice = { i, payments, branch };
         const KT: Record<string, string> = { package: 'Package', charge: 'Charge', material: 'Material' };
         const open = ['unpaid', 'partial'].includes(i.status);
@@ -563,10 +564,14 @@ function AccountsPage({ only }: { only?: string }) {
                 <div className="flex justify-between"><span>Subtotal</span><span className="money">{fmt(i.currency, i.subtotal)}</span></div>
                 {+i.tax > 0 && <div className="flex justify-between"><span>{`Tax ${i.tax_rate}%`}</span><span className="money">{fmt(i.currency, i.tax)}</span></div>}
                 <div className="flex justify-between font-extrabold text-sm border-t border-gray-200 pt-1"><span>Total</span><span className="money">{money(i.currency, i.total)}</span></div>
-                <div className="flex justify-between"><span>Paid</span><span className="money">{fmt(i.currency, i.paid)}</span></div>
+                <div className="flex justify-between"><span>Paid</span><span className="money">{fmt(i.currency, received(i))}</span></div>
+                {+i.discount > 0 && <div className="flex justify-between"><span>Discount</span><span className="money">{fmt(i.currency, i.discount)}</span></div>}
                 {used.length > 0 && <div className="flex justify-between text-emerald-700"><span>{`of which points (${used.reduce((t: number, u: any) => t - u.points, 0)})`}</span><span className="money">{fmt(i.currency, used.reduce((t: number, u: any) => t + +u.amount, 0))}</span></div>}
                 <div className={`flex justify-between font-extrabold ${+i.balance ? 'text-[#D55C48]' : ''}`}><span>Balance due</span><span className="money">{money(i.currency, i.balance)}</span></div></div>
             {payments.length > 0 && <><p className="sd-label mt-4 mb-1">Receipts</p><div className="space-y-1">{payments.map((p: any, n: number) => <div key={n} className={`flex justify-between text-xs ${p.void ? 'line-through opacity-50' : ''}`}><span>{`${p.receipt_no} · ${METHOD_LABEL[p.method]} · ${day(p.received_at)}`}</span><span className="money">{fmt(i.currency, p.amount)}</span></div>)}</div></>}
+            {discounts.length > 0 && <><p className="sd-label mt-4 mb-1">Discounts</p><div className="space-y-1">{discounts.map((d: any) => <div key={d.id} data-discount={d.id} className="flex justify-between items-baseline gap-3 text-xs">
+                <span className={`min-w-0 ${d.void ? 'line-through opacity-50' : ''}`}>{[day(d.created_at), d.created_by_name, d.reason].filter(Boolean).join(' · ')}</span>
+                <span className="whitespace-nowrap"><span className={`money ${d.void ? 'line-through opacity-50' : ''}`}>{fmt(i.currency, d.amount)}</span>{!d.void && i.status !== 'void' && <button type="button" className="ml-3 font-bold text-[#B42318]" onClick={() => takeBack(i, d)}>Take back</button>}</span></div>)}</div></>}
             {open && ly?.active && (() => {
                 const val = +(ly.point_value?.[i.currency] || 0);
                 if (!val) return null;
@@ -586,7 +591,11 @@ function AccountsPage({ only }: { only?: string }) {
                 <div>{field('pRef', 'Reference', <input id="pRef" className="field" placeholder="Optional" />)}</div>
                 <div className="sm:col-span-4 empty:hidden"><RoundOffFor amountId="pAmt" currency={i.currency} total={+i.total} balance={+i.balance} /></div>
                 <div className="sm:col-span-4 empty:hidden"><BankPickFor methodId="pMethod" branch={() => i.branch_code} id="pBank" /></div>
-                <button type="button" className="btn btn-dark" onClick={() => takePayment(i.id)}><Icon name="cash" />Receive</button></div>}</>,
+                <button type="button" className="btn btn-dark" onClick={() => takePayment(i.id)}><Icon name="cash" />Receive</button></div>}
+            {open && <div id="discountBox" className="bg-[#F8F8FA] rounded-2xl p-4 mt-3 grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
+                <div>{field('dAmt', 'Discount', <input id="dAmt" type="number" step="0.001" min="0" inputMode="decimal" className="field" defaultValue={i.balance} />)}</div>
+                <div className="sm:col-span-2">{field('dWhy', 'Why', <input id="dWhy" className="field" maxLength={200} placeholder="e.g. regular customer" />)}</div>
+                <button type="button" className="btn btn-light" onClick={() => giveDiscount(i.id)}>Give discount</button></div>}</>,
             null, '', <>
                 <button type="button" className="btn btn-light" onClick={printInvoice}><Icon name="clipboard" />Print</button>
                 {i.customer_phone && <button type="button" className="btn btn-light" onClick={() => whatsapp(i.customer_phone, waText)}><Icon name="message" />WhatsApp</button>}
@@ -600,12 +609,24 @@ function AccountsPage({ only }: { only?: string }) {
             await openInvoice(id); if (tabRef.current !== 'overview') show(false);
         } catch (e) { toast(false, (e as Error).message); }
     };
+    const giveDiscount = async (id: any) => {
+        if (!val('dWhy').trim()) { toast(false, 'Say why the discount is given.'); $('dWhy')?.focus(); return; }
+        try {
+            const r = await post({ action: 'discount', invoice_id: id, amount: val('dAmt'), reason: val('dWhy') });
+            toast(true, `Discount of ${money(r.currency, r.amount)} given on ${r.invoice_no}.`);
+            await openInvoice(id); if (tabRef.current !== 'overview') show(false);
+        } catch (e) { toast(false, (e as Error).message); }
+    };
+    const takeBack = (i: any, d: any) => {
+        form('Take the discount back?', `${money(i.currency, d.amount)} will be due again on ${i.invoice_no}.`, field('vReason', req('Reason'), <input id="vReason" className="field" required placeholder="e.g. given by mistake" />),
+            async () => { await post({ action: 'discount_void', id: d.id, reason: val('vReason') }); toast(true, 'The discount was taken back.'); }, 'Take back');
+        setTimeout(() => $('vReason')?.focus(), 50);
+    };
     const takePayment = async (id: any) => {
         try {
-            const round = document.getElementById('pAmtRound')?.dataset.round === '1';
-            const roundBig = round && document.getElementById('pAmtRound')?.dataset.roundBig === '1';
-            const r = await post({ action: 'payment', invoice_id: id, amount: val('pAmt'), method: val('pMethod'), reference: val('pRef'), pay_account: val('pBank'), card_fee_pct: val('pBankFee'), round_off: round || undefined, round_off_big: roundBig || undefined });
-            toast(true, `${r.receipt_no}: ${money(r.currency, r.amount)} received${+r.round_off ? ` · ${money(r.currency, r.round_off)} rounded off, paid in full` : ''}.`);
+            const rest = document.getElementById('pAmtRound')?.dataset || {};
+            const r = await post({ action: 'payment', invoice_id: id, amount: val('pAmt'), method: val('pMethod'), reference: val('pRef'), pay_account: val('pBank'), card_fee_pct: val('pBankFee'), ...restBody((rest.rest || '') as Rest, rest.reason || '', rest.roundBig === '1') });
+            toast(true, `${r.receipt_no}: ${money(r.currency, r.amount)} received${+r.round_off ? ` · ${money(r.currency, r.round_off)} rounded off, paid in full` : +r.discount ? ` · ${money(r.currency, r.discount)} given as discount` : ''}.`);
             await openInvoice(id); if (tabRef.current !== 'overview') show(false);
         } catch (e) { toast(false, (e as Error).message); }
     };
@@ -622,7 +643,7 @@ function AccountsPage({ only }: { only?: string }) {
                 <table><thead><tr><th>Description</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Amount</th></tr></thead><tbody>
                 ${i.lines.map((l: any) => `<tr><td>${esc(l.description)}</td><td class="r">${l.qty}</td><td class="r">${fmt(i.currency, l.rate)}</td><td class="r">${fmt(i.currency, l.amount)}</td></tr>`).join('')}</tbody></table>
                 <table style="width:300px;margin-left:auto" class="tot"><tr><td>Subtotal</td><td class="r">${fmt(i.currency, i.subtotal)}</td></tr>${+i.tax ? `<tr><td>Tax ${i.tax_rate}%</td><td class="r">${fmt(i.currency, i.tax)}</td></tr>` : ''}
-                <tr class="big"><td>Total</td><td class="r">${money(i.currency, i.total)}</td></tr><tr><td>Paid</td><td class="r">${fmt(i.currency, i.paid)}</td></tr><tr><td><b>Balance due</b></td><td class="r"><b>${money(i.currency, i.balance)}</b></td></tr></table>
+                <tr class="big"><td>Total</td><td class="r">${money(i.currency, i.total)}</td></tr>${+i.discount ? `<tr><td>Discount</td><td class="r">- ${fmt(i.currency, i.discount)}</td></tr>` : ''}<tr><td>Paid</td><td class="r">${fmt(i.currency, received(i))}</td></tr><tr><td><b>Balance due</b></td><td class="r"><b>${money(i.currency, i.balance)}</b></td></tr></table>
                 ${payments.filter((p: any) => !p.void).length ? `<p class="muted">Receipts: ${payments.filter((p: any) => !p.void).map((p: any) => `${esc(p.receipt_no)} (${METHOD_LABEL[p.method]}, ${fmt(i.currency, p.amount)})`).join(', ')}</p>` : ''}
                 <p class="muted" style="margin-top:40px">Thank you for shipping with Al-Farha Cargo.</p></body></html>`);
         w.document.close(); w.onload = () => setTimeout(() => w.print(), 300);

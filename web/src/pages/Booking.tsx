@@ -2,14 +2,16 @@
 // state → city, postcode lookup), boxes with volumetric weight, itemised charges (rate-card freight per service type, packages,
 // extra charges, packing materials) and payment, then the summary: save, print and update.
 // ?order=<number>: an Al-Farha Online order, all sections on one page (components/booking/OnlineOrder.tsx).
+// ?fetch=1: enter or scan the next order's number (components/booking/FetchOrder.tsx).
 // Data: /api/branches, /api/codes, /api/profile, /api/accounts (booking_options, quote), /api/customers, POST /api/bookings
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Icon } from '../components/Icon';
 import { PageLink } from '../components/PageLink';
+import { FetchPage } from '../components/booking/FetchOrder';
 import { OnlineOrder } from '../components/booking/OnlineOrder';
-import { bankNeed, enterNext, F, focusField, Grow, Missing, NO_PAY, paidNow, payBody, PayFields, payMethod, payNeed, payText, Pick, SavedDialog, SECTIONS, Tick, type Need, type Saved } from '../components/booking/parts';
+import { bankNeed, enterNext, F, focusField, Grow, Missing, NO_PAY, paidNow, payBody, PayFields, payMethod, payNeed, payText, Pick, restOff, SavedDialog, SECTIONS, Tick, type Need, type Saved } from '../components/booking/parts';
 import { Combobox, type ComboboxHandle } from '../components/fields/Combobox';
 import { PhoneField, type PhoneHandle } from '../components/fields/PhoneField';
 import { PostalLookup, type Place } from '../components/fields/PostalLookup';
@@ -33,7 +35,7 @@ const r3 = (n: unknown) => Math.round((+(n as number) || 0) * 1000) / 1000;
 type Box = { k: number; commodity: string; weight: string; l: string; w: string; h: string };
 type Line = { kind: string; description: string; qty: number; rate: number; product_id?: number; auto?: boolean; basis?: string | null; chargeName?: string; manual?: boolean;
     /** freight: the contents it is for ('*' = the whole shipment) · no rate set, the price is typed · still empty · its text was edited */
-    com?: string; open?: boolean; blank?: boolean; named?: boolean; route?: string };
+    com?: string; open?: boolean; blank?: boolean; /** its quantity was typed */ counted?: boolean; named?: boolean; route?: string };
 type Options = { packages: any[]; charges: any[]; materials: any[]; commodities: { code: string; name: string }[]; service_prices?: Record<string, ServicePrice[]> | null };
 
 // the sections, by the guide's name for them (lib/guides.ts), and the one line under each title
@@ -45,7 +47,15 @@ const LAST = STEPS.length - 1;
 export function Booking() {
     const [q] = useSearchParams();
     const order = (q.get('order') || '').replace(/\s+/g, '').toUpperCase();
-    return order ? <OnlineOrder key={order} order={order} intake={q.get('intake') === 'pickup' ? 'pickup' : 'drop_off'} /> : <NewBooking />;
+    const intake = q.get('intake') === 'pickup' ? 'pickup' : 'drop_off';
+    return order ? <OnlineOrder key={order} order={order} intake={intake} /> : q.get('fetch') ? <FetchPage intake={intake} last={q.get('last') || ''} /> : <NewBooking />;
+}
+
+/** a number in the charges table. What is typed stays as typed (it can be emptied) until the cursor leaves; phones open the number pad */
+function Num({ f, id, value, label, onType }: { f: string; id?: string; value: number | ''; label: string; onType: (v: string) => void }) {
+    const [text, setText] = useState<string | null>(null);
+    return <input className="field" type="number" min="0" step="any" inputMode="decimal" data-f={f} id={id} placeholder="Type it" aria-label={label} value={text ?? value}
+        onFocus={e => e.target.select()} onChange={e => { setText(e.target.value); onType(e.target.value); }} onBlur={() => setText(null)} />;
 }
 
 function NewBooking() {
@@ -146,9 +156,11 @@ function NewBooking() {
         if (allIn) charges.current = charges.current.filter(l => !(l.blank && l.com === '*'));
         else if (!freightOff && !charges.current.some(l => l.kind === 'freight')) charges.current.unshift({ kind: 'freight', description: '', qty: 1, rate: 0, auto: true, com: '*', open: true, blank: true });
         charges.current.forEach(l => {
+            // no rate set: the price is typed for each kg, so the quantity is the charged weight
+            if (l.open && !l.counted) l.qty = (l.com === '*' ? chargeKg : round2(bx.filter(b => b.commodity === l.com).reduce((s, b) => s + Math.max(b.weight, b.vol), 0))) || 1;
             if (!l.open || l.named) return;
             const name = l.com === '*' ? '' : commodityName(l.com!);
-            l.description = ['Freight', service, name, [l.com === '*' && chargeKg ? `${chargeKg} kg` : '', dest() ? `to ${dest()!.n}` : ''].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
+            l.description = ['Freight', service, name, dest() ? `to ${dest()!.n}` : ''].filter(Boolean).join(' · ');
         });
     };
     const commodityName = (code: string) => options.commodities.find(x => x.code === code)?.name || (code === 'GEN' ? 'General' : code);
@@ -235,6 +247,7 @@ function NewBooking() {
         const l = charges.current[i];
         (l as any)[f] = f === 'description' ? val : (+val || 0);
         if (l.kind === 'freight' && f === 'rate') { l.auto = false; l.route = `${dest()?.c}|${cargoCode}|${service}`; }   // a typed freight price is kept
+        if (f === 'qty') l.counted = true;
         if (l.open && f === 'rate') { l.blank = val === ''; l.auto = l.blank; }   // emptied again: a rate may fill it
         if (l.open && f === 'description') l.named = true;
         if (l.chargeName && f === 'rate') l.manual = true;
@@ -439,7 +452,7 @@ function NewBooking() {
     </>);
 
     const city = (cityBox.current?.text || '').trim(), state = (stateBox.current?.text || '').trim();
-    const boxesText = `${bx.length} ${bx.length > 1 ? 'boxes' : 'box'}`, paid = paidNow(pay, amountDue()), due = Math.max(0, r3(amountDue() - paid));
+    const boxesText = `${bx.length} ${bx.length > 1 ? 'boxes' : 'box'}`, paid = paidNow(pay, amountDue()), left = Math.max(0, r3(amountDue() - paid)), off = restOff(pay) ? left : 0, due = r3(left - off);
     const route = c ? `${c.n}${t ? ` by ${t.name}` : ''}` : '';
     const status = [route, v.senderName.trim(), v.rcvName.trim(), chargeKg ? `${boxesText}, ${chargeKg} kg` : '', payText(pay), [0, 1, 2, 3, 4].some(i => need(i)) ? 'Check and save' : 'Ready to save'];
     const prices = options.service_prices?.[cargoCode];
@@ -576,9 +589,9 @@ function NewBooking() {
                         <tbody id="chargeRows">{charges.current.length ? charges.current.map((l, i) => (
                             <tr key={i} data-ci={i}>
                                 <td><Grow data-f="description" value={l.description} aria-label="Item" onChange={e => editLine(i, 'description', e.target.value)} />
-                                    {l.blank && (noRate || l.com !== '*') && <p className="err" data-no-rate>{l.com === '*' ? 'No price set for this destination. Type it.' : `No price set for ${commodityName(l.com!)}. Type it.`}</p>}</td>
-                                <td>{l.basis ? <span title="Counted from the boxes">{l.qty}</span> : <input className="field" type="number" min="0" step="any" data-f="qty" value={l.qty} aria-label="Quantity" onChange={e => editLine(i, 'qty', e.target.value)} />}</td>
-                                <td className={l.blank ? 'miss' : ''}><input className="field" type="number" min="0" step="0.001" data-f="rate" id={`rate${i}`} placeholder="Type it" value={l.blank ? '' : l.rate} aria-label={`Price of ${l.description}`} onChange={e => editLine(i, 'rate', e.target.value)} /></td>
+                                    {l.blank && (noRate || l.com !== '*') && <p className="err" data-no-rate>{l.com === '*' ? 'No price set for this destination. Type the price of one kg.' : `No price set for ${commodityName(l.com!)}. Type the price of one kg.`}</p>}</td>
+                                <td>{l.basis ? <span title="Counted from the boxes">{l.qty}</span> : <><Num f="qty" value={l.qty} label="Quantity" onType={x => editLine(i, 'qty', x)} />{l.open && !l.counted && <small className="no">kg</small>}</>}</td>
+                                <td className={l.blank ? 'miss' : ''}><Num f="rate" id={`rate${i}`} value={l.blank ? '' : l.rate} label={`Price of ${l.description}`} onType={x => editLine(i, 'rate', x)} /></td>
                                 <td className="hm"><b>{l.blank ? '' : r3(l.qty * l.rate).toFixed(3)}</b></td>
                                 <td className="x"><button type="button" data-cdel={i} aria-label={`Remove ${l.description}`} onClick={() => delLine(i)}><Icon name="x" /></button></td></tr>
                         )) : <tr><td colSpan={5}>No charges yet. Add them below.</td></tr>}</tbody>
@@ -598,7 +611,7 @@ function NewBooking() {
                         <F id="notes" label="Notes" wide="w3"><Grow id="notes" placeholder="Only staff see this" value={v.notes} onChange={set('notes')} /></F></div>
                 </>, <>
                     <h3>To pay</h3>
-                    {kv('Total', branches.length ? money(total()) : '', 'big hi', 'chargeTotal')}{kv('Paid now', paid.toFixed(3))}{kv('Still to pay', due.toFixed(3))}
+                    {kv('Total', branches.length ? money(total()) : '', 'big hi', 'chargeTotal')}{kv('Paid now', paid.toFixed(3))}{off > 0 && kv('Discount', off.toFixed(3))}{kv('Still to pay', due.toFixed(3))}
                     {pay.status !== 'full' && pay.status !== 'partial' && <small>{pay.status === 'credit' ? "Added to the shipper's credit account." : pay.status === 'pay_on_delivery' ? 'The consignee pays when it is delivered.' : 'You can record the payment later.'}</small>}
                 </>)}
 

@@ -103,3 +103,7 @@ main > .overflow-y-auto { padding-bottom: 6.5rem !important; }
 .skel { background: linear-gradient(90deg, #ECECEF 0%, #F6F6F8 40%, #ECECEF 80%); background-size: 300% 100%; animation: skel 1.3s ease-in-out infinite; border-radius: 0.75rem; }
 @keyframes skel { from { background-position: 100% 0; } to { background-position: 0 0; } }
 @media (prefers-reduced-motion: reduce) { .skel { animation: none; } }
+
+/* a keyboard key beside a button (components/Shortcuts.tsx): only where there is a keyboard */
+.kbd { flex: none; min-width: 22px; height: 22px; padding: 0 6px; display: inline-grid; place-items: center; border: 1px solid #DFE1E7; border-bottom-width: 2px; border-radius: 6px; background: #fff; color: #5F6675; font: 700 11px/1 'Plus Jakarta Sans', sans-serif; }
+@media (max-width: 1023px), (pointer: coarse) { .kbd { display: none; } }

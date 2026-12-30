@@ -383,6 +383,16 @@ http.createServer((req, res) => {
       events: [['Delivered','Kannur',0],['Out for Delivery','Kannur',3],['At Destination Hub','Kochi',30],['Import Cleared','Kochi',50],['In Transit','Dubai',90],['Booked','Salalah',140]].map(([status,location,h])=>({ status, location, at: new Date(Date.now()-h*36e5).toISOString() })),
       review: { done: false, rating: null, can_review: Boolean(u.searchParams.get('r')) } });
   }
+  if (u.pathname === '/api/visitors') {     // sample visits, the same every time
+    const from = Date.parse(u.searchParams.get('from')), n = Math.round((Date.parse(u.searchParams.get('to')) - from) / 864e5) + 1;
+    const days = Array.from({ length: n }, (_, i) => { const v = Math.round(22 + 11 * Math.sin(i / 2.3) + (i * 7) % 9); return { day: new Date(from + i * 864e5).toISOString().slice(0, 10), visits: v, people: Math.round(v * .72) }; });
+    const visits = days.reduce((s, d) => s + d.visits, 0), p = Math.round(visits * .41), part = (a) => a.map(([k, f]) => ({ k, n: Math.round(p * f) }));
+    return send({ visits, people: p, came_back: Math.round(p * .34), shipments: Math.round(p * .8), missing: 17, staff: 46, since: new Date(from).toISOString(), days,
+      hours: Array.from({ length: 24 }, (_, h) => ({ hour: h, visits: Math.round(visits / 40 * Math.max(.1, Math.sin((h - 5) / 6))) })),
+      devices: part([['Android phone', .58], ['iPhone', .31], ['Computer', .09], ['iPad', .02]]), countries: part([['OM', .52], ['IN', .33], ['AE', .06], ['BD', .04], ['', .02]]), langs: part([['en', .44], ['ml', .28], ['ar', .14], ['hi', .09], ['bn', .05]]), via: [{ k: 'link', n: Math.round(visits * .7) }, { k: 'typed', n: Math.round(visits * .2) }, { k: 'recent', n: Math.round(visits * .1) }],
+      top: [['311000001', 'Fathima S.', 'Kochi, India', 'In-Transit', 14], ['311000003', 'Rahim Uddin', 'Dhaka, Bangladesh', 'Import Customs', 11], ['AFC-849190', 'Mohammed Abdul Rahman Al Balushi', 'Kannur, India', 'Out for Delivery', 8]].map(([awb, consignee, dest, status, v], i) => ({ awb, consignee, dest, status, visits: v, looks: v + 5, people: Math.ceil(v / 4), last_at: new Date(Date.now() - i * 5e6).toISOString() })),
+      not_found: [{ awb: '3110O0001', n: 3, last_at: new Date().toISOString() }, { awb: 'ALF', n: 1, last_at: new Date(Date.now() - 9e7).toISOString() }] });
+  }
   // phone scanner (api/_routes/scanner.js): pairs + relayed scans in memory
   if (u.pathname === '/api/scanner') {
     const S = globalThis.__scan ||= { pairs: [], scans: [], seq: 0 };
@@ -590,7 +600,7 @@ http.createServer((req, res) => {
     const inv = [['INV-ALFSLL-000098','311000041','Abdul Rahman','+968 9123 4567',21.6,21.6,'paid','cash',0],['INV-ALFSLL-000097','312000040','Fathima S.','+968 9555 1212',48,20,'partial','credit',2],['INV-ALFSLL-000096','NP11000012','Subash Tamang','+968 9777 0001',12.5,0,'unpaid','pay_on_delivery',3],['INV-ALFSLL-000095','311000038','Anil Kumar','+968 9000 0000',30,0,'void','cash',5]]
       .map(([n,a,c,p,t,pd,s,terms,d],i)=>({ id:98-i, invoice_no:n, branch_code:'ALFSLL', awb:a, customer_name:c, customer_phone:p, currency:'OMR', total:t, paid:pd, balance:(t-pd), status:s, terms, issued_at:T(d), due_date: terms==='credit'?T(-28).slice(0,10):null }));
     if (v === 'invoices') return send({ invoices: inv });
-    if (v === 'invoice') { const i = inv.find(x=>String(x.id)===u.searchParams.get('id')) || inv[1]; return send({ invoice: { ...i, lines:[{description:`Freight ${i.awb} to India · 12 kg`, qty:1, rate:i.total, amount:i.total}], subtotal:i.total, tax_rate:0, tax:0 }, payments: i.paid ? [{ receipt_no:'RCT-ALFSLL-000080', method:'cash', received_at:T(1), amount:i.paid }] : [], branch:{ branch_name:'Al-Farha Cargo Salalah', address:'Al Saada St, Salalah', phone_number:'+968 23290000' }, points_used: [], loyalty: { active: true, balance: 420, year_points: 420, tier: 'Gold', bonus: 25, next_tier: 'Platinum', next_at: 1000, point_value: { OMR: 0.01 }, min_redeem: 100, earn_rate: { OMR: 1 } } }); }
+    if (v === 'invoice') { const i = inv.find(x=>String(x.id)===u.searchParams.get('id')) || inv[1]; return send({ invoice: { ...i, lines:[{description:`Freight ${i.awb} to India · 12 kg`, qty:1, rate:i.total, amount:i.total}], subtotal:i.total, tax_rate:0, tax:0 }, discounts: globalThis.__disc || [], payments: i.paid ? [{ receipt_no:'RCT-ALFSLL-000080', method:'cash', received_at:T(1), amount:i.paid }] : [], branch:{ branch_name:'Al-Farha Cargo Salalah', address:'Al Saada St, Salalah', phone_number:'+968 23290000' }, points_used: [], loyalty: { active: true, balance: 420, year_points: 420, tier: 'Gold', bonus: 25, next_tier: 'Platinum', next_at: 1000, point_value: { OMR: 0.01 }, min_redeem: 100, earn_rate: { OMR: 1 } } }); }
     if (v === 'payments') return send({ payments: [{ id:1, receipt_no:'RCT-ALFSLL-000090', invoices:{ invoice_no:'INV-ALFSLL-000098', awb:'311000041' }, customer_name:'Abdul Rahman', method:'cash', received_at:T(0), received_by_name:'Ali', currency:'OMR', amount:21.6 }, { id:2, receipt_no:'RCT-ALFSLL-000089', invoices:{ invoice_no:'INV-ALFSLL-000097' }, customer_name:'Fathima S.', method:'card', reference:'POS 7781', received_at:T(1), currency:'OMR', amount:20, void:false }, { id:3, receipt_no:'RCT-ALFSLL-000088', invoices:null, customer_name:'Walk-in', method:'cash', received_at:T(2), currency:'OMR', amount:5, void:true, void_reason:'entered twice' }] });
     if (v === 'awb_weights') { const W = { '31216414': 17.7, '32216415': 28.7, '311000041': 12 }; return send({ rows: (u.searchParams.get('awbs') || '').split(',').filter(a => W[a]).map(a => ({ awb: a, weight: W[a] })) }); }
     const cats = [['5000','Carrier / agent charges'],['5300','Fuel & local transport'],['5500','Office & packing supplies'],['5900','Other expenses']].map(([code,name])=>({code,name}));
@@ -663,12 +673,18 @@ http.createServer((req, res) => {
     events: [{status:'Departed Facility in DUBAI',status_code:null,source:'carrier_api',event_at:new Date().toISOString(),location:'Dubai',created_by_name:'Carrier sync',remark:'SMSA'},{status:'Handed to Forwarding Agent',status_code:'HANDED_TO_AGENT',event_at:new Date(Date.now()-5e6).toISOString(),location:'SLL',created_by_name:'Ali',remark:'Agent: SMSA / 290012345'},{status:'Sorting in Progress',status_code:'SORTING',event_at:new Date(Date.now()-9e7).toISOString(),location:'SLL',created_by_name:'Ali'},{status:'Shipment Booked',status_code:'BOOKED',event_at:new Date(Date.now()-1e8).toISOString(),location:'SLL',created_by_name:'Ali',remark:'Imported from alfarhaonline'}] }));
   if (u.pathname === '/api/bookings' && req.method !== 'GET' && req.method !== 'POST') return send({ success: true, changed: ['weight'], deleted: 'X' });
   if (u.pathname === '/api/bookings' && req.method === 'POST') { let b=''; req.on('data',c=>b+=c); req.on('end',()=>{ const j=JSON.parse(b);
+    if (j.action === 'discount') {
+      const inv = (globalThis.__money ||= {})[j.awb]; if (!inv) { res.statusCode = 400; return send({ error: 'This shipment has no invoice yet.' }); }
+      const amt = +j.amount || inv.balance; if (amt > inv.balance + 0.0005) { res.statusCode = 400; return send({ error: 'The discount is more than what is still due.' }); }
+      inv.paid += amt; inv.discount = (inv.discount || 0) + amt; inv.balance = Math.round((inv.total - inv.paid) * 1000) / 1000;
+      return send({ success: true, discount: { amount: amt }, money: { status: inv.balance <= 0 ? 'paid' : 'partial', invoice: inv } });
+    }
     if (j.action === 'payment') {          // sample payment: the shipment's invoice (kept while the server runs)
       const M = globalThis.__money ||= {}; let inv = M[j.awb];
       if (!inv) { if (!(+j.charge > 0)) { res.statusCode = 400; return send({ error: 'This shipment has no invoice yet — enter the charge first.' }); } inv = M[j.awb] = { id: 9, invoice_no: 'INV-ALFSLL-000009', currency: 'OMR', total: +j.charge, paid: 0, balance: +j.charge, status: 'unpaid' }; }
       const amt = +j.amount || 0;
       if (amt > inv.balance + 0.0005) { res.statusCode = 400; return send({ error: `That is more than the balance (OMR ${inv.balance.toFixed(3)}).` }); }
-      inv.paid += amt; inv.balance = Math.round((inv.total - inv.paid) * 1000) / 1000;
+      inv.paid += amt; if (j.discount_rest) { inv.discount = (inv.discount || 0) + inv.total - inv.paid; inv.paid = inv.total; } inv.balance = Math.round((inv.total - inv.paid) * 1000) / 1000;
       return send({ success: true, money: { status: inv.balance <= 0 ? 'paid' : inv.paid > 0 ? 'partial' : 'unpaid', invoice: inv }, receipt: amt > 0 ? { receipt_no: 'RCT-ALFSLL-000031' } : null });
     }
     // the real mapping (connectors.js) on the order the updated API document shows
@@ -681,6 +697,9 @@ http.createServer((req, res) => {
       j.order_no, { branch_code: 'ALFSLL', location: 'Salalah' }) })); return; }
     if (j.action==='cartons') { const m = j.cartons.map(c => ({ kind: 'material', ...c, amount: c.qty * c.rate })), s = m.reduce((t, c) => t + c.amount, 0); globalThis.__cartons = [{ kind: 'freight', qty: 1, rate: 58.4 - s, amount: 58.4 - s }, ...m]; return send({ success: true, cartons: s }); }
     if (j.action==='esign_send') { const e = (globalThis.__esign ||= {})[j.awb] = { state: 'waiting', sent_at: new Date().toISOString(), sent_by: 'Test User' }; return send({ phone: '+96890000000', message: 'Sign here', link: 'https://example.test/s/x', esign: e }); }
+    if (j.action==='create' && j.auto_ref) { const t = (j.charge_lines || []).reduce((s, l) => s + l.qty * l.rate, 0), p = j.pay_status === 'full' ? t : j.pay_status === 'partial' ? +j.paid_amount : 0, d = j.discount_rest ? t - p : 0;   // its money, so a payment or discount can follow
+      const inv = (globalThis.__money ||= {})['311000001'] = { id: 12, invoice_no: 'INV-ALFSLL-000384', currency: 'OMR', issued_at: new Date().toISOString(), total: t, paid: p + d, discount: d, balance: Math.round((t - p - d) * 1000) / 1000, status: 'partial' };
+      return send({ result: 'imported', awb: '311000001', got: j, invoice: inv, money: { status: inv.balance <= 0 ? 'paid' : p ? 'partial' : 'unpaid', invoice: inv } }); }
     if (j.action==='create') return send({ result:'imported', awb: j.auto_ref ? '311000001' : j.awb, got: j });
     if (j.action==='create_many') return send({ results: j.rows.map(r=>({awb:r.awb,result:'imported'})) });
     send({ results: j.order_nos.map((o,i)=> o.startsWith('BAD') ? {order_no:o,result:'error',error:'Order not found (HTTP 404).'} : {order_no:o,awb:o,result: i%2?'refreshed':'imported',consignee:'Fathima S.',dest_country:'India',weight:12.5,pieces:3}) }); }); return; }

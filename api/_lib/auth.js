@@ -1,5 +1,7 @@
 // File: api/_lib/auth.js — shared session check for all API routes (files under _lib are not routes on Vercel)
 
+import { noteStaffDevice } from './visits.js';
+
 export const ROLES = ['super_admin', 'head_office', 'branch_manager', 'staff'];
 export const ADMIN_ROLES = ['super_admin', 'head_office'];
 
@@ -78,6 +80,7 @@ export async function getSession(req) {
     if (process.env.NODE_TEST_CONTEXT && !process.env.SESSION_CACHE) return session;   // tests swap users per case
     if (sessions.size > 500) sessions.clear();
     sessions.set(authHeader, { session, until: Date.now() + SESSION_TTL_MS });
+    await noteStaffDevice(req);   // so staff are not counted as visitors of the tracking site
     return session;
 }
 

@@ -10,7 +10,7 @@ import { openPrintMenu } from './PrintBooking';
 import { useSignOnline } from './SignOnline';
 import { api } from '../lib/api';
 import { openPacking } from './PackingList';
-import { openPayment, type Money } from './PaymentDialog';
+import { openPayment, received, type Money } from './PaymentDialog';
 import { closeMenu, openMenu } from './RowMenu';
 import { useLive } from '../lib/live';
 import { toast } from '../lib/toast';
@@ -232,9 +232,10 @@ export function ShipmentDrawer({ awb, version = 0, onClose, actions }: { awb: st
                         <section className="sc-sec" data-payment data-pay-status={money?.status || 'none'}>
                             {inv ? <>
                                 {kv(`Payment, ${inv.invoice_no}`, `${inv.currency} ${amount(inv.total, inv.currency)}`)}
-                                {inv.balance > 0.0005 && kv('Paid', `${inv.currency} ${amount(inv.paid, inv.currency)}`)}
+                                {(inv.balance > 0.0005 || !!inv.discount) && kv('Paid', `${inv.currency} ${amount(received(inv), inv.currency)}`)}
+                                {!!inv.discount && kv('Discount', `${inv.currency} ${amount(inv.discount, inv.currency)}`)}
                                 {inv.balance > 0.0005 ? <div className="sc-kv due"><span>To collect</span><b>{`${inv.currency} ${amount(inv.balance, inv.currency)}`}</b></div>
-                                    : <div className="sc-kv full"><span>Paid in full</span><b><Icon name="check" cls="w-5 h-5" /></b></div>}
+                                    : <div className="sc-kv full"><span>{inv.discount ? 'Nothing left to pay' : 'Paid in full'}</span><b><Icon name="check" cls="w-5 h-5" /></b></div>}
                             </> : kv('Payment', 'No charge yet')}
                             {b.amount != null && (!inv || Math.abs(+b.amount - inv.total) > 0.0005) && kv('Charge', b.amount)}
                             {b.amount == null && b.declared_value != null && kv('Declared value', b.declared_value)}

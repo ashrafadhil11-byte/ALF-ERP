@@ -194,11 +194,11 @@ const rpcCall = async (fn, args) => {
 
 /** the shipment's invoice (not void) with total / paid / balance → { status: 'paid' | 'partial' | 'unpaid' | 'none', invoice } */
 export async function bookingMoney(awb) {
-    const r = await fetch(`${rest()}/invoices?awb=eq.${encodeURIComponent(awb)}&status=neq.void&select=id,invoice_no,currency,total,paid,balance,status,issued_at&order=issued_at.desc&limit=1`, { headers: serviceHeaders() });
+    const r = await fetch(`${rest()}/invoices?awb=eq.${encodeURIComponent(awb)}&status=neq.void&select=id,invoice_no,currency,total,paid,discount,balance,status,issued_at&order=issued_at.desc&limit=1`, { headers: serviceHeaders() });
     const inv = (r.ok ? await r.json() : [])[0] || null;
     if (!inv) return { status: 'none', invoice: null };
-    const total = r3(inv.total), paid = r3(inv.paid), balance = r3(inv.balance);
-    return { status: balance <= 0 && total > 0 ? 'paid' : paid > 0 ? 'partial' : 'unpaid', invoice: { ...inv, total, paid, balance } };
+    const total = r3(inv.total), paid = r3(inv.paid), balance = r3(inv.balance), discount = r3(inv.discount);   // paid includes the discount
+    return { status: balance <= 0 && total > 0 ? 'paid' : paid > 0 ? 'partial' : 'unpaid', invoice: { ...inv, total, paid, balance, discount } };
 }
 
 /**
@@ -235,7 +235,7 @@ export async function applyCardFee(call, payment, pct, userName) {
     return call('payment_card_fee', { p_payment_id: payment.id, p_pct: p, p_user_name: userName });
 }
 
-export async function bookingPayment({ booking, branch, userName, amount, method, reference, charge, account, required = true, roundOff = false, roundOffBig = false, cardFee = null }) {
+export async function bookingPayment({ booking, branch, userName, amount, method, reference, charge, account, required = true, roundOff = false, roundOffBig = false, cardFee = null, discount = '' }) {
     let money = await bookingMoney(booking.awb);
     if (!money.invoice) {
         const c = r3(charge);
@@ -254,9 +254,19 @@ export async function bookingPayment({ booking, branch, userName, amount, method
         if (!['cash', 'card', 'bank'].includes(m)) throw Object.assign(new Error('Choose cash, card or bank transfer.'), { status: 400 });
         const acct = pickPayAccount(m === 'cash' ? [] : await receiveAccounts(branch.branch_code), m, account, required);
         // round-off: the small leftover is written off and the invoice is paid in full (payment_record_round)
-        receipt = await rpcCall(roundOff ? 'payment_record_round' : 'payment_record', { p_invoice_id: money.invoice.id, p_amount: amt, p_method: m, p_reference: String(reference || '').trim().slice(0, 80) || null, p_user_name: userName, p_account: acct, ...(roundOff && roundOffBig ? { p_big: true } : {}) });
+        // discount (the reason): what is left after this payment is given as a discount (payment_record_discount)
+        receipt = await rpcCall(discount ? 'payment_record_discount' : roundOff ? 'payment_record_round' : 'payment_record', { p_invoice_id: money.invoice.id, p_amount: amt, p_method: m, p_reference: String(reference || '').trim().slice(0, 80) || null, p_user_name: userName, p_account: acct, ...(discount ? { p_reason: discount } : roundOff && roundOffBig ? { p_big: true } : {}) });
         if (m === 'card') { const fee = await applyCardFee(rpcCall, receipt, cardFee, userName); if (fee) receipt = { ...receipt, card_fee: fee.card_fee, card_fee_pct: fee.card_fee_pct }; }
         money = await bookingMoney(booking.awb);
     }
     return { money, receipt };
+}
+
+export const discountReason = (v) => String(v || '').trim().slice(0, 200);
+/** gives (part of) what is still due on a shipment as a discount; no amount = all of it */
+export async function bookingDiscount({ awb, userName, amount, reason }) {
+    const { invoice } = await bookingMoney(awb);
+    if (!invoice) throw Object.assign(new Error('This shipment has no invoice yet.'), { status: 400 });
+    const discount = await rpcCall('invoice_discount', { p_invoice_id: invoice.id, p_amount: amount === '' || amount == null ? null : r3(amount), p_reason: discountReason(reason), p_user_name: userName });
+    return { discount, money: await bookingMoney(awb) };
 }

@@ -41,6 +41,7 @@ import todos from './_routes/todos.js';
 import track from './_routes/track.js';
 import transfers from './_routes/transfers.js';
 import users from './_routes/users.js';
+import visitors from './_routes/visitors.js';
 import warehouse from './_routes/warehouse.js';
 
 const ROUTES = {
@@ -82,6 +83,7 @@ const ROUTES = {
     track,
     transfers,
     users,
+    visitors,
     warehouse
 };
 

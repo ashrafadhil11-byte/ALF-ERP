@@ -23,7 +23,7 @@
 //   PATCH  { awb, fields }                edit details (logged on the timeline)
 //   DELETE ?awb=XXX                       delete (managers and admins only)
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
-import { autoInvoice, bookingMoney, bookingPayment, pickPayAccount, receiveAccounts } from '../_lib/accounts.js';
+import { autoInvoice, bookingDiscount, bookingMoney, bookingPayment, discountReason, pickPayAccount, receiveAccounts } from '../_lib/accounts.js';
 import { callApi, loadIntegration } from '../_lib/integrations/http.js';
 import CONNECTORS, { alfarhaPayment, alfarhaBoxes, alfarhaItems, packedItems } from '../_lib/integrations/connectors.js';
 import { cleanOrderNo, cleanFields } from '../_lib/booking-map.js';
@@ -46,6 +46,8 @@ const DELIVERED_DAYS = 30;   // the Delivered list keeps a shipment this long af
 // countries staff type in short; every other name is matched as it is typed
 const COUNTRY_SHORT = { UAE: 'United Arab Emirates', KSA: 'Saudi Arabia', US: 'United States', USA: 'United States', AMERICA: 'United States', UK: 'United Kingdom', ENGLAND: 'United Kingdom' };
 
+/** why what is left after a payment is given as a discount */
+const restReason = (b) => discountReason(b.discount_reason) || 'Agreed when paying';
 class UserError extends Error {
     constructor(message, status = 400) { super(message); this.status = status; }
 }
@@ -191,7 +193,7 @@ export default async function handler(req, res) {
                 const { raw, ...booking } = found;
                 const one = async (path) => { const r = await fetch(`${rest}/${path}`, { headers: serviceHeaders() }); if (!r.ok) throw new UserError('Could not load the booking to print. Try again.', 500); return (await r.json())[0] || null; };
                 const [invoice, branch] = await Promise.all([
-                    one(`invoices?awb=eq.${enc(booking.awb)}&status=neq.void&select=invoice_no,issued_at,currency,lines,subtotal,tax,tax_rate,total,created_by_name&order=issued_at.desc&limit=1`),
+                    one(`invoices?awb=eq.${enc(booking.awb)}&status=neq.void&select=invoice_no,issued_at,currency,lines,subtotal,tax,tax_rate,total,discount,created_by_name&order=issued_at.desc&limit=1`),
                     one(`branches?branch_code=eq.${enc(booking.booked_branch || booking.branch_code)}&select=branch_name,address,phone_number,currency,location,country&limit=1`)
                 ]);
                 return res.status(200).json({ booking, invoice, branch });
@@ -316,9 +318,16 @@ export default async function handler(req, res) {
             const booking = await findBooking(body.awb);
             const branch = await loadBranch(booking.branch_code);
             try {
-                const out = await bookingPayment({ booking, branch, userName, amount: body.amount, method: body.method, reference: body.reference, charge: body.charge, account: body.pay_account, roundOff: body.round_off === true, roundOffBig: body.round_off_big === true, cardFee: body.card_fee_pct });
+                const out = await bookingPayment({ booking, branch, userName, amount: body.amount, method: body.method, reference: body.reference, charge: body.charge, account: body.pay_account, roundOff: body.round_off === true, roundOffBig: body.round_off_big === true, cardFee: body.card_fee_pct, discount: body.discount_rest === true ? restReason(body) : '' });
                 return res.status(200).json({ success: true, ...out });
             } catch (e) { throw new UserError(e.message, e.status || 400); }
+        }
+
+        // ---------------- DISCOUNT (the balance, or part of it, also after a payment was recorded) ----------------
+        if (req.method === 'POST' && body.action === 'discount') {
+            const booking = await findBooking(body.awb);
+            try { return res.status(200).json({ success: true, ...(await bookingDiscount({ awb: booking.awb, userName, amount: body.amount, reason: body.reason })) }); }
+            catch (e) { throw new UserError(e.message, e.status || 400); }
         }
 
         // ---------------- CARTONS inside an Al-Farha Online total ----------------
@@ -457,7 +466,7 @@ export default async function handler(req, res) {
                 fields: { ...fields, pay_account: payAccount, card_fee_pct: fromApi && !asked ? null : body.card_fee_pct, payment_method: payStatus === 'full' ? method : (['credit', 'pay_on_delivery'].includes(method) ? method : 'credit') } });
             let payment_error = null;
             if (acc.invoice && payStatus === 'partial') {
-                try { await bookingPayment({ booking: { ...fields, awb: out.awb || awb }, branch, userName, amount: body.paid_amount, method, account: body.pay_account, required: !fromApi || asked, cardFee: fromApi && !asked ? null : body.card_fee_pct }); }
+                try { await bookingPayment({ booking: { ...fields, awb: out.awb || awb }, branch, userName, amount: body.paid_amount, method, account: body.pay_account, required: !fromApi || asked, cardFee: fromApi && !asked ? null : body.card_fee_pct, discount: asked && body.discount_rest === true ? restReason(body) : '' }); }
                 catch (e) { payment_error = e.message; }
             }
             await saveSenderEmail(out.awb || awb, body.shipper_email);

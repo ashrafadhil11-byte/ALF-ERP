@@ -20,6 +20,7 @@ import { fromSaved, type SavedPrint } from '../../lib/printDocs/saved';
 import { SERVICES } from '../../lib/services';
 import { session } from '../../lib/session';
 import { beep, toast } from '../../lib/toast';
+import { useBooking } from './FetchOrder';
 import { bankNeed, enterNext, F, focusField, Grow, Missing, NO_PAY, payBody, PayFields, payMethod, payNeed, payText, Pick, SavedDialog, SECTIONS, type Need, type Saved } from './parts';
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -71,6 +72,7 @@ export function OnlineOrder({ order, intake: arrives }: { order: string; intake:
     };
     const fetchOther = (code = other) => { const no = code.replace(/\s+/g, '').toUpperCase(); if (no) open(`?order=${encodeURIComponent(no)}&intake=${arrives}`); else document.getElementById('otherOrder')?.focus(); };
     const [saved, setSaved] = useState<Saved | null>(null);
+    const book = useBooking();
 
     const main = 'flex-1 min-w-0 bg-white rounded-[2.5rem] shadow-[0_20px_60px_-15px_rgba(0,0,0,0.05)] p-5 lg:p-8 flex flex-col relative z-10 border border-white';
     const head = (say: React.ReactNode) => <div className="oh">
@@ -82,7 +84,7 @@ export function OnlineOrder({ order, intake: arrives }: { order: string; intake:
             <button type="button" className="lk" onClick={() => open('')}>New booking instead</button>
         </div>
     </div>;
-    return <AppFrame mainClassName={main} after={<SavedDialog saved={saved} open={!!saved} />}>
+    return <AppFrame mainClassName={main} after={<SavedDialog saved={saved} open={!!saved} fetchNext={() => book(`?fetch=1&intake=${arrives}&last=${encodeURIComponent(saved!.booking.awb || '')}`)} />}>
         <div className="bk">
             {got ? <OrderForm key={order} order={order} arrives={arrives} got={got} head={head} formRef={form} branches={branches} cargoTypes={cargoTypes} types={types} branchCode={branchCode || ''} onBranch={isAdmin ? pickBranch : undefined} onSaved={setSaved} />
                 : <>{head(null)}

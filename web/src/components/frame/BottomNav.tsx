@@ -1,6 +1,7 @@
 // Phones / tablets: app-style bottom navigation (hidden on desktop, where the sidebar shows).
 // Home · Shipments · Scan · Book · Chat. The full menu is the ☰ at the top left, so it is not repeated here.
 import { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import type { PageFile } from '../../lib/pages';
@@ -36,27 +37,52 @@ export function BottomNav({ current }: { current: PageFile | undefined }) {
         const isField = (el: EventTarget | null) => el instanceof HTMLElement
             && (el.matches('textarea, select, [contenteditable]:not([contenteditable="false"])') || (el instanceof HTMLInputElement && !NOT_TEXT.includes(el.type)));
         const vv = window.visualViewport;
+        let up = false;   // the on-screen keyboard is open
         const sync = () => {
             if (!vv) return;
             const s = document.documentElement.style;
             s.setProperty('--vv-h', `${Math.round(vv.height)}px`);
             s.setProperty('--vv-top', `${Math.round(vv.offsetTop)}px`);
         };
+        // iPhones say nothing when the text box disappears with its page, and can leave the page shifted after the keyboard closes
+        // (this bar then sits too low, its labels cut): show the bar again, and scroll one step and back so it returns to its place
+        const settle = () => {
+            document.body.removeAttribute('data-typing');
+            requestAnimationFrame(() => { const y = window.scrollY; window.scrollTo(window.scrollX, y + 1); window.scrollTo(window.scrollX, y); sync(); });
+        };
+        const resized = () => {
+            sync();
+            if (!vv || vv.scale > 1.05) return;
+            const now = window.innerHeight - vv.height > 120;
+            if (up && !now) settle();
+            up = now;
+        };
+        const check = () => { if (document.body.hasAttribute('data-typing') && !isField(document.activeElement)) settle(); };
         const on = (e: FocusEvent) => { if (isField(e.target)) { document.body.setAttribute('data-typing', ''); sync(); } };
         // focus moving from one box to the next keeps the keyboard up
-        const off = () => setTimeout(() => { if (!isField(document.activeElement)) document.body.removeAttribute('data-typing'); }, 60);
+        const off = () => setTimeout(check, 60);
+        // a tap on a box that still has the cursor opens the keyboard again without a new focus
+        const tap = (e: Event) => { if (isField(e.target) && e.target === document.activeElement) document.body.setAttribute('data-typing', ''); else setTimeout(check, 60); };
         document.addEventListener('focusin', on);
         document.addEventListener('focusout', off);
-        vv?.addEventListener('resize', sync);
+        document.addEventListener('pointerup', tap);
+        vv?.addEventListener('resize', resized);
         vv?.addEventListener('scroll', sync);
         return () => {
             document.removeEventListener('focusin', on);
             document.removeEventListener('focusout', off);
-            vv?.removeEventListener('resize', sync);
+            document.removeEventListener('pointerup', tap);
+            vv?.removeEventListener('resize', resized);
             vv?.removeEventListener('scroll', sync);
             document.body.removeAttribute('data-typing');
         };
     }, []);
+    // another page: the text box that had the cursor is gone
+    const { key } = useLocation();
+    useEffect(() => {
+        const t = setTimeout(() => { const a = document.activeElement; if (!a || a === document.body) document.body.removeAttribute('data-typing'); }, 80);
+        return () => clearTimeout(t);
+    }, [key]);
     return (
         <nav id="bottom-nav" aria-label="Main" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
             className="lg:hidden fixed bottom-0 inset-x-0 z-50 bg-white/95 backdrop-blur border-t border-gray-100 shadow-[0_-10px_30px_-12px_rgba(0,0,0,0.12)]">
@@ -81,7 +107,7 @@ export function BottomNav({ current }: { current: PageFile | undefined }) {
                             </button>);
                     }
                     return it.book
-                        ? <button key={it.label} type="button" onClick={openBook} className={cls}>{ic(it.d)}{it.label}</button>
+                        ? <button key={it.label} type="button" onClick={() => openBook()} className={cls}>{ic(it.d)}{it.label}</button>
                         : <PageLink key={it.label} page={it.page!} className={cls} aria-current={active ? 'page' : undefined}>{ic(it.d)}{it.label}</PageLink>;
                 })}
             </div>

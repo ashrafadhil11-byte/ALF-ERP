@@ -10,10 +10,10 @@
 // GET  ?view=statement&party=ID&from&to[&branch]   an agent / supplier's statement of account: bills (what we owe) and
 //                                                  payments, opening balance and running balance, per currency
 // GET  ?view=overview|invoices|invoice&id|payments|expenses|balances|cash&date|rates|ledger&from&to|journal   [&branch]
-// POST { action: invoice | payment | invoice_void | payment_void | expense | expense_void | cash_close | cash_reopen (admins)
+// POST { action: invoice | payment | discount | discount_void | invoice_void | payment_void | expense | expense_void | cash_close | cash_reopen (admins)
 //                | rate_save | rate_delete | account_save | journal, ... }
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
-import { pickCard, priceFor, quoteShipment, servicePrices, cleanLines, PAY_MAP, pickPayAccount, applyCardFee } from '../_lib/accounts.js';
+import { pickCard, priceFor, quoteShipment, servicePrices, cleanLines, PAY_MAP, pickPayAccount, applyCardFee, discountReason } from '../_lib/accounts.js';
 import { serviceOf } from '../_lib/services.js';
 import { addDaybooks, countDenominations, keepsMaterials, mergeClosings } from '../_lib/daybook.js';
 import { branchMaterials } from '../_lib/cartons.js';
@@ -206,10 +206,11 @@ export default async function handler(req, res) {
             }
             if (view === 'invoice') {
                 const inv = own((await get(`invoices?id=eq.${enc(q.id)}&select=*`))[0]);
-                const [payments, br, points, loyalty] = await Promise.all([get(`payments?invoice_id=eq.${inv.id}&select=*&order=received_at.asc`), get(`branches?branch_code=eq.${enc(inv.branch_code)}&select=branch_name,address,phone_number`),
+                const [payments, br, points, loyalty, discounts] = await Promise.all([get(`payments?invoice_id=eq.${inv.id}&select=*&order=received_at.asc`), get(`branches?branch_code=eq.${enc(inv.branch_code)}&select=branch_name,address,phone_number`),
                     get(`loyalty_ledger?invoice_id=eq.${inv.id}&kind=eq.redeem&select=id,points,amount,created_at,created_by_name`),
-                    inv.customer_id ? rpc('loyalty_status', { p_customer: inv.customer_id }).catch(() => null) : null]);
-                return res.status(200).json({ invoice: inv, payments, branch: br[0] || null, points_used: points, loyalty });
+                    inv.customer_id ? rpc('loyalty_status', { p_customer: inv.customer_id }).catch(() => null) : null,
+                    get(`invoice_discounts?invoice_id=eq.${inv.id}&select=id,amount,reason,created_at,created_by_name,void,void_reason&order=id`)]);
+                return res.status(200).json({ invoice: inv, payments, branch: br[0] || null, points_used: points, loyalty, discounts });
             }
             if (view === 'payments') {
                 return res.status(200).json({ payments: await get(`payments?received_at=gte.${from}&received_at=lt.${enc(nextDay(to))}${bf(branch)}&select=*,invoices(invoice_no,awb)&order=received_at.desc&limit=300`) });
@@ -482,12 +483,21 @@ export default async function handler(req, res) {
             }
             case 'payment': {
                 const inv = own((await get(`invoices?id=eq.${enc(b.invoice_id)}&select=id,branch_code`))[0]);
-                const out = await rpc(b.round_off === true ? 'payment_record_round' : 'payment_record', { p_invoice_id: inv.id, p_amount: num(b.amount), p_method: PAY_MAP[b.method] || b.method, p_reference: b.reference || null, p_user_name: userName,
+                const out = await rpc(b.discount_rest === true ? 'payment_record_discount' : b.round_off === true ? 'payment_record_round' : 'payment_record', { p_invoice_id: inv.id, p_amount: num(b.amount), p_method: PAY_MAP[b.method] || b.method, p_reference: b.reference || null, p_user_name: userName,
                     p_account: await bankFor(inv.branch_code, b.method, b.pay_account),
                     // a round-off above the small-difference limit, confirmed on screen ("there is a big difference")
-                    ...(b.round_off === true && b.round_off_big === true ? { p_big: true } : {}) });
+                    ...(b.discount_rest === true ? { p_reason: discountReason(b.discount_reason) || 'Agreed when paying' } : b.round_off === true && b.round_off_big === true ? { p_big: true } : {}) });
                 if ((PAY_MAP[b.method] || b.method) === 'card') out.card = await applyCardFee(rpc, out, b.card_fee_pct, userName);
                 return res.status(200).json({ success: true, ...out });
+            }
+            // the balance, or part of it, given as a discount (no cash moves); taken back with a reason
+            case 'discount': {
+                const inv = own((await get(`invoices?id=eq.${enc(b.invoice_id)}&select=id,branch_code`))[0]);
+                return res.status(200).json({ success: true, ...(await rpc('invoice_discount', { p_invoice_id: inv.id, p_amount: num(b.amount), p_reason: b.reason || '', p_user_name: userName })) });
+            }
+            case 'discount_void': {
+                own((await get(`invoice_discounts?id=eq.${enc(b.id)}&select=id,branch_code`))[0]);
+                return res.status(200).json({ success: true, ...(await rpc('invoice_discount_void', { p_id: +b.id, p_reason: b.reason || '', p_user_name: userName })) });
             }
             case 'loyalty_redeem': {
                 const inv = own((await get(`invoices?id=eq.${enc(b.invoice_id)}&select=id,branch_code`))[0]);

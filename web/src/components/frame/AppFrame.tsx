@@ -22,6 +22,7 @@ import { CartonsHost } from '../Cartons';
 import { WhatsAppChooser } from '../WhatsAppChooser';
 import { InstallCard } from '../InstallCard';
 import { OfflineBar } from './OfflineBar';
+import { ShortcutHost } from '../Shortcuts';
 
 // phones / tablets: the big title under the top-bar buttons (Home shows the greeting instead)
 function phoneTitle(current?: PageFile) {
@@ -111,6 +112,7 @@ export function AppFrame({ children, mainClassName = MAIN_CLASS, onSearch, after
             <ProfileDrawer open={profileOpen} onClose={() => setProfileOpen(false)} />
             <CheckInReminder ck={ck} onAttendancePage={current === 'attendance.html'} />
             <OfflineBar />
+            <ShortcutHost />
             {current === 'super-dashboard.html' && <InstallCard />}
         </>
     );

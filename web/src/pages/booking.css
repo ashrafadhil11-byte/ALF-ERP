@@ -63,10 +63,10 @@
 .bk .bt td.miss { border-color: #C2410C; box-shadow: 0 1px 0 #C2410C; } .bk .bt td.miss input::placeholder { color: #B42318; font-weight: 700; }
 .bk .bt .k { width: 26px; color: #5F6675; font-weight: 500; font-size: 13px; } .bk .bt .wide { width: 26%; } .bk .bt .cp { width: 66px; } .bk .bt .n { text-align: right; font-variant-numeric: tabular-nums; }
 .bk .bt .x { width: 38px; padding: 0; } .bk .bt .x button { width: 38px; height: 40px; display: grid; place-items: center; color: #5F6675; } .bk .bt .x button:hover { color: #B42318; }
-.bk .ct .wide { width: 52%; } .bk .ct :is(td, th):nth-child(n+2):nth-child(-n+4) { text-align: right; } .bk .ct td .field { text-align: right; } .bk .ct td b { font-weight: 700; font-variant-numeric: tabular-nums; }
+.bk .ct .wide { width: 52%; } .bk .ct :is(td, th):nth-child(n+2):nth-child(-n+4) { text-align: right; } .bk .ct td .field { text-align: right; } .bk .ct td small.no { display: block; margin: -8px 0 6px; } .bk .ct td b { font-weight: 700; font-variant-numeric: tabular-nums; }
 .bk .ct .err, .bk .ct .no { font-size: 12px; margin: -4px 0 8px; }
 .bk .ob .wide { width: auto; } .bk .ob .kg { width: 88px; }
-.bk .ad { display: flex; flex-wrap: wrap; gap: 4px 26px; margin-top: 8px; } .bk .ad select { font-weight: 700; color: #703280; background: none; border: 0; height: 40px; cursor: pointer; width: 150px; margin-left: -4px; } .bk .ad select option { color: #111827; font-weight: 500; } .bk .ad select:disabled { color: #6B7280; cursor: default; }
+.bk .ad { display: flex; flex-wrap: wrap; gap: 4px 26px; margin-top: 8px; } .bk .ad select { appearance: none; -webkit-appearance: none; font-weight: 700; color: #703280; background: none; border: 0; height: 40px; cursor: pointer; width: 150px; margin-left: -4px; } .bk .ad select option { color: #111827; font-weight: 500; } .bk .ad select:disabled { color: #6B7280; cursor: default; }
 
 /* total and buttons */
 .bk .foot { display: flex; align-items: center; gap: 20px; } .bk .say { flex: 1; min-width: 0; color: #4B5563; line-height: 1.6; } .bk .say b { color: #111827; font-weight: 800; }
@@ -93,9 +93,12 @@
 .bk .inv { margin-bottom: 12px; } .bk .inv .field { font-size: 22px !important; font-weight: 800 !important; letter-spacing: -.03em; }
 
 /* saved */
+.bk-done .ic { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 10px; background: #F4F0F7; color: #703280; } .bk-done .ic.wa { background: #EAF7EF; color: #15803D; } .bk-done .ic.pay { background: #FEF3F0; color: #B5432F; }
+.bk-done .tx { flex: 1; min-width: 0; line-height: 1.35; } .bk-done .tx small { display: block; } .bk-done .ac button:hover .tx, .bk-done .ac a:hover .tx { color: #703280; }
+.bk-done .nx { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; } .bk-done .nx .sv { display: inline-flex; align-items: center; justify-content: center; gap: 9px; } .bk-done .nx .lk { font-weight: 700; color: #703280; min-height: 44px; }
 .ui-modal .panel.bk-done { max-width: 660px; padding: 30px; color: #111827; font-size: 13px; } .bk-done h2 { font-size: 24px; font-weight: 800; letter-spacing: -.03em; line-height: 1.25; overflow-wrap: anywhere; } .bk-done h2 + p { color: #5F6675; margin-top: 4px; }
 .bk-done .ac { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 34px; margin: 20px 0 24px; } .bk-done h3 { font-weight: 700; color: #703280; padding-bottom: 8px; border-bottom: 1px solid #DFE1E7; }
-.bk-done .ac button, .bk-done .ac a { display: flex; flex-direction: column; justify-content: center; width: 100%; min-height: 46px; text-align: left; font-size: 15px; font-weight: 700; border-bottom: 1px solid #ECECF0; } .bk-done .ac small { font-size: 12px; font-weight: 500; color: #5F6675; } .bk-done .ac :is(button, a):hover { color: #703280; } .bk-done .ac button:disabled { opacity: .55; }
+.bk-done .ac button, .bk-done .ac a { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 46px; text-align: left; font-size: 15px; font-weight: 700; border-bottom: 1px solid #ECECF0; } .bk-done .ac small { font-size: 12px; font-weight: 500; color: #5F6675; } .bk-done .ac :is(button, a):hover { color: #703280; } .bk-done .ac button:disabled { opacity: .55; }
 
 @media (max-width: 1400px) { .bk .two:not(.full) { grid-template-columns: minmax(0, 1fr) 250px; gap: 30px; } .bk .sd { padding-left: 24px; } .bk .bl .g.sr { grid-template-columns: repeat(2, minmax(0, 1fr)); } .bk .b1, .bk .b2 { grid-column: span 10; } .bk .b2 .g3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 1260px) { .bk .q1 .bl { grid-column: span 20; } .bk .b1 .g, .bk .b2 .g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

@@ -1,15 +1,16 @@
 // "Book a shipment" (bottom bar, side menu, + menu, phone home, Shipments) opens this popup first:
 //   New booking                 → the counter booking form
 //   From Al-Farha Online        → type or scan the order number, Drop-off / Pickup → the order on one page (booking.html?order=)
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { showDialog } from '../lib/dialogs';
 import { hrefFor, type PageFile } from '../lib/pages';
 import { Icon } from './Icon';
-import { ScanInput } from './fields/Scan';
+import { FetchForm } from './booking/FetchOrder';
 
-export function openBook() {
-    const close = showDialog(() => <BookChoice close={() => close()} />);
+/** step 'online': straight to the order number */
+export function openBook(step: 'pick' | 'online' = 'pick') {
+    const close = showDialog(() => <BookChoice start={step} close={() => close()} />);
 }
 
 /** go to an ERP page (React route or old page) */
@@ -21,28 +22,17 @@ function useGo() {
     };
 }
 
-function BookChoice({ close }: { close: () => void }) {
+function BookChoice({ start, close }: { start: 'pick' | 'online'; close: () => void }) {
     const go = useGo();
-    const [step, setStep] = useState<'pick' | 'online'>('pick');
-    const [order, setOrder] = useState('');
-    const [intake, setIntake] = useState<'drop_off' | 'pickup'>('drop_off');
-    const box = useRef<HTMLInputElement>(null);
+    const [step, setStep] = useState(start);
     useEffect(() => {
         const k = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
         window.addEventListener('keydown', k);
         return () => window.removeEventListener('keydown', k);
     }, [close]);
-    useEffect(() => { if (step === 'online') setTimeout(() => box.current?.focus(), 50); }, [step]);
-
-    const fetchOrder = (v = order) => {
-        const no = v.trim().toUpperCase();
-        if (!no) return;
-        close();
-        go('booking.html', `?order=${encodeURIComponent(no)}&intake=${intake}`);
-    };
 
     const option = (tone: string, icon: Parameters<typeof Icon>[0]['name'], title: string, hint: string, onClick: () => void, id: string) => (
-        <button type="button" onClick={onClick} data-book={id}
+        <button type="button" onClick={onClick} data-book={id} data-key={id === 'new' ? 'N' : 'O'}
             className="w-full text-left flex items-center gap-4 rounded-[1.5rem] bg-[#F8F8FA] hover:bg-[#F1F1F4] p-4 active:scale-[0.98] transition-all">
             <span className={`w-14 h-14 rounded-[1.25rem] flex items-center justify-center flex-shrink-0 ${tone}`}><Icon name={icon} duo cls="w-7 h-7" /></span>
             <span className="flex-1 min-w-0"><span className="block text-[15px] font-extrabold text-gray-900">{title}</span><span className="block text-xs text-gray-400 leading-snug">{hint}</span></span>
@@ -69,14 +59,7 @@ function BookChoice({ close }: { close: () => void }) {
                         {option('bg-[#111827] text-white', 'globe', 'Add from Al-Farha Online', 'An order the customer already placed online', () => setStep('online'), 'online')}
                     </div>
                 ) : (
-                    <form className="flex flex-col gap-3" onSubmit={e => { e.preventDefault(); fetchOrder(); }}>
-                        <div className="seg w-full" role="group" aria-label="How the parcel arrives">
-                            <button type="button" aria-pressed={intake === 'drop_off'} className="flex-1" onClick={() => setIntake('drop_off')}>Drop-off</button>
-                            <button type="button" aria-pressed={intake === 'pickup'} className="flex-1" onClick={() => setIntake('pickup')}>Pickup</button>
-                        </div>
-                        <ScanInput ref={box} mode={code => fetchOrder(code)} inputProps={{ className: 'field font-mono uppercase placeholder:normal-case placeholder:font-sans', placeholder: 'Order number', value: order, onChange: e => setOrder(e.target.value), 'aria-label': 'Al-Farha Online order number', autoComplete: 'off', enterKeyHint: 'go' }} />
-                        <button className="btn btn-dark w-full" disabled={!order.trim()}>Fetch &amp; review</button>
-                    </form>
+                    <FetchForm onGo={close} />
                 )}
             </div>
         </div>

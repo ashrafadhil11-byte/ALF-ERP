@@ -36,7 +36,8 @@ function groups(): Group[] {
         ] },
         { id: 'crm', label: 'Customers', items: [
             ['Customers', 'customers.html', 'users', true, 'profiles · history · points'],
-            ['WhatsApp', 'crm.html', 'whatsapp', true, 'message customers']
+            ['WhatsApp', 'crm.html', 'whatsapp', true, 'message customers'],
+            ['Tracking visitors', 'visitors.html', 'chartLine', isAdmin, 'who opens the tracking site']
         ] },
         { id: 'biz', label: 'Money', items: [
             ['POS', 'pos.html', 'cash', true, 'sell packing materials'],

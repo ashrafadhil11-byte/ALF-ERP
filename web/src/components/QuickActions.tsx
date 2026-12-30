@@ -1,6 +1,6 @@
 // The "+" button at the top right (every page) opens this popup: the everyday jobs as big buttons, chosen by role.
 // Jobs that need a shipment (record payment, find) ask for its number first (type or scan).
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Icon } from './Icon';
 import { Modal } from './Modal';
 import { ScanInput } from './fields/Scan';
@@ -9,11 +9,12 @@ import { openPayment } from './PaymentDialog';
 import { openShipment } from './ShipmentDrawer';
 import { openHelp } from './Guide';
 import { openBook } from './BookChoice';
+import { openShortcuts } from './Shortcuts';
 import { type PageFile } from '../lib/pages';
 import { session } from '../lib/session';
 import type { IconName } from '../lib/icons';
 
-type Tile = { id: string; group: 'ship' | 'money' | 'help'; label: string; hint: string; icon: IconName; tone: string; page?: PageFile; search?: string; ask?: 'pay' | 'track'; farah?: boolean; guide?: boolean };
+type Tile = { id: string; group: 'ship' | 'money' | 'help'; label: string; hint: string; icon: IconName; tone: string; page?: PageFile; search?: string; ask?: 'pay' | 'track'; farah?: boolean; guide?: boolean; keys?: boolean };
 
 const TONES: Record<string, string> = {
     coral: 'bg-[#FFF5F3] text-[#E86D58]', dark: 'bg-[#111827] text-white', green: 'bg-emerald-50 text-emerald-600',
@@ -39,6 +40,7 @@ export function tilesFor({ role, isCashier = false }: { role: string; isCashier?
         manager && { id: 'cash', group: 'money', label: "Close today's cash", hint: 'end of the day', icon: 'cashRegister', tone: 'violet', page: 'accounts.html', search: '?tab=cash' },
         (role === 'super_admin' || isCashier) && { id: 'approvals', group: 'money', label: 'Approvals', hint: 'payment requests', icon: 'sealCheck', tone: 'amber', page: 'main-office.html', search: '?tab=approvals' },
         { id: 'help', group: 'help', label: 'How do I…?', hint: 'step-by-step guides', icon: 'question', tone: 'sky', guide: true },
+        { id: 'keys', group: 'help', label: 'Keyboard shortcuts', hint: 'press ? any time', icon: 'key', tone: 'dark', keys: true },
         { id: 'farah', group: 'help', label: 'Ask Farah', hint: 'AI helper', icon: 'sparkles', tone: 'violet', farah: true }
     ];
     return t.filter(Boolean) as Tile[];
@@ -48,6 +50,12 @@ export function QuickMenu({ open, onClose }: { open: boolean; onClose: () => voi
     const tiles = tilesFor({ role: session.role(), isCashier: session.isCashier() });
     const [ask, setAsk] = useState<Tile['ask'] | null>(null);
     const [awb, setAwb] = useState('');
+    // the keyboard shortcuts F and P (components/Shortcuts.tsx)
+    useEffect(() => {
+        const on = (e: Event) => { setAwb(''); setAsk((e as CustomEvent).detail); };
+        window.addEventListener('alf:ask', on);
+        return () => window.removeEventListener('alf:ask', on);
+    }, []);
     const go = (e?: React.FormEvent) => {
         e?.preventDefault();
         const a = awb.trim().toUpperCase();
@@ -60,7 +68,7 @@ export function QuickMenu({ open, onClose }: { open: boolean; onClose: () => voi
         <span className="min-w-0 text-left"><span className="block text-[13px] font-extrabold text-gray-900 leading-tight">{t.label}</span><span className="block text-[11px] text-gray-400 truncate">{t.hint}</span></span>
     </>;
     const cls = 'quick-tile flex items-center gap-3 bg-white border border-gray-100 hover:border-gray-300 hover:shadow-md rounded-2xl p-3 transition no-underline';
-    const pick = (t: Tile) => { onClose(); if (t.guide) openHelp(); else setAsk(t.ask!); };
+    const pick = (t: Tile) => { onClose(); if (t.guide) openHelp(); else if (t.keys) openShortcuts(); else setAsk(t.ask!); };
 
     return <>
         <Modal id="quickMenu" open={open} onClose={onClose} panelClassName="max-w-3xl">
@@ -75,7 +83,7 @@ export function QuickMenu({ open, onClose }: { open: boolean; onClose: () => voi
                     ? <PageLink key={t.id} page={t.page} search={t.search || ''} className={cls} data-quick={t.id}
                         onClick={t.id === 'book' ? (e => { e.preventDefault(); onClose(); openBook(); }) : onClose}>{inner(t)}</PageLink>
                     : t.farah ? <PageLink key={t.id} page="messages.html" search="?farah=1" className={cls} data-quick={t.id} onClick={onClose}>{inner(t)}</PageLink>
-                        : <button key={t.id} type="button" className={cls} data-quick={t.id} onClick={() => pick(t)}>{inner(t)}</button>)}
+                        : <button key={t.id} type="button" className={`${cls}${t.keys ? ' max-lg:!hidden' : ''}`} data-quick={t.id} onClick={() => pick(t)}>{inner(t)}</button>)}
             </div></div>)}
         </Modal>
         <Modal id="quickAsk" open={ask != null} onClose={() => setAsk(null)} panelClassName="max-w-sm" form={{ onSubmit: go, noValidate: true }}>

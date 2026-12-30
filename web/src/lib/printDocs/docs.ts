@@ -19,7 +19,7 @@ export type Booking = {
     esign?: { at?: string; phone?: string; image?: string | null; line?: string } | null;
 };
 export type InvoiceLine = { description: string; qty: number | string; rate: number | string; amount: number | string };
-export type Invoice = { invoice_no?: string; issued_at?: string; currency?: string; lines: InvoiceLine[]; subtotal?: number | string; tax?: number | string; tax_rate?: number | string; total?: number | string; created_by_name?: string };
+export type Invoice = { invoice_no?: string; issued_at?: string; currency?: string; lines: InvoiceLine[]; subtotal?: number | string; tax?: number | string; tax_rate?: number | string; total?: number | string; /** given after the invoice was made; taken off the total on paper */ discount?: number | string; created_by_name?: string };
 export type Branch = { branch_name?: string; address?: string; phone_number?: string; currency?: string; location?: string; country?: string };
 export type InvoiceCopy = 'pdf' | 'sheet' | 'office';
 export type LabelStyle = 'tag' | 'stub' | 'mini';   // mini: 50 x 25 mm price-label roll
@@ -108,13 +108,14 @@ const boxTable = (rows: BoxRow[], start = 0) => `<table class="tbl"><tr><th>Box<
 function chargesPanel(inv: Invoice, cur: string) {
     const lines = inv.lines || [];
     const sub = inv.subtotal != null ? n(inv.subtotal) : lines.reduce((s, l) => s + n(l.amount), 0);
-    const tax = n(inv.tax), total = inv.total != null ? n(inv.total) : sub + tax;
+    const tax = n(inv.tax), off = n(inv.discount), total = (inv.total != null ? n(inv.total) : sub + tax) - off;
     return `<div>${SH('04', 'CHARGES', 'الرسوم')}
     <table class="tbl"><tr><th>Description<span class="ar">الوصف</span></th><th class="r">Qty<span class="ar">الكمية</span></th><th class="r">Rate<span class="ar">السعر</span></th><th class="r">Amount<span class="ar">المبلغ</span></th></tr>
     ${lines.length ? lines.map(l => `<tr><td style="font-weight:600">${esc(l.description)}</td><td class="r num">${esc(l.qty)}</td><td class="r num">${amt(l.rate, cur)}</td><td class="r num">${amt(l.amount, cur)}</td></tr>`).join('')
         : '<tr><td colspan="4" style="color:var(--mut)">No charge entered</td></tr>'}</table>
     <table class="tot"><tr><td><div class="lab"><span>Subtotal</span><span class="ar">المجموع الفرعي</span></div></td><td class="r num" style="width:30mm">${amt(sub, cur)}</td></tr>
     ${tax ? `<tr><td><div class="lab"><span>VAT ${esc(inv.tax_rate)}%</span><span class="ar">ضريبة القيمة المضافة</span></div></td><td class="r num">${amt(tax, cur)}</td></tr>` : ''}
+    ${off ? `<tr><td><div class="lab"><span>Discount</span><span class="ar">الخصم</span></div></td><td class="r num">- ${amt(off, cur)}</td></tr>` : ''}
     <tr class="gt"><td><div class="lab"><span>Total ${esc(cur)}</span><span class="ar">الإجمالي</span></div></td><td class="r num">${amt(total, cur)}</td></tr></table></div>`;
 }
 
@@ -241,7 +242,7 @@ export function labelHtml(b: Booking, br: Branch, style: LabelStyle): string {
 export function receiptHtml(b: Booking, inv: Invoice | null, br: Branch): string {
     const cur = inv?.currency || br.currency || 'OMR', rows = boxRows(b), mode = cargoMode(b), to = country(b.dest_country, b.dest_country_code), from = country(b.origin_country || br.country);
     const actual = n(b.weight) || rows.reduce((s, x) => s + x.w, 0), vol = rows.reduce((s, x) => s + x.v, 0), charge = n(b.chargeable_weight) || Math.max(actual, vol);
-    const total = inv ? (inv.total != null ? n(inv.total) : (inv.lines || []).reduce((s, l) => s + n(l.amount), 0)) : n((b as any).amount);
+    const off = n(inv?.discount), gross = inv ? (inv.total != null ? n(inv.total) : (inv.lines || []).reduce((s, l) => s + n(l.amount), 0)) : n((b as any).amount), total = gross - off;
     let boxes: string;
     if (rows.length <= 8) boxes = `<table><tr><th>Box</th><th class="r">kg</th><th class="r">L×W×H cm</th><th class="r">Vol kg</th></tr>${rows.map((x, i) => `<tr><td class="num">${p2(i + 1)}</td><td class="r num">${f1(x.w)}</td><td class="r num">${x.d}</td><td class="r num">${x.v.toFixed(2)}</td></tr>`).join('')}</table>`;
     else {
@@ -263,7 +264,8 @@ export function receiptHtml(b: Booking, inv: Invoice | null, br: Branch): string
     <div class="sec"><span>BOXES · ${rows.length}</span><span class="ar">الصناديق</span></div>${boxes}
     <div class="sum"><div>${L('Boxes')}<div class="v num">${rows.length}</div></div><div>${L('Actual')}<div class="v num">${f1(actual)}<small>kg</small></div></div><div class="hot">${L('Charged')}<div class="v num">${esc(+charge.toFixed(2))}<small>kg</small></div></div></div>
     <table class="tot" style="margin-top:2mm">${b.declared_value != null && b.declared_value !== '' ? `<tr><td>Declared value</td><td class="r num">${amt(b.declared_value, cur)} ${esc(cur)}</td></tr>` : ''}
-        <tr class="gt"><td>TOTAL <span class="ar" style="font-size:9pt">الإجمالي</span></td><td class="r num">${total ? `${amt(total, cur)} ${esc(cur)}` : '—'}</td></tr></table>
+        ${off ? `<tr><td>Charges</td><td class="r num">${amt(gross, cur)} ${esc(cur)}</td></tr><tr><td>Discount</td><td class="r num">- ${amt(off, cur)} ${esc(cur)}</td></tr>` : ''}
+        <tr class="gt"><td>TOTAL <span class="ar" style="font-size:9pt">الإجمالي</span></td><td class="r num">${gross ? `${amt(total, cur)} ${esc(cur)}` : '—'}</td></tr></table>
     ${note ? `<div class="note">${L('Note', 'ملاحظة')}<div class="v">${esc(note)}</div></div>` : ''}
     <div class="qr">${qrSvg(trackLink(b.awb), { margin: 0, color: '#000' })}<div><div class="t">Scan to track<span class="ar">امسح للتتبع</span></div><div class="s">Or keep this receipt and quote booking ID <b>${esc(b.awb)}</b>.</div></div></div>
     <div class="thx">Thank you for shipping with Al-Farha Cargo<span class="ar">شكراً لاختياركم الفرحة للشحن</span></div></div></div>`;

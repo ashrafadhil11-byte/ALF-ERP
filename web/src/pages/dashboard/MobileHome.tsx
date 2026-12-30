@@ -96,7 +96,7 @@ export function MobileHome({ access, dash }: { access: HomeAccess; dash: Dash | 
             <section>
                 <h2 className="px-1 mb-2.5 text-[13px] font-extrabold text-gray-900">Your jobs</h2>
                 <div className="grid grid-cols-4 gap-2">
-                    <button type="button" onClick={openBook} data-tile="book" className="rounded-2xl bg-white border border-gray-100 px-1 py-2.5 flex flex-col items-center gap-1.5 active:scale-95 transition-transform">
+                    <button type="button" onClick={() => openBook()} data-tile="book" className="rounded-2xl bg-white border border-gray-100 px-1 py-2.5 flex flex-col items-center gap-1.5 active:scale-95 transition-transform">
                         <span className="w-11 h-11 rounded-[0.9rem] flex items-center justify-center bg-[#E86D58] text-white"><Icon name="plus" duo cls="w-[22px] h-[22px]" /></span>
                         <span className="text-[11px] font-bold text-gray-800 leading-tight text-center">Book</span>
                     </button>
