@@ -133,7 +133,7 @@ export function carrierTextToStatus(text) {
     return rule ? rule[1] : null;
 }
 
-/** Which connector tracks a shipment, from the forwarding agent name entered on "Handed to Forwarding Agent". */
+/** Our own connection to an agent, by its name; null = none (agentTracking.js knows if 17TRACK is used, or it is updated by hand). */
 export function carrierForAgent(agent) {
     const a = String(agent || '').toUpperCase();
     if (a.includes('SMSA')) return 'smsa';
@@ -142,7 +142,7 @@ export function carrierForAgent(agent) {
     if (a.includes('DHL')) return 'dhl';
     if (a.includes('JAZEERA') || a.includes('JAZIRA')) return 'aljazeera';                       // Al-Jazeera Cargo (forwarding)
     if (/CARGO\s*TRACK|EAGLE\s*FREIGHT/.test(a)) return 'cargotrack';                           // Cargo Track (delivery, India)
-    return '17track'; // FedEx, UPS, India Post, etc. — 17Track covers most carriers
+    return null;
 }
 
 /**
@@ -550,19 +550,24 @@ export default {
         secrets: { api_key: 'TRACK17_API_KEY' },
         headers: ({ secrets }) => ({ '17token': secrets.api_key }),
         endpoints: {
-            register: { method: 'POST', path: '/track/v2.4/register', body: ({ params }) => [{ number: clean(params.awb), ...(params.carrier ? { carrier: params.carrier } : {}) }] },
-            track: { method: 'POST', path: '/track/v2.4/gettrackinfo', body: ({ params }) => [{ number: clean(params.awb), ...(params.carrier ? { carrier: params.carrier } : {}) }] }
+            // list: [{ number, carrier? }], at most 40
+            register: { method: 'POST', path: '/track/v2.4/register', body: ({ params }) => params.list },
+            track: { method: 'POST', path: '/track/v2.4/gettrackinfo', body: ({ params }) => params.list },
+            changeCarrier: { method: 'POST', path: '/track/v2.4/changecarrier', body: ({ params }) => params.list.map(x => ({ number: x.number, carrier_new: x.carrier })) }
         },
         // 17Track milestone stages → our codes (checked before the text rules).
         stages: { Delivered: 'DELIVERED', OutForDelivery: 'OUT_FOR_DELIVERY', AvailableForPickup: 'READY_FOR_COLLECTION', DeliveryFailure: 'DELIVERY_FAILED', Returning: 'RETURNED_TO_SHIPPER', Returned: 'RETURNED_TO_SHIPPER' },
-        async fetchEvents({ call }, awb) {
-            const d = await call('track', { awb });
-            const item = d?.data?.accepted?.[0];
-            if (!item) {
-                // Not known to 17Track yet: register it; events arrive on a later sync.
-                await call('register', { awb });
-                return [];
-            }
+        // their answers in our words
+        reasons: {
+            [-18010001]: '17TRACK blocked our server (its allowed addresses list is on)', [-18010002]: '17TRACK does not accept our key', [-18010004]: 'Our 17TRACK account is switched off',
+            [-18010012]: '17TRACK does not accept this number. Check it with the agent',
+            [-18019903]: '17TRACK could not find the courier for this number. Check the number, or choose the courier for this agent',
+            [-18019907]: '17TRACK: today\'s limit is used up', [-18019908]: '17TRACK: the quota is used up',
+            [-18019910]: '17TRACK does not know the courier chosen for this agent', [-18019911]: '17TRACK cannot track this courier at the moment'
+        },
+        gap: 400,       // they allow 3 requests a second
+        busy: 1500,
+        eventsOf(item) {
             return (item.track_info?.tracking?.providers || []).flatMap(p => p.events || []).map(ev => ({
                 at: toIso(ev.time_iso || ev.time_utc),
                 description: clean(ev.description) || '17Track update',
@@ -571,11 +576,83 @@ export default {
                 code: this.stages[ev.stage] || carrierTextToStatus(ev.description)
             }));
         },
+        /**
+         * Many numbers at once: 40 per request, never faster than they allow. A number they do not know yet is
+         * registered; its updates come on a later sync.
+         * @param items [{ number, carrier? }]
+         * @returns Map: number → { events } | { events: [], waiting: true } (nothing yet) | { error }
+         */
+        async fetchMany({ call }, items) {
+            const wait = (ms) => new Promise(r => setTimeout(r, ms));
+            const out = new Map();
+            const list = [...new Map(items.map(i => [clean(i.number), { number: clean(i.number), ...(i.carrier ? { carrier: Number(i.carrier) } : {}) }])).values()].filter(i => i.number);
+            let first = true;
+            const ask = async (endpoint, part) => {
+                if (!first) await wait(this.gap);
+                first = false;
+                let d;
+                try { d = await call(endpoint, { list: part }); }
+                catch (e) {
+                    if (e.status !== 429) throw e;
+                    await wait(this.busy);       // someone pressed Sync at the same moment: once more
+                    try { d = await call(endpoint, { list: part }); }
+                    catch (again) { throw again.status === 429 ? new Error('17TRACK is busy. The next sync tries again') : again; }
+                }
+                const bad = d?.data?.errors?.[0] || (d?.code ? { code: d.code, message: d.message } : null);
+                if (bad) throw new Error(this.reasons[bad.code] || `17TRACK: ${clean(bad.message) || `error ${bad.code}`}`);
+                return { accepted: d?.data?.accepted || [], rejected: d?.data?.rejected || [] };
+            };
+            const why = (x) => ({ error: this.reasons[x.error?.code] || `17TRACK: ${clean(x.error?.message) || 'number refused'}` });
+            for (let i = 0; i < list.length; i += 40) {
+                const part = list.slice(i, i + 40);
+                try {
+                    const got = await ask('track', part);
+                    // a number they follow with two couriers comes twice: all its updates together
+                    for (const x of got.accepted) out.set(clean(x.number), { events: [...(out.get(clean(x.number))?.events || []), ...this.eventsOf(x)] });
+                    const unknown = [];
+                    for (const x of got.rejected) {
+                        const n = clean(x.number);
+                        if (out.has(n)) continue;
+                        if (x.error?.code === -18019902) unknown.push(part.find(p => p.number === n));
+                        else out.set(n, x.error?.code === -18019909 ? { events: [], waiting: true } : why(x));
+                    }
+                    const fresh = unknown.filter(Boolean);
+                    if (!fresh.length) continue;
+                    const reg = await ask('register', fresh);
+                    for (const x of reg.accepted) out.set(clean(x.number), { events: [], waiting: true });
+                    // registered before without the right courier: put the right one
+                    const wrong = [];
+                    for (const x of reg.rejected) {
+                        const p = fresh.find(f => f.number === clean(x.number));
+                        if (x.error?.code === -18019901 && p?.carrier) wrong.push(p);
+                        else out.set(clean(x.number), x.error?.code === -18019901 ? { events: [], waiting: true } : why(x));
+                    }
+                    if (wrong.length) {
+                        const chg = await ask('changeCarrier', wrong);
+                        for (const x of chg.accepted) out.set(clean(x.number), { events: [], waiting: true });
+                        for (const x of chg.rejected) out.set(clean(x.number), x.error?.code === -18019808 ? { events: [], waiting: true } : why(x));
+                    }
+                } catch (e) {
+                    for (const p of part) if (!out.has(p.number)) out.set(p.number, { error: String(e.message || e) });
+                }
+            }
+            for (const p of list) if (!out.has(p.number)) out.set(p.number, { error: '17TRACK gave no answer for this number' });
+            return out;
+        },
+        async fetchEvents({ call }, awb) {
+            const r = (await this.fetchMany({ call }, [{ number: awb }])).get(clean(awb));
+            if (r.error) throw new Error(r.error);
+            return r.events;
+        },
         testInput: 'Tracking no.',
+        // only asks: a test does not register the number (that uses the quota)
         async test({ call, input }) {
-            const d = await call('track', { awb: input.value });
-            const accepted = d?.data?.accepted?.length || 0;
-            return { ok: d?.code === 0, message: accepted ? 'Tracking info found' : 'Number not registered yet (use register first)' };
+            const d = await call('track', { list: [{ number: clean(input.value) }] });
+            const bad = d?.data?.errors?.[0], no = d?.data?.rejected?.[0]?.error;
+            if (bad || d?.code) return { ok: false, message: this.reasons[bad?.code] || bad?.message || `17TRACK error ${d.code}` };
+            const item = d?.data?.accepted?.[0];
+            if (item) { const n = this.eventsOf(item).length; return { ok: true, message: n ? `${n} updates found` : 'Followed by 17TRACK, no updates yet' }; }
+            return { ok: no?.code === -18019902, message: no?.code === -18019902 ? 'The connection works. 17TRACK does not follow this number yet' : this.reasons[no?.code] || no?.message || 'No answer for this number' };
         }
     },
 

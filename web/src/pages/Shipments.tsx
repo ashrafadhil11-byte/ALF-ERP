@@ -440,7 +440,9 @@ export function Shipments() {
             const r = await api('/api/carrier-sync', { method: 'POST', body: a ? { awb: a } : {} });
             const errs = r.errors.length ? ` • ${r.errors.length} error(s): ${r.errors[0].awb} ${r.errors[0].error}` : '';
             const skipped = r.skipped ? ` • ${r.skipped} skipped (carrier not active)` : '';
-            toast(!r.errors.length, r.found ? `Checked ${r.checked}, ${r.updated} with new events, ${r.moved} status change(s)${skipped}${errs}` : 'No shipments with a forwarding docket to sync.');
+            const byHand = r.manual || r.waiting ? ` • ${(r.manual || 0) + (r.waiting || 0)} updated by hand` : '';
+            if (a && r.found && !r.checked && byHand) toast(true, r.waiting ? 'This agent is new. A manager must choose how to track it.' : 'This agent has no tracking. Update the status by hand.');
+            else toast(!r.errors.length, r.found ? `Checked ${r.checked}, ${r.updated} with new events, ${r.moved} status change(s)${byHand}${skipped}${errs}` : 'No shipments with a forwarding docket to sync.');
             loadList(); if (a) openDrawer(a);
         } catch (e) { toast(false, (e as Error).message); }
         setSyncing(false);

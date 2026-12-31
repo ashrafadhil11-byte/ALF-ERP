@@ -110,3 +110,5 @@ main > .overflow-y-auto { padding-bottom: 6.5rem !important; }
 /* a keyboard key beside a button (components/Shortcuts.tsx): only where there is a keyboard */
 .kbd { flex: none; min-width: 22px; height: 22px; padding: 0 6px; display: inline-grid; place-items: center; border: 1px solid #DFE1E7; border-bottom-width: 2px; border-radius: 6px; background: #fff; color: #5F6675; font: 700 11px/1 'Plus Jakarta Sans', sans-serif; }
 @media (max-width: 1023px), (pointer: coarse) { .kbd { display: none; } }
+/* phone: the new-agent question sits at the bottom, so messages go to the top while it is open */
+@media (max-width: 1023px) { body:has(#agentAsk) #ui-toast { top: calc(1rem + env(safe-area-inset-top, 0px)) !important; bottom: auto !important; } }

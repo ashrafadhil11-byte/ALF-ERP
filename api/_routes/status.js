@@ -8,6 +8,7 @@ import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { cleanOrderNo } from '../_lib/booking-map.js';
 import { customerUpdates } from '../_lib/customerEmail.js';
 import { insideLoads } from '../_lib/loadAccess.js';
+import { noteAgents } from '../_lib/agentTracking.js';
 
 const MAX_AWBS = 200;
 const CAN_GO_BACK = ['super_admin', 'head_office', 'branch_manager'];
@@ -130,7 +131,9 @@ export default async function handler(req, res) {
             }
         }
         const whole = awbs.filter(a => !partial.includes(a));
-        if (!whole.length) { await customerUpdates(partial); return res.status(200).json({ success: true, updated: partial.length, status: status.label }); }
+        // an agent name used for the first time: a manager is asked how to track it (agentTracking.js)
+        const askAbout = () => noteAgents([{ name: b.fwd_agent, kind: 'forwarding' }, { name: b.delivery_agent, kind: 'delivery' }], { branch: session.branch, by: session.employee?.full_name || session.user.email });
+        if (!whole.length) { await customerUpdates(partial); return res.status(200).json({ success: true, updated: partial.length, status: status.label, new_agents: await askAbout() }); }
         const r = await fetch(`${rest}/rpc/set_status`, {
             method: 'POST',
             headers: serviceHeaders(),
@@ -167,7 +170,7 @@ export default async function handler(req, res) {
         // (a box with its own agent keeps it: a box's agent wins over the shipment's)
         if (status.requires.includes('delivery_docket') || b.delivery_agent || b.delivery_docket) await saveAgent('delivery_agent', 'delivery_docket');
         await customerUpdates(awbs);   // email the customer when this is one of the chosen updates (never fails the save)
-        return res.status(200).json({ success: true, updated: out + partial.length, status: status.label });
+        return res.status(200).json({ success: true, updated: out + partial.length, status: status.label, new_agents: await askAbout() });
     } catch (e) {
         if (e instanceof UserError) return res.status(400).json({ error: e.message });
         return res.status(500).json({ error: 'Internal server error.' });

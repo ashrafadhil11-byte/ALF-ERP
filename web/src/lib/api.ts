@@ -17,6 +17,9 @@ export function api<T = any>(path: string, opts: Opts = {}): Promise<T> {
         return request<T>(path, opts).then((out) => {
             // a save changed data: reads that started before it must not be shared any more, and screens reload
             if (!quiet(path, opts.body)) { inflight.clear(); changed(path); }
+            // an agent name nobody answered for yet: components/AgentAsk.tsx asks how to track it
+            const fresh = (out as any)?.new_agents;
+            if (Array.isArray(fresh) && fresh.length) window.dispatchEvent(new CustomEvent('alf:new-agents', { detail: fresh }));
             return out;
         });
     }

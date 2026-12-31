@@ -8,6 +8,7 @@
 //   cash sent → the receiving location; cash received → the sender; payment requests → Main Office,
 //   paid / rejected → the branch; material requests → the warehouse, dispatched / rejected → the branch,
 //   received → the warehouse; cargo manifest received → the sender; a shared agent bill → each branch;
+//   a new agent name → managers: track with 17TRACK or by hand (agentTracking.js);
 //   leave asked → the branch's managers (head office: all), approved / rejected → the person who asked;
 //   every new update of a shipment you asked to hear about ("Notify me", 056).
 // Your own actions are left out.
@@ -197,12 +198,14 @@ export async function notificationItems(session) {
         };
     });
 
-    const [events, manifests, carrier] = await Promise.all([
+    const [events, manifests, carrier, newAgents] = await Promise.all([
         get(`tracking_events?event_at=gte.${enc(since)}&status_code=in.(${codes})${notMine}&select=id,status_code,status,remark,event_at,created_by_name,bookings!inner(awb,branch_code,current_status_code)${inBranch}&order=event_at.desc&limit=${LIMIT}`),
         branch || isAdmin
             ? get(`transfer_manifests?status=in.(in_transit,partial)${isAdmin && !branch ? '' : `&to_branch=eq.${enc(branch)}`}&created_at=gte.${enc(since)}&select=id,manifest_no,from_branch,to_branch,status,created_at,created_by_name,transfers(status)&order=created_at.desc&limit=20`)
             : [],
-        isAdmin ? get(`bookings?carrier_error=not.is.null&updated_at=gte.${enc(since)}&select=awb,carrier,carrier_error,updated_at&order=updated_at.desc&limit=10`) : []
+        isAdmin ? get(`bookings?carrier_error=not.is.null&updated_at=gte.${enc(since)}&select=awb,carrier,carrier_error,updated_at&order=updated_at.desc&limit=10`) : [],
+        // agent names nobody answered for yet: 17TRACK or by hand
+        isManager ? get('agent_tracking?method=is.null&select=key,name,kind,branch_code,created_at,created_by_name&order=created_at.desc&limit=10') : []
     ]);
 
     const shown = new Set(followed.map(f => f.id.slice(3)));   // a followed exception shows once
@@ -224,6 +227,10 @@ export async function notificationItems(session) {
             href: `shipments.html?awb=${enc(e.bookings.awb)}`,
             title: e.status_code === 'REVIEWED' ? `New review · ${e.bookings.awb}` : `${e.status} · ${e.bookings.awb}`,
             body: [e.remark, e.created_by_name].filter(Boolean).join(' · ')
+        })),
+        ...newAgents.map(a => ({
+            id: `ag-${enc(a.key).replace(/%/g, '.')}`.slice(0, 60), kind: 'request', at: a.created_at, href: `shipments.html?agent=${enc(a.key)}`,
+            title: `New ${a.kind} agent · ${a.name}`, body: ['Track with 17TRACK or by hand?', a.branch_code, a.created_by_name].filter(Boolean).join(' · ')
         })),
         ...carrier.map(c => ({
             id: `cr-${c.awb}`, kind: 'carrier', at: c.updated_at, href: `shipments.html?awb=${enc(c.awb)}`,

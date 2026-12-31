@@ -9,6 +9,7 @@
 import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { cleanOrderNo } from '../_lib/booking-map.js';
 import { customerUpdates } from '../_lib/customerEmail.js';
+import { noteAgents } from '../_lib/agentTracking.js';
 
 const enc = encodeURIComponent;
 const MAX_DISPATCH = 100;
@@ -76,7 +77,7 @@ export default async function handler(req, res) {
                 p_user_id: session.user.id, p_user_name: userName, p_branch: session.branch || 'HQ'
             });
             await customerUpdates(awbs);   // "out for delivery" email when switched on
-            return res.status(200).json({ success: true, dispatched: out });
+            return res.status(200).json({ success: true, dispatched: out, new_agents: b.mode === 'agent' ? await noteAgents([{ name: b.agent_name, kind: 'delivery' }], { branch: session.branch, by: userName }) : [] });
         }
 
         if (b.action === 'complete') {

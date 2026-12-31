@@ -11,7 +11,7 @@ import './activity.css';
 export const AREA: Record<string, string> = {
     login: 'Sign in', bookings: 'Bookings', status: 'Status update', delivery: 'Delivery / proof', transfers: 'Branch transfers', consolidation: 'Consolidation',
     accounts: 'Accounts', customers: 'Customers', warehouse: 'Warehouse', attendance: 'Attendance', users: 'Staff & users', 'create-user': 'New user', branches: 'Branches',
-    integrations: 'Integrations', profile: 'Profile', codes: 'Status codes', 'carrier-sync': 'Carrier sync', 'dashboard-layout': 'Dashboard layout', notifications: 'Notifications'
+    integrations: 'Integrations', profile: 'Profile', codes: 'Status codes', 'carrier-sync': 'Carrier sync', agents: 'Agent tracking', 'dashboard-layout': 'Dashboard layout', notifications: 'Notifications'
 };
 const VERB: Record<string, string> = { POST: 'saved', PUT: 'saved', PATCH: 'changed', DELETE: 'deleted' };
 const words = (s?: string | null) => String(s || '').replace(/_/g, ' ');

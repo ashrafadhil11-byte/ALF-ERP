@@ -23,6 +23,7 @@ import { WhatsAppChooser } from '../WhatsAppChooser';
 import { InstallCard } from '../InstallCard';
 import { OfflineBar } from './OfflineBar';
 import { ShortcutHost } from '../Shortcuts';
+import { AgentAskHost } from '../AgentAsk';
 
 // phones / tablets: the big title under the top-bar buttons (Home shows the greeting instead)
 function phoneTitle(current?: PageFile) {
@@ -113,6 +114,7 @@ export function AppFrame({ children, mainClassName = MAIN_CLASS, onSearch, after
             <CheckInReminder ck={ck} onAttendancePage={current === 'attendance.html'} />
             <OfflineBar />
             <ShortcutHost />
+            <AgentAskHost />
             {current === 'super-dashboard.html' && <InstallCard />}
         </>
     );

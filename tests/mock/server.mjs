@@ -638,6 +638,14 @@ http.createServer((req, res) => {
   }
   if (u.pathname === '/api/dashboard') return send(dash(role));
   if (u.pathname === '/api/dashboard-layout') return send({ config: null });
+  if (u.pathname === '/api/agents') {
+    const AG = globalThis.__agents ||= [['RAPIDPOST','Rapid Post',null,null,3],['DPWORLD','DP World','17track','DP WORLD',6],['RAGHU','Raghu','manual',null,15],['SHREE','Shree','manual',null,14]].map(([key,name,method,carrier_name,open]) => ({ key, name, kind:'delivery', method, carrier_name, open }));
+    const find = u.searchParams.get('find'), key = u.searchParams.get('key');
+    if (find) return send({ couriers: [[101302,'DP WORLD','logistics.dpworld.com'],[100712,'Eagle Post','rapid-post.com'],[100347,'SHREE TIRUPATI COURIER','shreetirupaticourier.net'],[100357,'Shree Maruti Courier','shreemaruticourier.com'],[100530,'ShreeAnjani','shreeanjanicourier.com']].filter(c => (c[1] + c[2]).toLowerCase().includes(find.toLowerCase().split(' ')[0])).map(([code,name,site]) => ({ code, name, site, exact: name.toLowerCase() === find.toLowerCase() })) });
+    if (key) { const a = AG.find(x => x.key === key); return send({ agent: a, open: a.open, sample: { awb:'311000041', docket: key === 'RAGHU' ? '311000041' : 'RP1846831584' } }); }
+    if (req.method === 'POST') { let b = ''; req.on('data', c => b += c); req.on('end', () => { const j = JSON.parse(b), a = AG.find(x => x.key === j.key); Object.assign(a, { method: j.method, carrier_name: j.carrier_code ? 'Eagle Post' : null }); send({ success: true, agent: a }); }); return; }
+    return send({ agents: AG });
+  }
   if (u.pathname === '/api/integrations') return send(ints);
   const PT = globalThis.__types ||= ['Parcel', 'Document', 'Air Freight', 'Sea Freight', 'Freight'].map((name, i) => ({ id: i + 1, name, active: name !== 'Freight' }));
   if (u.pathname === '/api/codes' && req.method === 'POST') { let b = ''; req.on('data', c => b += c); req.on('end', () => { const j = JSON.parse(b);
@@ -657,7 +665,7 @@ http.createServer((req, res) => {
     {code:'BOOKED',label:'Shipment Booked',stage:1,is_exception:false,requires:[]},{code:'RECEIVED_BRANCH',label:'Received at Branch',stage:2,is_exception:false,requires:[]},
     {code:'SORTING',label:'Sorting in Progress',stage:3,is_exception:false,requires:[]},{code:'HANDED_TO_AGENT',label:'Handed to Forwarding Agent',stage:4,is_exception:false,requires:['agent_docket']},
     {code:'DELIVERED',label:'Delivered',stage:8,is_exception:false,requires:[]},{code:'DEPARTED_HUB',label:'Departed Hub',stage:3,is_exception:false,requires:[]},{code:'EXPORT_CUSTOMS',label:'Awaiting Export Customs',stage:4,is_exception:false,requires:[]},{code:'IN_TRANSIT',label:'In Transit',stage:5,is_exception:false,requires:[]},{code:'IMPORT_CUSTOMS',label:'Awaiting Import Customs',stage:6,is_exception:false,requires:[]},{code:'CUSTOMS_HOLD',label:'Customs Hold',stage:null,is_exception:true,requires:['remark']},{code:'ON_HOLD',label:'On Hold',stage:null,is_exception:true,requires:['remark']}] });
-  if (u.pathname === '/api/status') return send({ success: true, updated: 2, status: 'Sorting in Progress' });
+  if (u.pathname === '/api/status') { let x = ''; req.on('data', c => x += c); req.on('end', () => send({ success: true, updated: 2, status: 'Assigned Delivery Agent', new_agents: /rapid post/i.test(x) ? [{ key:'RAPIDPOST', name:'Rapid Post', kind:'delivery' }] : [] })); return; }
   // a MAWB number is not a shipment (Update status then looks it up as a load)
   if (u.pathname === '/api/bookings' && /^176-/.test(u.searchParams.get('awb') || '')) { res.writeHead(404, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: `Shipment ${u.searchParams.get('awb')} not found.` })); }
   // online signature (kept while the server runs): waiting once sent; GET /__sign?awb=… signs it as the shipper would

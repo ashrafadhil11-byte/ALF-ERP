@@ -19,7 +19,7 @@ test('carrier text rules', () => {
         'Shipment will be returned to sender': null, 'RTO - Returning to origin': 'RETURNED_TO_SHIPPER'
     };
     for (const [t, c] of Object.entries(cases)) assert.equal(carrierTextToStatus(t), c, t);
-    assert.deepEqual(['SMSA Express', 'aramex', 'DHL', 'FedEx', ''].map(carrierForAgent), ['smsa', 'aramex', 'dhl', '17track', '17track']);
+    assert.deepEqual(['SMSA Express', 'aramex', 'DHL', 'FedEx', ''].map(carrierForAgent), ['smsa', 'aramex', 'dhl', null, null]);
 });
 
 test('SMSA scans → events (scan codes win, ReceivedBy kept)', async () => {
@@ -41,9 +41,10 @@ test('DHL statusCode delivered/failure', async () => {
 
 test('17Track registers unknown numbers, maps stages', async () => {
     const called = [];
-    const none = await CONNECTORS['17track'].fetchEvents({ call: async (ep) => { called.push(ep); return { code: 0, data: { accepted: [] } }; } }, 'X');
+    CONNECTORS['17track'].gap = 0;
+    const none = await CONNECTORS['17track'].fetchEvents({ call: async (ep) => { called.push(ep); return { code: 0, data: ep === 'register' ? { accepted: [{ number: 'X' }] } : { accepted: [], rejected: [{ number: 'X', error: { code: -18019902 } }] } }; } }, 'X');
     assert.deepEqual([none, called], [[], ['track', 'register']]);
-    const ev = await CONNECTORS['17track'].fetchEvents({ call: callWith({ data: { accepted: [{ track_info: { tracking: { providers: [{ events: [
+    const ev = await CONNECTORS['17track'].fetchEvents({ call: callWith({ code: 0, data: { accepted: [{ number: 'X', track_info: { tracking: { providers: [{ events: [
         { time_iso: '2026-11-12T10:00:00+05:45', stage: 'Delivered', description: 'Item delivered', location: 'Kathmandu' },
         { time_iso: '2026-11-11T10:00:00+05:45', stage: null, description: 'Out for delivery' }
     ] }] } } }] } }) }, 'X');

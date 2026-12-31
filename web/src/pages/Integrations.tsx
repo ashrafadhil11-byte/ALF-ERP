@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AppFrame } from '../components/frame/AppFrame';
 import { Icon } from '../components/Icon';
+import { AgentList } from '../components/AgentAsk';
 import { session } from '../lib/session';
 import './integrations.css';
 // customer update emails: the updates that can be emailed (plain words) and the ones on by default
@@ -217,6 +218,8 @@ export function Integrations() {
                                 })}
                     </div>
                 </section>
+
+                <AgentList />
 
                 <p className="text-[11px] text-gray-400 mt-5 leading-relaxed">
                     API keys are stored server-side and never shown again after saving. To connect a brand-new provider,

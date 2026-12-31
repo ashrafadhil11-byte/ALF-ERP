@@ -10,6 +10,7 @@ import { requireSession, serviceHeaders, ADMIN_ROLES } from '../_lib/auth.js';
 import { cleanOrderNo } from '../_lib/booking-map.js';
 import { cargoOf } from '../_lib/cargoType.js';
 import { customerUpdates } from '../_lib/customerEmail.js';
+import { noteAgents } from '../_lib/agentTracking.js';
 
 const enc = encodeURIComponent;
 const MAX = 200, ALL = 'ALL';
@@ -118,7 +119,8 @@ export default async function handler(req, res) {
                 p_agent: text(b.agent, 60), p_docket: text(b.docket, 60), p_dockets: dockets, p_code: text(b.code, 40), p_at: at ? at.toISOString() : null, p_note: text(b.note, 300),
                 p_user_id: session.user.id, p_user_name: userName });
             if (b.code) await customerUpdates(out.awbs);   // only when the status was changed, and only the updates switched on there
-            return res.status(200).json({ success: true, ...out });
+            const new_agents = b.kind === 'agent' ? await noteAgents([{ name: b.agent, kind: 'forwarding' }], { branch, by: userName }) : [];
+            return res.status(200).json({ success: true, ...out, new_agents });
         }
         throw new UserError('Unknown action.');
     } catch (e) {
