@@ -9,6 +9,7 @@ import '../../admin/components/ui.css'; // the one shared stylesheet, used by ol
 import { queryClient } from './lib/query';
 import { router } from './App';
 import { installWheelGuard } from './lib/wheelGuard';
+import { installNoZoom } from './lib/noZoom';
 import { reloadForNewRelease } from './components/RouteError';
 import { startEarly } from './lib/warm';
 import { PageSkeleton } from './components/Skeleton';
@@ -16,6 +17,7 @@ import '../../admin/components/countries.js'; // window.ALF_COUNTRIES (same data
 import '../../admin/components/oman-places.js'; // window.ALF_OMAN, ALF_OMAN_SEARCH
 
 startEarly();          // the Home numbers start downloading now, while the page's code loads (lib/warm.ts)
+installNoZoom();       // two fingers never zoom the app on a phone (lib/noZoom.ts)
 installWheelGuard();   // the mouse wheel never changes a number box (lib/wheelGuard.ts)
 // a file of an older release failed to load (the app was left open over an update): reload once to the new release
 window.addEventListener('vite:preloadError', (e) => { if (reloadForNewRelease()) e.preventDefault(); });

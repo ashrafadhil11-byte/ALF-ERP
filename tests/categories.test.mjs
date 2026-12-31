@@ -60,11 +60,12 @@ const shipment = (n, branch = 'ALFSLL') => ({ id: `b${n}`, awb: `A${n}`, branch_
 test('shipments with their loads and payment, only when the page asks for them', async () => {
     const routes = { '/bookings?': () => [shipment(1), shipment(2)],
         '/consolidation_items?booking_id': () => [{ booking_id: 'b1', pieces: [1], consolidations: LOAD }, { booking_id: 'b1', pieces: [2], consolidations: { ...LOAD, id: 8 } }],
-        '/invoices?': () => [{ booking_id: 'b1', currency: 'OMR', total: '20.500', balance: '5.500' }] };
+        // two invoices: the newest counts, as on the shipment's card
+        '/invoices?': () => [{ awb: 'A1', currency: 'OMR', total: '20.500', balance: '20.500' }, { awb: 'A1', currency: 'OMR', total: '20.500', balance: '5.500' }] };
     let calls = fake(who('staff'), routes), r = res();
     await bookings(req('GET', { query: { extra: '1' } }), r);
     assert.deepEqual(r.body.bookings.map(b => [b.id, b.awb, b.loads.map(l => l.id), b.pay]), [[undefined, 'A1', [7, 8], { currency: 'OMR', total: 20.5, balance: 5.5 }], [undefined, 'A2', [], null]]);
-    assert.ok(calls.find(c => c.url.includes('/invoices?')).url.includes('status=neq.void'));
+    assert.match(calls.find(c => c.url.includes('/invoices?')).url, /awb=in\.\("A1","A2"\)&status=neq\.void.*order=issued_at$/);
     calls = fake(who('staff'), routes); r = res();
     await bookings(req('GET', { query: {} }), r);
     assert.ok(!calls.some(c => /consolidation|invoices/.test(c.url)) && !('pay' in r.body.bookings[0]));
@@ -102,7 +103,7 @@ test('a country finds its shipments, also by its short name, with the full count
 });
 
 test('several shipments at once: only the ones this person may open, to print with invoice and branch', async () => {
-    const routes = { '/bookings?awb=in.': () => [{ ...shipment(2, 'ALFSNY'), raw: 'x' }, { ...shipment(1), raw: 'x' }], '/invoices?': () => [{ booking_id: 'b1', invoice_no: 'INV-1' }], '/branches?': () => [{ branch_code: 'ALFSLL', branch_name: 'Salalah' }] };
+    const routes = { '/bookings?awb=in.': () => [{ ...shipment(2, 'ALFSNY'), raw: 'x' }, { ...shipment(1), raw: 'x' }], '/invoices?': () => [{ awb: 'A1', invoice_no: 'INV-1' }], '/branches?': () => [{ branch_code: 'ALFSLL', branch_name: 'Salalah' }] };
     fake(who('staff'), routes); let r = res();
     await bookings(req('GET', { query: { awbs: 'A1,A2', for: 'print' } }), r);
     assert.deepEqual(r.body.items.map(i => [i.booking.awb, i.booking.raw, i.invoice.invoice_no, i.branch.branch_name]), [['A1', undefined, 'INV-1', 'Salalah']]);

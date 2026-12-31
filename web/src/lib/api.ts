@@ -4,7 +4,7 @@ import { session } from './session';
 import { changed, quiet } from './live';
 
 export class ApiError extends Error {
-    constructor(message: string, public status: number) { super(message); }
+    constructor(message: string, public status: number, public data: any = {}) { super(message); }
 }
 
 type Opts = { method?: string; body?: unknown; headers?: Record<string, string> };
@@ -47,6 +47,6 @@ async function request<T>(path: string, { method = 'GET', body, headers = {} }: 
         location.replace('/app/login');
     }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new ApiError(data.error || `Request failed (${res.status})`, res.status);
+    if (!res.ok) throw new ApiError(data.error || `Request failed (${res.status})`, res.status, data);
     return data as T;
 }

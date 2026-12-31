@@ -472,6 +472,14 @@ export default async function handler(req, res) {
                 const br = await branchRow(writeBranch(b.branch));
                 const lines = cleanLines(b.lines);
                 if (!lines.length) throw new UserError('Add at least one line with an amount.');
+                // a shipment that is billed already (bookings are invoiced by themselves): its payment goes on that invoice, not on a second one
+                const awb = str(b.awb, 40).toUpperCase();
+                const had = awb && b.second !== true && (await get(`invoices?awb=eq.${enc(awb)}&status=neq.void&select=id,invoice_no,branch_code,currency,total,balance&order=issued_at.desc&limit=1`))[0];
+                if (had) {
+                    const mine = full || had.branch_code === br.branch_code, due = +had.balance || 0;
+                    return res.status(409).json({ error: mine ? `${awb} already has invoice ${had.invoice_no}, ${had.currency} ${(due || +had.total).toFixed(3)} ${due > 0 ? 'still to pay. Record the payment on that invoice' : 'paid'}.` : `${awb} was already billed by another branch.`,
+                        exists: mine ? { id: had.id, invoice_no: had.invoice_no, awb, currency: had.currency, total: +had.total, balance: due } : null });
+                }
                 const payAccount = await bankFor(br.branch_code, b.pay_method, b.pay_account);
                 const out = await rpc('invoice_create', {
                     p_branch: br.branch_code, p_booking_id: null, p_awb: b.awb || null, p_customer_name: b.customer_name || null, p_customer_phone: b.customer_phone || null,

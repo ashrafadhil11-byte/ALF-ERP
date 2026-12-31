@@ -103,3 +103,19 @@ test('visitors page: head office only, at most three months', async () => {
     r = res(); fake(boss, { 'rpc/track_visit_stats': () => ({ visits: 4 }) }); await visitors(req('GET', { query: { from: '2026-12-01', to: '2026-12-30' } }), r); assert.equal(r.body.visits, 4);
     r = res(); fake(boss); await visitors(req('GET', { query: { from: '2025-12-01', to: '2026-12-30' } }), r); assert.equal(r.code, 400);
 });
+
+test('accounts: a shipment that is billed already does not get a second invoice by accident', async () => {
+    const bill = { action: 'invoice', awb: ' a1 ', pay_method: 'credit', lines: [{ kind: 'charge', description: 'Freight', qty: 1, rate: 10 }] };
+    const has = (over = {}) => ({ 'invoices?awb=eq.A1': () => [{ id: 9, invoice_no: 'INV-9', branch_code: 'ALFSLL', currency: 'OMR', total: 10, balance: 10, ...over }], 'branches?': () => [{ branch_code: 'ALFSLL', currency: 'OMR' }], 'rpc/invoice_create': () => ({ id: 10, invoice_no: 'INV-10' }) });
+    const send = async (routes, body) => { const calls = fake(MGR, routes), r = res(); await accounts(req('POST', { body }), r); return [r, rpcs(calls).map(c => c[0])]; };
+    let [r, made] = await send(has(), bill);
+    assert.deepEqual([r.code, made, r.body.exists.id, r.body.exists.balance], [409, [], 9, 10]);
+    [r, made] = await send(has({ balance: 0 }), bill);
+    assert.deepEqual([r.code, made, r.body.exists.balance], [409, [], 0]);
+    [r, made] = await send(has({ branch_code: 'ALFMCT' }), bill);
+    assert.deepEqual([r.code, made, r.body.exists], [409, [], null]);   // another branch's invoice: nothing about it is told
+    [r, made] = await send(has({ balance: 0 }), { ...bill, second: true });
+    assert.deepEqual([r.code, made], [200, ['invoice_create']]);
+    [r, made] = await send({ ...has(), 'invoices?awb=eq.A1': () => [] }, bill);
+    assert.deepEqual([r.code, made], [200, ['invoice_create']]);
+});

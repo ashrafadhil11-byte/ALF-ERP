@@ -31,7 +31,7 @@ import { customerUpdates } from '../_lib/customerEmail.js';
 import { customerView } from '../_lib/customerView.js';
 import { validEmail } from '../_lib/customerEmail.js';
 import { esignSend, esignStatus } from '../_lib/esign.js';
-import { chunks, findLoads, loadItems, loadsOf, withLoadsAndPay } from '../_lib/shipmentLoads.js';
+import { awbList, chunks, findLoads, loadItems, loadsOf, withLoadsAndPay } from '../_lib/shipmentLoads.js';
 import { branchMaterials, cartonLines, cleanCartons } from '../_lib/cartons.js';
 
 // not "active" any more (same list as dashboard_summary's "closed")
@@ -209,15 +209,15 @@ export default async function handler(req, res) {
                 if (!print) return res.status(200).json({ bookings: found });
                 if (!found.length) return res.status(200).json({ items: [] });
                 const [invoices, branches] = await Promise.all([
-                    getRows(`invoices?booking_id=in.(${found.map(b => b.id).join(',')})&status=neq.void&select=booking_id,invoice_no,issued_at,currency,lines,subtotal,tax,tax_rate,total,created_by_name`),
+                    getRows(`invoices?awb=in.(${awbList(found.map(b => b.awb))})&status=neq.void&select=awb,invoice_no,issued_at,currency,lines,subtotal,tax,tax_rate,total,discount,created_by_name&order=issued_at.desc`),
                     getRows('branches?select=branch_code,branch_name,address,phone_number,currency,location,country')
                 ]);
                 const signed = new Map();
                 if (q.sign) for (const part of chunks(found, 10)) await Promise.all(part.map(async b => signed.set(b.awb, await esignStatus(b).catch(() => null))));
                 return res.status(200).json({ items: found.map(({ raw, ...booking }) => {
-                    const { booking_id, ...invoice } = invoices.find(i => i.booking_id === booking.id) || {};
+                    const { awb: billed, ...invoice } = invoices.find(i => i.awb === booking.awb) || {};   // the newest, as on its card
                     const { branch_code, ...branch } = branches.find(x => x.branch_code === (booking.booked_branch || booking.branch_code)) || {};
-                    return { booking, invoice: booking_id ? invoice : null, branch: branch_code ? branch : null, ...(q.sign ? { esign: signed.get(booking.awb) || null } : {}) };
+                    return { booking, invoice: billed ? invoice : null, branch: branch_code ? branch : null, ...(q.sign ? { esign: signed.get(booking.awb) || null } : {}) };
                 }) });
             }
             if (q.awb) {

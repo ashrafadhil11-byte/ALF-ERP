@@ -68,6 +68,9 @@ main > .overflow-y-auto { padding-bottom: 6.5rem !important; }
     input:is([type=date], [type=datetime-local], [type=time], [type=month]) { -webkit-appearance: none; appearance: none; min-width: 0; max-width: 100%; min-height: 44px; }
     input::-webkit-date-and-time-value { text-align: left; }
 }
+/* phones and tablets: an app does not zoom. On an iPhone two fingers (or a double tap) made the bottom bars blink and
+   the page slide out of place (see also lib/noZoom.ts). Scrolling both ways still works. */
+@media (pointer: coarse) { html, body { touch-action: pan-x pan-y; } }
 @keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .ui-modal.open > .panel { animation: none !important; } }
 

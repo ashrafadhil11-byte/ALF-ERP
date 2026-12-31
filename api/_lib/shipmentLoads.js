@@ -35,15 +35,20 @@ export async function loadsOf(bookingId) {
     } catch { return null; }
 }
 
-/** adds `loads` and `pay` to each row (rows carry their booking id; it is taken off before they are sent) */
+/** PostgREST in.(…) list of AWB numbers */
+export const awbList = (awbs) => enc(awbs.map(a => `"${String(a).replace(/["\\]/g, '')}"`).join(','));
+
+/** adds `loads` and `pay` to each row (rows carry their booking id; it is taken off before they are sent).
+ *  pay is the shipment's newest invoice, found by AWB, the same one its card shows (bookingMoney): an invoice typed in Accounts has no booking id */
 export async function withLoadsAndPay(list) {
     const parts = chunks([...new Set(list.map(b => b.id).filter(Boolean))]).map(c => c.join(','));
+    const awbs = chunks([...new Set(list.map(b => b.awb).filter(Boolean))]);
     const [items, invoices] = await Promise.all([
         Promise.all(parts.map(p => rows(`consolidation_items?booking_id=in.(${p})&select=booking_id,pieces,consolidations(${LOAD_COLS})&order=added_at.desc`))).then(x => x.flat()),
-        Promise.all(parts.map(p => rows(`invoices?booking_id=in.(${p})&status=neq.void&select=booking_id,currency,total,balance`))).then(x => x.flat())
+        Promise.all(awbs.map(p => rows(`invoices?awb=in.(${awbList(p)})&status=neq.void&select=awb,currency,total,balance&order=issued_at`))).then(x => x.flat())
     ]);
     const loads = new Map(), pay = new Map();
     for (const i of items) if (i.consolidations) loads.set(i.booking_id, [...(loads.get(i.booking_id) || []), { ...i.consolidations, pieces: i.pieces || null }]);
-    for (const { booking_id, ...i } of invoices) pay.set(booking_id, { currency: i.currency, total: Number(i.total) || 0, balance: Number(i.balance) || 0 });
-    return list.map(({ id, ...b }) => ({ ...b, loads: loads.get(id) || [], pay: pay.get(id) || null }));
+    for (const i of invoices) pay.set(i.awb, { currency: i.currency, total: Number(i.total) || 0, balance: Number(i.balance) || 0 });
+    return list.map(({ id, ...b }) => ({ ...b, loads: loads.get(id) || [], pay: pay.get(b.awb) || null }));
 }

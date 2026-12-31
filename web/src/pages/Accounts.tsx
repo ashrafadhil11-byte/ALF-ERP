@@ -15,7 +15,7 @@ import { PartyPick, partyOptions } from '../components/fields/PartyPick';
 import type { IconName } from '../lib/icons';
 import { PhoneField, type PhoneHandle } from '../components/fields/PhoneField';
 import { CityField, CountryField } from '../components/fields/PlaceFields';
-import { api } from '../lib/api';
+import { type ApiError, api } from '../lib/api';
 import { useLive } from '../lib/live';
 import { confirm } from '../lib/dialogs';
 import { markClean } from '../lib/guard';
@@ -519,7 +519,20 @@ function AccountsPage({ only }: { only?: string }) {
             <p className="sd-label mt-5 mb-2">Lines</p><InvoiceLines /></>,
         async () => {
             const lines = rowsOf('#iLines [data-line]');
-            const r = await post({ action: 'invoice', branch: xb(), customer_name: val('iName'), customer_phone: phoneValue('iPhone'), awb: val('iAwb'), pay_method: val('iPay'), pay_account: val('iBank'), card_fee_pct: val('iBankFee'), lines });
+            const body = { action: 'invoice', branch: xb(), customer_name: val('iName'), customer_phone: phoneValue('iPhone'), awb: val('iAwb'), pay_method: val('iPay'), pay_account: val('iBank'), card_fee_pct: val('iBankFee'), lines };
+            let r: any;
+            try { r = await post(body); } catch (e) {
+                // the shipment has an invoice already: go to it, or (when that one is paid) bill something extra
+                const x = (e as ApiError).data?.exists;
+                if (!x) throw e;
+                if (x.balance > 0) {
+                    if (!await confirm({ title: `${x.awb} already has an invoice`, message: `${x.invoice_no}, ${money(x.currency, x.balance)} still to pay. Record the payment there. If the customer pays less, give the rest as a discount.`, confirmText: 'Open that invoice', cancelText: 'Back' })) return false;
+                    setTimeout(() => openInvoice(x.id), 300);
+                    return;
+                }
+                if (!await confirm({ title: `${x.awb} is already paid`, message: `${x.invoice_no}, ${money(x.currency, x.total)} is paid. Make a second invoice only for something extra.`, confirmText: 'Bill something extra', cancelText: 'Back', warn: true })) return false;
+                r = await post({ ...body, second: true });
+            }
             toast(true, `${r.invoice_no} created${r.payment ? ' and paid (' + r.payment.receipt_no + ')' : ''}.`);
             setTimeout(() => openInvoice(r.id), 300);
         }, 'Create invoice');
