@@ -5,7 +5,8 @@ export type Load = { id: number; kind: string; mode?: string | null; mawb: strin
     dest_country?: string | null; origin_branch?: string | null; closed?: boolean; pieces?: number[] | null; shipments?: number; can_open?: boolean };
 export type Pay = { currency: string; total: number; balance: number };
 export type Row = { awb: string; shipper?: string; shipper_phone?: string; consignee?: string; dest_city?: string; dest_country?: string; weight?: number | null; pieces?: number | null; branch_code?: string;
-    booked_branch?: string; booked_at: string; current_status?: string; current_status_code?: string; current_stage?: number; intake_mode?: string; source?: string; delivered_on?: string; loads?: Load[]; pay?: Pay | null };
+    booked_branch?: string; booked_at: string; current_status?: string; current_status_code?: string; current_stage?: number; intake_mode?: string; source?: string; delivered_on?: string; loads?: Load[]; pay?: Pay | null;
+    via?: { agent?: string | null; docket?: string | null; box?: number } };
 
 /** an air waybill number reads best as 910 4821 9046; anything else stays as it was typed */
 export function loadNumber(l: Pick<Load, 'kind' | 'mawb'>): { prefix: string; rest: string } {

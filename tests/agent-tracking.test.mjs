@@ -44,6 +44,15 @@ test('17TRACK: too fast is tried once more; a refusal is explained, also with co
     assert.match((await T.fetchMany({ call: async () => ({ code: 0, data: { errors: [{ code: -18010002, message: 'x' }] } }) }, [{ number: 'A' }])).get('A').error, /does not accept our key/);
 });
 
+test('17TRACK: DP World gives Indian time without a zone; a person is never a place', () => {
+    const ev = (x) => ({ time_iso: '2026-12-31T14:09:00+04:00', time_utc: '2026-12-31T10:09:00Z', time_raw: { date: '2026-12-31', time: '14:09:00', timezone: null }, description: 'Out For Delivery', location: 'Kolkata', sub_status: 'OutForDelivery_Other', ...x });
+    const of = (key, e) => T.eventsOf({ number: 'A', carrier: key, track_info: { tracking: { providers: [{ provider: { key }, events: [e] }] } } })[0];
+    assert.equal(of(101302, ev()).at, '2026-12-31T08:39:00.000Z');
+    assert.equal(of(101302, ev({ time_raw: { date: '2026-12-31', time: null } })).at, '2026-12-31T10:09:00.000Z');
+    assert.equal(of(100001, ev()).at, '2026-12-31T10:09:00.000Z');
+    assert.deepEqual([of(101302, ev({ sub_status: 'InfoReceived', location: 'SOME PERSON' })).location, of(101302, ev()).location], [null, 'Kolkata']);
+});
+
 test('17TRACK test button never registers a number', async () => {
     const eps = [];
     const r = await T.test({ input: { value: 'A' }, call: async (ep) => { eps.push(ep); return { code: 0, data: { accepted: [], rejected: [{ number: 'A', error: { code: -18019902 } }] } }; } });

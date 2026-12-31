@@ -4,7 +4,8 @@
 //                                         view=lastmile: "Out for Delivery" — with the local delivery team (stage 7, not an exception)
 //                                         view=delivered: delivered in the last 30 days (with delivered_on)
 //                                         extra=1: with each shipment's loads and payment, and q also finds a load
-//                                         number (MAWB, container, truck, bag): its shipments, and `loads` for the card
+//                                         number (MAWB, container, truck, bag): its shipments, and `loads` for the card; q also finds an agent's
+//                                         name or tracking number (docket): such a row has `via`, that agent and number
 //   GET    ?awbs=A,B&for=pick|print         several at once: for Update status / Loads, or to print them (sign=1: with signatures)
 //   GET    ?awb=XXX                       one booking + tracking timeline
 //   GET    ?customer_status=XXX           what the customer sees on the tracking site (for the WhatsApp status update)
@@ -48,6 +49,17 @@ const COUNTRY_SHORT = { UAE: 'United Arab Emirates', KSA: 'Saudi Arabia', US: 'U
 
 /** why what is left after a payment is given as a discount */
 const restReason = (b) => discountReason(b.discount_reason) || 'Agreed when paying';
+/** the words of a search in the shape a name or a docket is matched: "al jazeera" also finds "Al-Jazeera Cargo" */
+const loose = (term) => term.split(/[\s.\-]+/).filter(Boolean).map(enc).join('*');
+const plain = (v) => String(v || '').toUpperCase().replace(/[^\p{L}\p{N}]/gu, '');
+/** why a search found this shipment: its agent's name or tracking number (last mile first), or nothing */
+function viaAgent(b, term, boxes = []) {
+    const t = plain(term), hit = (v) => t && plain(v).includes(t);
+    const legs = [{ agent: b.delivery_agent, docket: b.delivery_docket }, { agent: b.fwd_agent, docket: b.fwd_docket },
+        ...boxes.filter(p => p.booking_id === b.id).map(p => ({ agent: p.delivery_agent || b.delivery_agent, docket: p.delivery_docket, box: p.piece_no }))];
+    const leg = legs.find(l => hit(l.docket)) || legs.find(l => hit(l.agent));
+    return leg ? { agent: leg.agent || null, docket: leg.docket || null, ...(leg.box ? { box: leg.box } : {}) } : null;
+}
 class UserError extends Error {
     constructor(message, status = 400) { super(message); this.status = status; }
 }
@@ -248,7 +260,14 @@ export default async function handler(req, res) {
             const wanted = String(q.status || '').split(',').map(x => x.trim()).filter(x => /^\w+$/.test(x));
             if (wanted.length) filters.push(wanted.length === 1 ? `current_status_code=eq.${enc(wanted[0])}` : `current_status_code=in.(${wanted.map(enc).join(',')})`);
             const extra = q.extra === '1';
-            const dress = (list) => (extra ? withLoadsAndPay(list) : list);
+            let words = '', boxHits = [];      // the words searched, and the single boxes whose own docket matched
+            const dress = (list) => {
+                if (!extra) return list;
+                return withLoadsAndPay(list.map(({ fwd_agent, fwd_docket, delivery_agent, delivery_docket, ...b }) => {
+                    const via = words ? viaAgent({ ...b, fwd_agent, fwd_docket, delivery_agent, delivery_docket }, words, boxHits) : null;
+                    return via ? { ...b, via } : b;
+                }));
+            };
             const loadsHit = extra && q.q ? await findLoads(q.q) : [];
             const loadFilters = loadsHit.length ? [...filters, ...(ors.length ? [`or=(${ors[0]})`] : [])] : [];   // same branch and status, before the words typed
             if (q.q) {
@@ -257,7 +276,19 @@ export default async function handler(req, res) {
                     // a phone number: match its digits (numbers are saved with or without +968 / spaces)
                     const digits = term.replace(/\D/g, '');
                     const phone = digits.length >= 6 ? `,shipper_phone.ilike.*${enc(digits.slice(-8))}*,consignee_phone.ilike.*${enc(digits.slice(-8))}*` : '';
-                    ors.push(`awb.ilike.*${enc(term)}*,consignee.ilike.*${enc(term)}*,shipper.ilike.*${enc(term)}*,dest_country.ilike.*${enc(COUNTRY_SHORT[term.toUpperCase().replace(/[.\s]/g, '')] || term)}*${phone}`);
+                    // an agent's name or tracking number; a box that travels alone has its own number
+                    let agent = '';
+                    const like = extra ? loose(term) : '';
+                    if (like) {
+                        words = term;
+                        if (/\d/.test(term) && plain(term).length >= 4) {
+                            const r = await fetch(`${rest}/booking_pieces?delivery_docket=ilike.*${like}*&select=booking_id,piece_no,delivery_agent,delivery_docket&limit=100`, { headers: serviceHeaders() }).catch(() => null);
+                            boxHits = r?.ok ? await r.json() : [];
+                        }
+                        const ids = [...new Set(boxHits.map(p => p.booking_id))];
+                        agent = ['fwd_agent', 'delivery_agent', 'fwd_docket', 'delivery_docket'].map(c => `,${c}.ilike.*${like}*`).join('') + (ids.length ? `,id.in.(${ids.join(',')})` : '');
+                    }
+                    ors.push(`awb.ilike.*${enc(term)}*,consignee.ilike.*${enc(term)}*,shipper.ilike.*${enc(term)}*,dest_country.ilike.*${enc(COUNTRY_SHORT[term.toUpperCase().replace(/[.\s]/g, '')] || term)}*${phone}${agent}`);
                 }
             }
             // view=active     still moving: not Delivered, under review, Cancelled or Returned to Shipper, and not yet in the last mile
@@ -279,7 +310,7 @@ export default async function handler(req, res) {
             if (ors.length === 1) filters.push(`or=(${ors[0]})`);
             else if (ors.length) filters.push(`and=(${ors.map(o => `or(${o})`).join(',')})`);
             const limit = Math.min(200, parseInt(q.limit, 10) || 50);
-            const cols = (extra && view !== 'delivered' ? 'id,' : '') + 'awb,branch_code,booked_branch,booked_at,shipper,shipper_phone,consignee,dest_city,dest_country,package_type,weight,pieces,current_status,current_status_code,current_stage,intake_mode,source';
+            const cols = (extra && view !== 'delivered' ? 'id,' : '') + 'awb,branch_code,booked_branch,booked_at,shipper,shipper_phone,consignee,dest_city,dest_country,package_type,weight,pieces,current_status,current_status_code,current_stage,intake_mode,source' + (words ? ',fwd_agent,fwd_docket,delivery_agent,delivery_docket' : '');
             if (view === 'delivered') {
                 return res.status(200).json({ bookings: await dress(await recentlyDelivered(filters, cols, limit, extra)) });
             }

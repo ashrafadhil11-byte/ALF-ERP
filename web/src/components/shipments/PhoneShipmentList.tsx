@@ -5,7 +5,7 @@ import { PageLink } from '../PageLink';
 import { CardsSkeleton } from '../Skeleton';
 import { categoryOf, type Status } from '../../lib/shipmentCategories';
 import { money, payText, plural, shortDate, type Row } from '../../lib/shipmentRows';
-import { LoadNo } from './ShipmentTable';
+import { LoadNo, Via } from './ShipmentTable';
 
 // dark enough to read as small text on white
 const TONE: Record<string, string> = { origin: '#703280', transit: '#B8462F', destination: '#A34A07', lastmile: '#0E7490', delivered: '#047857', issues: '#B42318' };
@@ -31,6 +31,7 @@ export function PhoneShipmentList({ rows, statuses, onDetails, onWhatsApp, onMen
                                 <span className="block text-[20px] leading-tight font-semibold tracking-[-.02em] tabular-nums text-[#6B7280] truncate">{r.awb.slice(0, -4)}<b className="font-extrabold text-[#111827]">{r.awb.slice(-4)}</b></span>
                                 <span className={`block truncate mt-0.5 ${GREY}`}>{[r.consignee, r.dest_city || r.dest_country].filter(Boolean).join(', ') || 'No receiver'}</span>
                                 <span className={`block truncate mt-0.5 ${GREY}`} data-row-branch>{branch}</span>
+                                <Via via={r.via} cls="mt-0.5" />
                             </span>
                             <span className="text-right max-w-[46%] flex-none">
                                 <span className="inline-flex items-baseline gap-1.5 text-[12px] font-bold leading-tight" style={{ color: tone }}><i className="w-2 h-2 rounded-full flex-none" style={{ background: tone }} />{r.current_status || 'New'}</span>

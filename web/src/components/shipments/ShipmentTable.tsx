@@ -15,6 +15,12 @@ export function LoadNo({ load }: { load: Pick<Load, 'kind' | 'mawb'> }) {
     return <span className="tabular-nums tracking-[.02em]">{prefix && <span className="font-semibold opacity-75">{`${prefix} `}</span>}{rest}</span>;
 }
 
+/** a search by an agent's name or tracking number: which agent and number the shipment has */
+export function Via({ via, cls = '' }: { via: Row['via']; cls?: string }) {
+    if (!via) return null;
+    return <span data-via className={`block text-[12px] break-words ${GREY} ${cls}`}>{via.agent}{via.docket && <b className="block font-bold text-[#111827] tabular-nums break-all">{via.docket}{via.box ? `, box ${via.box}` : ''}</b>}</span>;
+}
+
 type Props = { rows: Row[] | null; statuses: Record<string, Status>; selected: Set<string>; onSelect: (rows: Row[], on: boolean) => void; onOpen: (awb: string) => void; onLoad: (l: Load) => void; onLabel: (r: Row) => void;
     onMenu: (btn: Element, awb: string) => void; delivered: boolean; focusLoads?: number[]; empty: ReactNode };
 
@@ -50,7 +56,7 @@ export function ShipmentTable({ rows, statuses, selected, onSelect, onOpen, onLo
                             <td className={`${td} max-w-[115px] min-[1340px]:max-w-[210px]`}><b className="block truncate" title={r.consignee || ''}>{r.consignee || '—'}</b><span className={`block truncate text-[12px] ${GREY}`} title={r.shipper || ''}>{`from ${r.shipper || '—'}`}</span></td>
                             <td className={`${td} max-w-[100px] min-[1340px]:max-w-[170px]`}><span className="block truncate" title={[r.dest_city, r.dest_country].filter(Boolean).join(', ')}>{[r.dest_city, r.dest_country].filter(Boolean).join(', ') || '—'}</span>
                                 <span className={`block text-[12px] whitespace-nowrap ${GREY}`}>{`${r.weight ?? '—'} kg, ${r.pieces == null ? '—' : plural(Number(r.pieces), 'box', 'boxes')}`}</span></td>
-                            <td className={`${td} max-w-[190px]`}><span className="inline-flex items-baseline gap-2 font-semibold"><i className="w-2 h-2 rounded-full flex-none" style={{ background: DOT[categoryOf(statuses[r.current_status_code || ''])] || '#6B7280' }} />{r.current_status || 'New'}</span></td>
+                            <td className={`${td} max-w-[190px]`}><span className="inline-flex items-baseline gap-2 font-semibold"><i className="w-2 h-2 rounded-full flex-none" style={{ background: DOT[categoryOf(statuses[r.current_status_code || ''])] || '#6B7280' }} />{r.current_status || 'New'}</span><Via via={r.via} cls="pl-4" /></td>
                             <td className={`${td} whitespace-nowrap`} data-load-cell>{load
                                 ? <><button type="button" className="font-bold text-[#703280] hover:underline underline-offset-[3px]" title={`Show everything in ${loadKind(load)} ${load.mawb}`} onClick={e => { e.stopPropagation(); onLoad(load); }}><LoadNo load={load} /></button>
                                     <span className={`block text-[12px] max-[1339px]:max-w-[130px] max-[1339px]:whitespace-normal ${GREY}`}>{[loadTrip(load), more > 0 && `+${plural(more, 'load')}`].filter(Boolean).join(' · ')}</span></>

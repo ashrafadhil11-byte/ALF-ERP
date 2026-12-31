@@ -91,6 +91,24 @@ test('a MAWB finds its shipments, however it is typed, inside the own branch onl
     assert.ok(!calls.some(c => c.url.includes('/consolidations?')));
 });
 
+test('a docket number or a carrier name finds its shipments, and the row says which agent and number', async () => {
+    const one = { ...shipment(1), fwd_agent: 'SMSA', fwd_docket: '2900 12345', delivery_agent: 'Al-Jazeera Cargo', delivery_docket: null }, two = { ...shipment(2), delivery_agent: 'DP World', delivery_docket: null };
+    const find = async (q, extra = '1') => {
+        const calls = fake(who('staff'), { '/booking_pieces?delivery_docket': () => [{ booking_id: 'b2', piece_no: 3, delivery_agent: null, delivery_docket: '1846831584' }], '/bookings?': () => [one, two] }), r = res();
+        await bookings(req('GET', { query: { extra, q } }), r);
+        return { calls, rows: r.body.bookings, url: calls.filter(c => c.url.includes('/bookings?')).at(-1).url };
+    };
+    let f = await find('al jazeera');
+    assert.ok(f.url.includes('delivery_agent.ilike.*al*jazeera*') && f.url.includes('or(branch_code.eq.ALFSLL'), f.url);
+    assert.ok(!f.calls.some(c => c.url.includes('/booking_pieces?delivery_docket')));
+    assert.deepEqual(f.rows.map(b => [b.awb, b.via, 'fwd_docket' in b]), [['A1', { agent: 'Al-Jazeera Cargo', docket: null }, false], ['A2', undefined, false]]);
+    assert.deepEqual((await find('290012345')).rows[0].via, { agent: 'SMSA', docket: '2900 12345' });
+    f = await find('1846831584');
+    assert.ok(f.url.includes('fwd_docket.ilike.*1846831584*') && f.url.includes('id.in.(b2)'));
+    assert.deepEqual(f.rows[1].via, { agent: 'DP World', docket: '1846831584', box: 3 });
+    assert.ok(!(await find('smsa', '')).url.includes('fwd_agent'));        // other pages: as before
+});
+
 test('a country finds its shipments, also by its short name, with the full count', async () => {
     const calls = fake(who('super_admin', null), { '/bookings?': () => [shipment(1)] }), r = res();
     for (const [q, name] of [['india', 'india'], ['U.A.E', 'United Arab Emirates'], ['ksa', 'Saudi Arabia']]) {

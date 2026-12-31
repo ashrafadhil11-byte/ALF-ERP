@@ -538,7 +538,7 @@ export function Shipments() {
     const sum = (...n: (number | null | undefined)[]) => (n.some(x => x == null) ? '' : String(n.reduce((a: number, x) => a + x!, 0)));
     const filterFields = (
                         <div className="grid grid-cols-1 sm:grid-cols-3 lg:flex gap-2">
-                            <input id="search" type="search" placeholder="Search AWB, name, country…" className="field pill lg:!w-60 !py-2.5" value={search}
+                            <input id="search" type="search" placeholder="Search shipments" className="field pill lg:!w-60 !py-2.5" value={search}
                                 onChange={e => typeSearch(e.target.value)} />
                             <select id="statusFilter" className="field pill lg:!w-48 !py-2.5" aria-label="Filter by status" value={statusF} onChange={e => { setStatusF(e.target.value); setCat(''); }}>
                                 <option value="">All statuses</option>
@@ -599,7 +599,7 @@ export function Shipments() {
         // read the box itself: a camera scan fills it and submits before React has the new value
         const v = ((e.currentTarget as HTMLFormElement).querySelector('input') as HTMLInputElement).value.trim();
         filters.current.search = v;
-        loadList().then(() => { const hit = listCache.current.find(b => b.awb.toUpperCase() === clean(v)); if (hit) openDrawer(hit.awb); });
+        loadList().then(() => { const all = listCache.current, hit = all.find(b => b.awb.toUpperCase() === clean(v)) || (all.length === 1 && clean(all[0].via?.docket || '') === clean(v) ? all[0] : null); if (hit) openDrawer(hit.awb); });
     };
     const findPhone = <>
         <PhoneHero kicker={!lists ? 'Loading…' : searching ? `${plus(list || [])} found · ${(!statusF && picked) || 'all shipments'}` : view === 'delivered' ? 'Delivered in the last 30 days' : view === 'lastmile' ? 'Out for delivery' : `Active shipments${filters.current.branchF ? ' · filtered' : ''}`} title="Find a shipment"
@@ -609,7 +609,7 @@ export function Shipments() {
                 { id: 'delivered', n: lists?.delivered.length, label: 'Delivered', tone: 'text-emerald-300' }]}
             active={searching ? '' : view} onPick={id => pickView(id as typeof view)}>
             <form onSubmit={onFind} role="search">
-                <ScanInput mode="submit" inputProps={{ id: 'findInput', type: 'search', className: 'field scan !h-12 !rounded-2xl !border-0 !bg-white !text-gray-900 placeholder:text-gray-400', placeholder: 'AWB, name or phone', autoComplete: 'off', 'aria-label': 'Find a shipment', enterKeyHint: 'search',
+                <ScanInput mode="submit" inputProps={{ id: 'findInput', type: 'search', className: 'field scan !h-12 !rounded-2xl !border-0 !bg-white !text-gray-900 placeholder:text-gray-400', placeholder: 'Search shipments', autoComplete: 'off', 'aria-label': 'Find a shipment', enterKeyHint: 'search',
                         value: search, onChange: (e: React.ChangeEvent<HTMLInputElement>) => typeSearch(e.target.value) }} />
             </form>
         </PhoneHero>
@@ -682,7 +682,7 @@ export function Shipments() {
             {lineBranch}<button type="button" className="btn btn-light flex-none" onClick={downloadTemplate}><Icon name="download" />Download template</button></div>
     ) : (
         <form role="search" className={lineBox} onSubmit={onFind}><Icon name="search" cls="w-[26px] h-[26px] flex-none" />
-            <input id="search" className={bigInput} placeholder="AWB, MAWB, name, phone or country" autoComplete="off" aria-label="Find shipments" value={search} onChange={e => typeSearch(e.target.value)} />
+            <input id="search" className={bigInput} placeholder="Search shipments" autoComplete="off" aria-label="Find shipments" value={search} onChange={e => typeSearch(e.target.value)} />
             {search && <button type="button" className={round} aria-label="Clear the search" onClick={() => { typeSearch(''); document.getElementById('search')?.focus(); }}><Icon name="x" cls="w-[18px] h-[18px]" /></button>}</form>
     );
     const finding = tool === 'find';
@@ -715,7 +715,7 @@ export function Shipments() {
         {searching && search.trim() && (lists?.loads?.length || 0) > 0 && <LoadCards loads={lists!.loads!} rows={shown as Row[]} branchName={c => branches.find(b => b.branch_code === c)?.branch_name || c || ''} onPick={l => findNow(l.mawb)} onSelectAll={rows => tickRows(rows, true)} />}
         <div className={`transition-opacity${busy ? ' opacity-50' : ''}`} aria-busy={busy}>
             <ShipmentTable rows={list as Row[] | null} statuses={statusInfo.current} selected={new Set(ticked.keys())} onSelect={tickRows} onOpen={openDrawer} onLoad={l => findNow(l.mawb)} onLabel={r => setPrintAsk({ doc: 'labels', rows: [r] })} onMenu={rowMenu} delivered={showDelivered}
-                focusLoads={searching ? lists?.loads?.map(l => l.id) : undefined} empty={<tr><td colSpan={9} className="cell-empty border-t border-[#ECECF0] p-10 text-center text-[#5F6675]">{emptyText}{search.trim() ? ' Try the phone number or another spelling.' : ''}</td></tr>} />
+                focusLoads={searching ? lists?.loads?.map(l => l.id) : undefined} empty={<tr><td colSpan={9} className="cell-empty border-t border-[#ECECF0] p-10 text-center text-[#5F6675]">{emptyText}{search.trim() ? ' Try the docket number or another spelling.' : ''}</td></tr>} />
         </div>
         {list && (searching ? (lists?.foundTotal ?? 0) > list.length : (lists?.total ?? 0) > (lists?.active.length ?? 0) && !showDelivered) && <p className="text-[12px] text-[#5F6675] text-center mt-3">{searching ? `Showing the latest ${list.length} of ${lists!.foundTotal}. Choose a status or a branch to see fewer.` : `Showing the latest ${list.length}. Use Find for older ones.`}</p>}
         {showDelivered && <p className="text-[12px] text-[#5F6675] text-center mt-3">Delivered shipments leave this list 30 days after delivery. Use Find for older ones.</p>}
