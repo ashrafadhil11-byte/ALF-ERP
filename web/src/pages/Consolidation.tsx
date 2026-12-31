@@ -58,6 +58,7 @@ export function Consolidation() {
     const [statuses, setStatuses] = useState<any[]>([]);
     const [agents, setAgents] = useState<any[]>([]);
     const [opsOn, setOpsOn] = useState(false);               // Operations staff unlocked with their PIN: loads and waiting cargo of all branches
+    const [island, setIsland] = useState<HTMLElement | null>(null);   // where the unlocked pill sits, in the tab row
     const [place, setPlace] = useState('ALL');                // Loads: the branch whose waiting cargo is listed (head office, Operations: every branch)
     const { stock, error: stockError } = useStock(place, tab === 'mawb', opsOn);
     const [want, setWant] = useState<number | null>(null);    // the load to bring in front on the board
@@ -450,6 +451,7 @@ export function Consolidation() {
         <AppFrame after={popups}>
             <div data-loads-page className={`flex-1 min-h-0 pr-1 custom-scrollbar overflow-auto max-lg:pb-28 lg:flex lg:flex-col [&>*]:shrink-0`}>
                 <div className="flex flex-wrap items-end gap-x-6 border-b border-[#ECECF0] mb-1"><div role="tablist" aria-label="Loads" className="flex gap-8 max-lg:gap-5">{pageTab('mawb', 'Loads')}{pageTab('outbound', 'Send to a branch')}{pageTab('inbound', 'Receive', pendingIn)}</div>
+                    <div ref={setIsland} className={board ? 'flex-none lg:ml-auto empty:hidden' : 'hidden'} />
                     {board && <button type="button" id="closedOpen" onClick={() => setClosedOpen(true)} className="ml-auto max-lg:order-last flex-none min-h-[44px] text-[13px] font-bold text-[#5F6675] hover:text-[#111827] whitespace-nowrap">Closed loads</button>}
                     {tab === 'outbound' && <button type="button" id="sentOpen" onClick={() => setSentOpen(true)} className="ml-auto max-lg:order-last flex-none min-h-[44px] text-[13px] font-bold text-[#5F6675] hover:text-[#111827] whitespace-nowrap">Sent manifests{onTheWay > 0 && <span className="ml-2 font-normal">{`${onTheWay} on the way`}</span>}</button>}
                     {T.can_switch && !board && <label id="branchPick" className={`${tab === 'inbound' ? 'lg:ml-auto ' : ''}relative flex items-center gap-1.5 min-h-[44px] min-w-0 text-[14px] font-extrabold rounded-xl focus-within:outline focus-within:outline-2`}><span className="truncate">{branchLabel(bname(actBranch) || 'Choose the branch')}</span><Icon name="chevDown" cls="w-4 h-4 flex-none" />
@@ -457,7 +459,7 @@ export function Consolidation() {
                             {T.branches.map(b => <option key={b.branch_code} value={b.branch_code}>{`${b.branch_name} (${b.branch_code})`}</option>)}
                         </select></label>}</div>
 
-                <OpsUnlock onChange={(on) => { if (on !== opsOn) { setOpsOn(on); setPlace('ALL'); loadCons(); } }} />
+                <div className={board ? 'contents' : 'hidden'}><OpsUnlock slot={island} onChange={(on) => { if (on !== opsOn) { setOpsOn(on); setPlace('ALL'); loadCons(); } }} /></div>
                 {/* kept while another tab is open: what is ticked and what was scanned stays */}
                 <div className={tab === 'outbound' ? 'contents' : 'hidden'}><SendBoard key={T.branch || ''} data={T} reload={loadTransfers} onPrint={printTransfer} /></div>
                 <div className={tab === 'inbound' ? 'contents' : 'hidden'}><ReceiveBoard key={T.branch || ''} data={T} reload={loadTransfers} onPrint={printTransfer} onExport={exportTransfer} /></div>
