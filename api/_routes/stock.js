@@ -1,6 +1,7 @@
 // File: api/_routes/stock.js — cargo in stock at a branch, and sending it out (migration 076). Not packing materials.
 //   GET [?branch=X]            the branch's shipments (waiting · in a load · not received yet), its loads, agents, statuses to choose from
 //                              head office: branch=ALL (also when it names none) = every branch, each row with its branch; only to look, actions name one
+//                              for=load (Loads page): Operations staff who unlocked with their PIN may look at every branch too
 //   GET ?view=sent[&find=AWB]  what was sent out (last 30 days, or every sending of one shipment), to put a mistake back
 //   GET ?load=N                one load: how much of it is still in stock (asked when a load is closed)
 //   POST { action:'send_out', items:[{ awb, pieces? }] | load, kind:'self'|'agent', agent?, docket?, dockets?: { AWB: '…' }, code?, at?, note?, branch? }
@@ -11,6 +12,7 @@ import { cleanOrderNo } from '../_lib/booking-map.js';
 import { cargoOf } from '../_lib/cargoType.js';
 import { customerUpdates } from '../_lib/customerEmail.js';
 import { noteAgents } from '../_lib/agentTracking.js';
+import { operationsOf } from '../_lib/pin.js';
 
 const enc = encodeURIComponent;
 const MAX = 200, ALL = 'ALL';
@@ -30,19 +32,21 @@ export default async function handler(req, res) {
         if (!r.ok) throw new UserError(out.message || `${fn} failed.`);
         return out;
     };
+    // Loads page, Operations staff unlocked: they see every branch's cargo. Only to look: sending out stays with their own branch.
+    const seesAll = isAdmin || (req.method === 'GET' && req.query?.for === 'load' && !req.query.view && !req.query.load && operationsOf(session, req));
     // Admins can act for any branch; everyone else is fixed to their own.
     const branchFor = (asked) => {
-        const b = isAdmin ? String(asked || session.branch || '').trim().toUpperCase() : session.branch;
+        const b = seesAll ? String(asked || session.branch || '').trim().toUpperCase() : session.branch;
         if (!b || b === ALL) throw new UserError('Choose the branch you are working at.');
         return b;
     };
     // the whole load may be sent by the branch it leaves from (or head office); another branch sends only its own boxes
-    const whole = (load, branch) => isAdmin || load.origin_branch === branch;
+    const whole = (load) => isAdmin || load.origin_branch === session.branch;
 
     try {
         if (req.method === 'GET') {
             const q = req.query || {};
-            const every = isAdmin && String(q.branch || session.branch || ALL).trim().toUpperCase() === ALL;
+            const every = seesAll && String(q.branch || session.branch || ALL).trim().toUpperCase() === ALL;
             const branch = every ? ALL : branchFor(q.branch);
             if (q.view === 'sent') {
                 const awb = q.find ? cleanOrderNo(q.find) : null;
@@ -51,8 +55,8 @@ export default async function handler(req, res) {
                 return res.status(200).json({ branch, sent: rows.map(({ stock_exit_items: items, consolidations: c, ...x }) => ({ ...x, mawb: c?.mawb || null,
                     items: items.map(({ bookings: b, ...i }) => ({ ...i, ...b })) })) });
             }
-            const shape = (l) => { const all = whole(l, branch); const { shipments_here, boxes_here, weight_here, ...x } = l;
-                return { ...x, whole: all, shipments: all ? l.shipments : shipments_here, boxes: all ? l.boxes : boxes_here, weight: +(all ? l.weight : weight_here) || 0 }; };
+            const shape = (l) => { const all = seesAll || whole(l); const { shipments_here, boxes_here, weight_here, ...x } = l;
+                return { ...x, whole: whole(l), shipments: all ? l.shipments : shipments_here, boxes: all ? l.boxes : boxes_here, weight: +(all ? l.weight : weight_here) || 0 }; };
             // agents and statuses for the "Sent out" window: the ones that fit cargo leaving the branch
             const choices = async () => {
                 const [agents, statuses] = await Promise.all([
@@ -76,7 +80,7 @@ export default async function handler(req, res) {
             const [types, ...found] = await Promise.all([get('cargo_types?select=code,name'), ...parts.map(p => get(`bookings?awb=in.(${p.map(a => enc(`"${a}"`)).join(',')})&select=awb,booked_at,cargo_type_code,package_type`))]);
             const cargo = new Map(found.flat().map(b => [b.awb, { cargo: cargoOf(b, types), booked_at: b.booked_at || null }]));
             const rows = stock.flat(), loads = [...new Map(inLoads.flat().map(l => [l.id, l])).values()];   // a load with cargo of two branches: once
-            return res.status(200).json({ branch, can_switch: isAdmin, ...more,
+            return res.status(200).json({ branch, can_switch: seesAll, ...more,
                 rows: rows.map(r => ({ ...r, weight: +r.weight || 0, cargo: null, booked_at: null, ...cargo.get(r.awb) })), loads: loads.map(shape),
                 branches: branches.filter(b => b.status !== 'Dismissed' && b.branch_type !== 'main_office').map(({ branch_code, branch_name }) => ({ branch_code, branch_name })) });
         }
@@ -100,7 +104,7 @@ export default async function handler(req, res) {
             if (b.load) {
                 load = (await get(`consolidations?id=eq.${enc(Number(b.load) || 0)}&select=id,origin_branch`))[0];
                 if (!load) throw new UserError('Load not found.');
-                all = whole(load, branch);
+                all = whole(load);
             } else {
                 const by = new Map();
                 for (const i of Array.isArray(b.items) ? b.items : []) {

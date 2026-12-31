@@ -3,6 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert';
 import fs from 'node:fs';
 import stock from '../api/_routes/stock.js';
+import status from '../api/_routes/status.js';
+import { signToken } from '../api/_lib/pin.js';
 import { customerJourney } from '../api/_lib/customerJourney.js';
 
 process.env.SUPABASE_URL = 'https://x.supabase.co';
@@ -116,4 +118,27 @@ test('migration 076: only the server can read or change stock, and packing mater
     assert.match(sql, /security_invoker = true/);
     assert.match(sql, /revoke all on public\.stock_boxes from public, anon, authenticated/);
     assert.ok(!/warehouse_stock|products/.test(sql));
+});
+
+test('stock: Operations staff unlocked with their PIN see every branch on the Loads page, and nothing more', async () => {
+    const OPS = { ...STAFF, is_operations: true }, pass = signToken('u1', 'OPS').token;
+    const routes = { '/rest/v1/branches?': () => [{ branch_code: 'ALFSLL' }, { branch_code: 'ALFSNY' }], 'rpc/stock_now': (u, b) => [{ awb: 'A-' + b.p_branch, grp: 'waiting', boxes: [1], boxes_total: 1, weight: '3' }],
+        'rpc/stock_loads': () => [LOAD], 'consolidations?id=eq.5': () => [{ id: 5, origin_branch: 'ALFSLL' }], '/rest/v1/bookings?or=': () => [{ id: 1, awb: 'A1', branch_code: 'ALFSLL', booking_pieces: [{ piece_no: 1 }] }] };
+    const ask = async (route, who, token, method, query, body) => { fake(who, routes); const r = { code: 200, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } };
+        await route({ method, query, body, headers: { authorization: 'Bearer t', ...(token ? { 'x-ops-token': token } : {}) } }, r); return r; };
+    const list = async (who, token, query) => { const { body } = await ask(stock, who, token, 'GET', query); return [body.branch, body.can_switch, body.rows?.map(r => r.branch)]; };
+    const own = ['ALFSNY', false, ['ALFSNY']];
+    assert.deepEqual(await list(OPS, pass, { for: 'load', branch: 'ALL' }), ['ALL', true, ['ALFSLL', 'ALFSNY']]);
+    assert.deepEqual(await list(OPS, pass, { for: 'load', branch: 'ALFSLL' }), ['ALFSLL', true, ['ALFSLL']]);
+    assert.deepEqual(await list(OPS, null, { for: 'load', branch: 'ALL' }), own);                            // not unlocked
+    assert.deepEqual(await list(OPS, signToken('u1', 'OPS', -1).token, { for: 'load', branch: 'ALL' }), own);   // 30 minutes over
+    assert.deepEqual(await list(OPS, signToken('u2', 'OPS').token, { for: 'load', branch: 'ALL' }), own);       // someone else's
+    assert.deepEqual(await list(OPS, signToken('u1', 'ALFSNY').token, { for: 'load', branch: 'ALL' }), own);    // a warehouse unlock
+    assert.deepEqual(await list(STAFF, pass, { for: 'load', branch: 'ALL' }), own);                          // no longer Operations
+    assert.deepEqual(await list(OPS, pass, { branch: 'ALL' }), own);                                         // the Stock page
+    const loads = (await ask(stock, OPS, pass, 'GET', { for: 'load', branch: 'ALL' })).body.loads;
+    assert.deepEqual(loads.map(l => [l.whole, l.shipments, l.boxes]), [[false, 4, 9]]);                      // seen whole, sent out by its own branch
+    assert.equal((await ask(stock, OPS, pass, 'GET', { for: 'load', load: '5' })).code, 404);
+    // a box of another branch can be picked for a load only while unlocked
+    for (const [token, query, code] of [[pass, { boxes: 'A1', for: 'load' }, 200], [null, { boxes: 'A1', for: 'load' }, 404], [pass, { boxes: 'A1' }, 404]]) assert.equal((await ask(status, OPS, token, 'GET', query)).code, code);
 });

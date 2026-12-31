@@ -9,6 +9,7 @@ import { cleanOrderNo } from '../_lib/booking-map.js';
 import { customerUpdates } from '../_lib/customerEmail.js';
 import { insideLoads } from '../_lib/loadAccess.js';
 import { noteAgents } from '../_lib/agentTracking.js';
+import { operationsOf } from '../_lib/pin.js';
 
 const MAX_AWBS = 200;
 const CAN_GO_BACK = ['super_admin', 'head_office', 'branch_manager'];
@@ -25,7 +26,8 @@ export default async function handler(req, res) {
             const awb = cleanOrderNo(req.query.boxes);
             const br = await fetch(`${rest}/bookings?or=(awb.eq.${enc(awb)},external_ref.eq.${enc(awb)})&select=id,awb,consignee,dest_city,dest_country,branch_code,booked_branch,current_status,pieces,booking_pieces(piece_no,weight,l,w,h,commodity,status)&limit=1`, { headers: serviceHeaders() });
             const bk = (br.ok ? await br.json() : [])[0];
-            const mine = bk && (ADMIN_ROLES.includes(session.role) || bk.branch_code === session.branch || bk.booked_branch === session.branch);
+            // for=load (Loads page): Operations staff who unlocked with their PIN load any branch's boxes
+            const mine = bk && (ADMIN_ROLES.includes(session.role) || (req.query.for === 'load' && operationsOf(session, req)) || bk.branch_code === session.branch || bk.booked_branch === session.branch);
             // another branch's shipment: only its boxes inside the load it was opened from
             const inside = bk && !mine && req.query.mawb ? await insideLoads(get, req.query.mawb, [bk.awb]) : {};
             if (!bk || (!mine && !(bk.awb in inside))) return res.status(404).json({ error: `Shipment ${awb} not found.` });

@@ -435,6 +435,9 @@ http.createServer((req, res) => {
   }
   // Loads and Stock share one set of test cargo, kept while the server runs: loads can be made, filled, closed and sent out
   if (u.pathname === '/api/consolidation' && u.searchParams.get('view') === 'match') return send({ bookings: u.searchParams.get('awbs').split(',').flatMap(a => { const x = cargoStock().rows.find(r => r.awb === a) || cargoStock().away[a]; return x ? [{ awb:a, dest_country:x.dest_country, cargo:x.cargo }] : []; }) });
+  // /__role?r=ops: Operations staff of Salalah, every branch only after the PIN
+  const opsOn = role === 'ops' && Boolean(req.headers['x-ops-token']);
+  if (u.pathname === '/api/consolidation' && u.searchParams.get('view') === 'ops_status') return send({ is_operations: role === 'ops', unlocked: opsOn, has_pin: true, locked_until: null });
   if (u.pathname === '/api/consolidation' && !u.searchParams.get('view') && !u.searchParams.get('for')) return mockLoads(req, res, u, send);
   if (u.pathname === '/api/stock') {
     const T = (d) => new Date(Date.now() - d * 864e5).toISOString();
@@ -451,8 +454,8 @@ http.createServer((req, res) => {
       send({ success:true, id:S.sent[0].id, awbs:items.map(i => i.awb), shipments:items.length, boxes:items.reduce((n,i)=>n+i.pieces.length,0) }); }); return; }
     if (u.searchParams.get('view') === 'sent') { const f = u.searchParams.get('find'); return send({ sent:S.sent.map(s => ({ ...s, items:s.items.filter(i => !f || i.awb === f) })).filter(s => s.items.length) }); }
     if (u.searchParams.get('load')) return send({ load:load(+u.searchParams.get('load')), ...choices });
-    const at = u.searchParams.get('branch') || (role === 'staff' ? 'ALFSLL' : 'ALL');
-    return send({ branch:at, can_switch: role !== 'staff', branches:[['ALFSLL','Al-Farha Cargo Salalah'],['ALFSNY','Al-Farha Cargo Sannayya'],['AFWRSL','AL FARHA CENTRAL WAREHOUSE SLL']].map(([branch_code,branch_name])=>({ branch_code,branch_name })), rows:at === 'ALL' ? S.rows : S.rows.filter(r => r.branch === at), loads:S.loads.map(l => load(l.id)).filter(Boolean), ...choices });
+    const all = role === 'ops' ? opsOn && u.searchParams.get('for') === 'load' : role !== 'staff', at = role === 'ops' && !all ? 'ALFSLL' : u.searchParams.get('branch') || (role === 'staff' ? 'ALFSLL' : 'ALL');
+    return send({ branch:at, can_switch: all, branches:[['ALFSLL','Al-Farha Cargo Salalah'],['ALFSNY','Al-Farha Cargo Sannayya'],['AFWRSL','AL FARHA CENTRAL WAREHOUSE SLL']].map(([branch_code,branch_name])=>({ branch_code,branch_name })), rows:at === 'ALL' ? S.rows : S.rows.filter(r => r.branch === at), loads:S.loads.map(l => load(l.id)).filter(Boolean), ...choices });
   }
   if (u.pathname === '/api/transfers') {
     // remembers what was sent and received until the server stops
@@ -774,6 +777,7 @@ function mockLoads(req, res, u, send) {
   const no = (error) => { res.statusCode = 400; send({ error }); };
   if (req.method === 'POST') { let b=''; req.on('data', c => b += c); req.on('end', () => {
     const j = JSON.parse(b || '{}'), c = S.loads.find(x => x.id === +j.id);
+    if (j.action === 'ops_unlock') return send({ success:true, token:'t.t', expires_at:'2099-01-01T10:30:00.000Z' });
     if (j.action === 'create') { const mawb = String(j.mawb).toUpperCase().trim(); if (S.loads.some(x => x.mawb === mawb)) return no(`${mawb} already exists.`);
       const { action, ...x } = j, id = Math.max(7, ...S.loads.map(l => l.id)) + 1; S.loads.unshift({ ...x, id, mawb, closed:false, origin_branch:j.origin_branch || 'ALFSLL', created_at:T() }); return send({ success:true, consolidation:{ id, mawb } }); }
     if (!c) return send({ success:true });

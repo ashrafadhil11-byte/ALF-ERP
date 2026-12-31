@@ -11,9 +11,9 @@ type Box = { piece_no: number; weight?: number; l?: number; w?: number; h?: numb
 type Resp = { booking: { awb: string; consignee?: string }; boxes?: Box[] };
 export type Picked = { awb: string; pieces: number[] | null; total: number };
 
-export async function pickBoxes(awb: string, { title = 'Which boxes?', confirmText = 'Continue', only = null as number[] | null, mawb = '' } = {}): Promise<Picked | null> {
+export async function pickBoxes(awb: string, { title = 'Which boxes?', confirmText = 'Continue', only = null as number[] | null, mawb = '', load = false } = {}): Promise<Picked | null> {
     let d: Resp;
-    try { d = await api<Resp>(`/api/status?boxes=${encodeURIComponent(awb)}${mawb ? `&mawb=${encodeURIComponent(mawb)}` : ''}`); } catch (e) { toast(false, (e as Error).message); return null; }
+    try { d = await api<Resp>(`/api/status?boxes=${encodeURIComponent(awb)}${mawb ? `&mawb=${encodeURIComponent(mawb)}` : ''}${load ? '&for=load' : ''}`); } catch (e) { toast(false, (e as Error).message); return null; }
     const all = d.boxes || [];
     const boxes = only ? all.filter(b => only.includes(b.piece_no)) : all;
     if (boxes.length <= 1) return { awb: d.booking.awb, pieces: only && boxes.length ? boxes.map(b => b.piece_no) : null, total: all.length };

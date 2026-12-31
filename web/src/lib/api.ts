@@ -31,14 +31,14 @@ export function api<T = any>(path: string, opts: Opts = {}): Promise<T> {
     return p;
 }
 
-/** Operations staff's 30-minute unlock (components/OpsUnlock.tsx), sent with every Loads call */
+/** Operations staff's 30-minute unlock (components/OpsUnlock.tsx), sent with every Loads call (for=load on the shared ones) */
 export const OPS_KEY = 'alf_ops_token';
 export function opsToken(): { token: string; expires_at: string } | null {
     try { const t = JSON.parse(sessionStorage.getItem(OPS_KEY) || 'null'); return t?.token && new Date(t.expires_at) > new Date() ? t : null; } catch { return null; }
 }
 
 async function request<T>(path: string, { method = 'GET', body, headers = {} }: Opts): Promise<T> {
-    const ops = path.startsWith('/api/consolidation') ? opsToken() : null;
+    const ops = path.startsWith('/api/consolidation') || /[?&]for=load\b/.test(path) ? opsToken() : null;
     if (ops) headers = { 'x-ops-token': ops.token, ...headers };
     const res = await fetch(path, {
         method,

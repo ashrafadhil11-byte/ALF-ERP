@@ -33,17 +33,17 @@ const keyOf = (r: StockRow) => `${r.branch} ${r.awb}`;   // boxes of one shipmen
 const kgText = (n: number) => (Math.round(n * 10) / 10).toLocaleString('en-US');
 const underline = 'font-bold underline underline-offset-4 decoration-[1.5px]';
 
-/** the cargo in stock: one branch, or every branch for head office (others always get their own) */
-export function useStock(place: string, on: boolean) {
+/** the cargo in stock: one branch, or every branch for head office and unlocked Operations staff (others always get their own) */
+export function useStock(place: string, on: boolean, ops: boolean) {
     const [stock, setStock] = useState<StockData | null>(null);
     const [error, setError] = useState('');
     const asked = useRef(0);
     const load = useCallback(async () => {
         if (!on) return;
         const n = ++asked.current;
-        try { const d = await api<StockData>(`/api/stock?branch=${encodeURIComponent(place)}`); if (n === asked.current) { setStock(d); setError(''); } }
+        try { const d = await api<StockData>(`/api/stock?for=load&branch=${encodeURIComponent(place)}`); if (n === asked.current) { setStock(d); setError(''); } }
         catch (e) { if (n === asked.current) setError((e as Error).message); }
-    }, [place, on]);
+    }, [place, on, ops]);   // eslint-disable-line react-hooks/exhaustive-deps -- ops: read again when they unlock or lock
     useEffect(() => { load(); }, [load]);
     useLive(load);
     return { stock, error };
@@ -127,7 +127,7 @@ export function LoadBoard({ cons, stock, error, showFrom, want, onWanted, place,
     const nameOf = (code: string) => branchLabel(stock?.branches.find(b => b.branch_code === code)?.branch_name || code);
     const toggle = (keys: string[], on: boolean) => setTicked(t => { const x = new Set(t); keys.forEach(k => (on ? x.add(k) : x.delete(k))); return x; });
     const boxes = async (r: StockRow) => {
-        const p = await pickBoxes(r.awb, { title: 'Which boxes?', confirmText: 'Save', only: r.boxes });
+        const p = await pickBoxes(r.awb, { title: 'Which boxes?', confirmText: 'Save', only: r.boxes, load: true });
         if (!p) return;
         setSome(s => { const x = { ...s }; if (p.pieces && p.pieces.length < r.boxes.length) x[keyOf(r)] = p.pieces; else delete x[keyOf(r)]; return x; });
         toggle([keyOf(r)], true);
@@ -188,7 +188,7 @@ export function LoadBoard({ cons, stock, error, showFrom, want, onWanted, place,
         for (const a of [...new Set(list)]) {
             const rows = (stock?.rows || []).filter(r => r.awb === a), free = rows.filter(r => r.grp !== 'load');
             if (items.some(i => i.awb === a)) { beep(false); toast(false, `${a} is already in this load.`); continue; }
-            const pick = await pickBoxes(a, { title: `Add to ${to.mawb}`, confirmText: 'Add boxes', only: free.length ? free.flatMap(r => r.boxes) : null });
+            const pick = await pickBoxes(a, { title: `Add to ${to.mawb}`, confirmText: 'Add boxes', only: free.length ? free.flatMap(r => r.boxes) : null, load: true });
             if (pick) puts.push({ awb: pick.awb, boxes: pick.pieces });
         }
         if (puts.length) await put(puts, to);
@@ -296,6 +296,6 @@ export function ClosedLoads({ open, cons, stock, onClose, onOpen, onSend }: { op
             <button type="button" className="flex-1 min-w-0 text-left min-h-[44px]" onClick={() => onOpen(c.id)}><b className="block text-[16px] font-extrabold tracking-[-.02em] text-[#703280] break-all hover:underline">{c.mawb}</b>
                 <span className="text-[12px] text-[#5F6675]">{[shortLand(landOf(c.dest_country)), loadTrip(c), plural(c.shipments || 0, 'shipment')].filter(Boolean).join(', ')}</span></button>
             <span className={`text-right font-bold ${s ? 'text-[#B5432F]' : 'text-[#5F6675]'}`}>{s ? 'Closed, still here' : stock ? 'Not in stock' : ''}</span>
-            {s && <button type="button" className="btn btn-light flex-none" onClick={() => onSend(c.id)}>Sent out</button>}</li>; }) : <li className="py-12 text-center text-[14px] text-[#5F6675]">{w ? 'Nothing matches here.' : 'No closed load in the last 90 days.'}</li>}</ul>
+            {s?.whole && <button type="button" className="btn btn-light flex-none" onClick={() => onSend(c.id)}>Sent out</button>}</li>; }) : <li className="py-12 text-center text-[14px] text-[#5F6675]">{w ? 'Nothing matches here.' : 'No closed load in the last 90 days.'}</li>}</ul>
     </Modal>;
 }

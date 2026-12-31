@@ -57,8 +57,9 @@ export function Consolidation() {
     const navigate = useNavigate();
     const [statuses, setStatuses] = useState<any[]>([]);
     const [agents, setAgents] = useState<any[]>([]);
-    const [place, setPlace] = useState('ALL');                // Loads: the branch whose waiting cargo is listed (head office: every branch)
-    const { stock, error: stockError } = useStock(place, tab === 'mawb');
+    const [opsOn, setOpsOn] = useState(false);               // Operations staff unlocked with their PIN: loads and waiting cargo of all branches
+    const [place, setPlace] = useState('ALL');                // Loads: the branch whose waiting cargo is listed (head office, Operations: every branch)
+    const { stock, error: stockError } = useStock(place, tab === 'mawb', opsOn);
     const [want, setWant] = useState<number | null>(null);    // the load to bring in front on the board
     const [closedOpen, setClosedOpen] = useState(false);
     const [sentOpen, setSentOpen] = useState(false);          // what was sent to other branches before
@@ -88,7 +89,6 @@ export function Consolidation() {
     const [kind, setKind] = useState<Kind>('mawb');
     const pickMode = (m: Mode) => { setMode(m); setKind(KINDS[m][0][0]); };
     const blankC = { no: '', carrier: '', flight: '', size: '20GP', seal: '', voy: '', bl: '', eta: '', date: '', notes: '', boxStart: '', origin: '' };
-    const [opsOn, setOpsOn] = useState(false);   // Operations staff unlocked with their PIN: loads for all branches
     const isHO = ['super_admin', 'head_office'].includes(session.role()) || opsOn;
     const [planOpen, setPlanOpen] = useState(() => isHO && params.get('plan') === '1');   // Home → "Plan a load"
     // "Plan a load" from the quick actions while already on this page: the page stays mounted, so open it here.
@@ -156,7 +156,7 @@ export function Consolidation() {
         if (!list.length) return;
         const d = detailRef.current, awbs: string[] = [], pieces: Record<string, number[]> = {};
         for (const a of list) {
-            const pick = await pickBoxes(a, { title: `Add to ${d.consolidation.mawb}`, confirmText: 'Add boxes' });
+            const pick = await pickBoxes(a, { title: `Add to ${d.consolidation.mawb}`, confirmText: 'Add boxes', load: true });
             if (!pick) continue;
             awbs.push(pick.awb);
             if (pick.pieces) pieces[pick.awb] = pick.pieces;
@@ -457,7 +457,7 @@ export function Consolidation() {
                             {T.branches.map(b => <option key={b.branch_code} value={b.branch_code}>{`${b.branch_name} (${b.branch_code})`}</option>)}
                         </select></label>}</div>
 
-                <OpsUnlock onChange={(on) => { if (on !== opsOn) { setOpsOn(on); loadCons(); } }} />
+                <OpsUnlock onChange={(on) => { if (on !== opsOn) { setOpsOn(on); setPlace('ALL'); loadCons(); } }} />
                 {/* kept while another tab is open: what is ticked and what was scanned stays */}
                 <div className={tab === 'outbound' ? 'contents' : 'hidden'}><SendBoard key={T.branch || ''} data={T} reload={loadTransfers} onPrint={printTransfer} /></div>
                 <div className={tab === 'inbound' ? 'contents' : 'hidden'}><ReceiveBoard key={T.branch || ''} data={T} reload={loadTransfers} onPrint={printTransfer} onExport={exportTransfer} /></div>
